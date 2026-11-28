@@ -107,7 +107,6 @@ impl<S: RefAccess, L: AxisOps> ArrayAxis<S, L> {
         } = self.view;
         let (layout, translation) = original_layout.invert_axis(self.axis)?;
         let zero_position = storage.displace(&original_zero, translation)?;
-        validate_storage_layout(&storage, &layout, &zero_position)?;
 
         Some(ArrayBase {
             storage,

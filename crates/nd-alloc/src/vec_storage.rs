@@ -41,7 +41,7 @@ impl<T> PositionSpace for VecStorage<T> {
     type Position = usize;
 
     fn displace(&self, position: &Self::Position, offset: isize) -> Option<Self::Position> {
-        displace_in_linear_space(*position, offset, self.capacity())
+        displace_in_linear_space(*position, offset, self.len())
     }
 }
 
@@ -106,16 +106,16 @@ mod tests {
         assert!(storage.into_elements().eq([10, 20, 30]));
     }
     #[test]
-    fn uninitialized_capacity_is_positional_but_not_dereferenceable() {
+    fn uninitialized_capacity_is_outside_the_position_space() {
         let mut data = vec![10, 20, 30];
         data.reserve(2);
         let storage = VecStorage::from(data);
-        let boundary = storage.capacity();
+        let boundary = storage.len();
 
-        assert!(boundary > storage.len());
-        assert_eq!(storage.displace(&3, 0), Some(3));
-        assert_eq!(storage.get(&3), None);
+        assert!(storage.capacity() > storage.len());
         assert_eq!(storage.displace(&boundary, 0), Some(boundary));
+        assert_eq!(storage.get(&boundary), None);
         assert_eq!(storage.displace(&boundary, 1), None);
+        assert_eq!(storage.displace(&storage.capacity(), 0), None);
     }
 }

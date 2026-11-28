@@ -11,19 +11,20 @@ pub(crate) fn validate_storage_layout<S: RefAccess, L: Layout>(
 ) -> Option<()> {
     validate_nonzero_axis_product(layout.shape())?;
 
-    match layout.offset_bounds() {
-        Some((min, max)) => {
-            let element_span = element_span(min, max)?;
-            validate_byte_span::<S::Elem>(element_span)?;
+    if let Some((min, max)) = layout.offset_bounds() {
+        let element_span = element_span(min, max)?;
+        validate_byte_span::<S::Elem>(element_span)?;
+    }
 
-            let min_position = storage.displace(zero_position, min)?;
-            let max_position = storage.displace(zero_position, max)?;
-            storage.get(&min_position)?;
-            storage.get(&max_position)?;
-        }
-        None => {
-            storage.displace(zero_position, 0)?;
-        }
+    if layout.shape().iter().any(|len| len == 0) {
+        storage.displace(zero_position, 0)?;
+        return Some(());
+    }
+
+    for index in layout.indices() {
+        let offset = layout.offset(&index)?;
+        let position = storage.displace(zero_position, offset)?;
+        storage.get(&position)?;
     }
 
     Some(())
