@@ -130,6 +130,26 @@ fn slice_view_contiguous_iter_sum(bencher: Bencher<'_, '_>) {
 }
 
 #[divan::bench]
+fn slice_view_contiguous_forward_iter_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(view) = SliceView::try_new(&data, contiguous_layout(), 0) else {
+        unreachable!()
+    };
+    let Some(forward) = view.forward_iter() else {
+        unreachable!()
+    };
+    assert_eq!(forward.copied().sum::<u64>(), data.iter().sum::<u64>());
+    let view = divan::black_box(view);
+
+    bencher.bench_local(|| {
+        let Some(forward) = view.forward_iter() else {
+            unreachable!()
+        };
+        divan::black_box(forward.copied().sum::<u64>());
+    });
+}
+
+#[divan::bench]
 fn ndarray_contiguous_iter_sum(bencher: Bencher<'_, '_>) {
     let data = contiguous_data();
     let expected_sum = data.iter().sum::<u64>();
