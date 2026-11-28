@@ -2,7 +2,7 @@ use core::mem::size_of;
 
 use nd_layout::{Layout, Shape};
 
-pub(crate) use nd_storage::{PositionSpace, RefAccess, SliceStorage, SliceStorageMut};
+pub(crate) use nd_storage::{RefAccess, SliceStorage, SliceStorageMut};
 
 pub(crate) fn validate_storage_layout<S: RefAccess, L: Layout>(
     storage: &S,
