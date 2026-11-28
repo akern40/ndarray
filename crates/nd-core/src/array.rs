@@ -5,6 +5,7 @@ use nd_storage::{MutAccess, RefAccess, Storage};
 
 use crate::iter::{IndexedIter, OffsetIter};
 use crate::storage::validate_storage_layout;
+use crate::traversal::{PositionalTraversal, RefTraversal};
 
 #[derive(Debug, Clone, Copy)]
 pub struct ArrayBase<S: Storage, L: Layout> {
@@ -54,7 +55,14 @@ impl<S: RefAccess, L: Layout> ArrayBase<S, L> {
 
     #[must_use]
     pub fn iter(&self) -> OffsetIter<'_, S, L> {
-        OffsetIter::new(self)
+        self.iter_with(PositionalTraversal)
+    }
+
+    pub fn iter_with<'a, P>(&'a self, plan: P) -> P::Iter<'a>
+    where
+        P: RefTraversal<S, L> + 'a,
+    {
+        plan.iter(&self.storage, &self.layout, &self.zero_position)
     }
 
     #[must_use]

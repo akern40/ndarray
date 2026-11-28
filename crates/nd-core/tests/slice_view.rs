@@ -1,5 +1,5 @@
 use hegel::{TestCase, generators as gs};
-use nd_core::{SliceView, SliceViewAxis};
+use nd_core::{SliceStridedTraversal, SliceView, SliceViewAxis};
 use nd_layout::{
     AxisOps, BlockedLayout, IndexSpace, Layout, LogicalOffsets, Ranked, RowMajorIndices, Shape,
     ShapeN, StridedLayout,
@@ -153,6 +153,7 @@ fn iter_matches_enumerated_positions(tc: TestCase) {
                 }
             }
             let actual: Vec<usize> = view.iter().copied().collect();
+            let planned: Vec<usize> = view.iter_with(SliceStridedTraversal).copied().collect();
             let mut expected_indexed = Vec::new();
             for index in layout.indices() {
                 let offset = layout.offset(&index);
@@ -175,6 +176,7 @@ fn iter_matches_enumerated_positions(tc: TestCase) {
 
             let expected = sorted(expected);
             assert_eq!(sorted(actual), expected);
+            assert_eq!(sorted(planned), expected);
             assert_eq!(sorted(indexed_values), expected);
             assert_eq!(indexed, expected_indexed);
         }
@@ -379,6 +381,57 @@ fn zero_stride_indices_may_alias_for_shared_access() {
             assert_eq!(view.get(&[2]), Some(&42));
             assert_eq!(view.iter().count(), 3);
             assert!(view.iter().all(|value| *value == 42));
+        }
+    }
+}
+
+#[test]
+fn planned_contiguous_iteration_matches_baseline() {
+    let data = [10, 11, 12, 13];
+    let layout = StridedLayout::try_new(ShapeN::new([2, 2]), [2, 1]);
+    assert!(layout.is_some());
+    if let Some(layout) = layout {
+        let view = SliceView::try_new(&data, layout, 0);
+        assert!(view.is_some());
+        if let Some(view) = view {
+            assert_eq!(
+                sorted(view.iter_with(SliceStridedTraversal).copied()),
+                sorted(view.iter().copied())
+            );
+        }
+    }
+}
+
+#[test]
+fn planned_noncontiguous_iteration_matches_baseline() {
+    let data = [10, 11, 12, 13, 14, 15];
+    let layout = StridedLayout::try_new(ShapeN::new([2, 2]), [3, 1]);
+    assert!(layout.is_some());
+    if let Some(layout) = layout {
+        let view = SliceView::try_new(&data, layout, 0);
+        assert!(view.is_some());
+        if let Some(view) = view {
+            assert_eq!(
+                sorted(view.iter_with(SliceStridedTraversal).copied()),
+                sorted(view.iter().copied())
+            );
+        }
+    }
+}
+
+#[test]
+fn planned_zero_stride_iteration_preserves_multiplicity() {
+    let data = [42];
+    let layout = StridedLayout::try_new(ShapeN::new([3]), [0]);
+    assert!(layout.is_some());
+    if let Some(layout) = layout {
+        let view = SliceView::try_new(&data, layout, 0);
+        assert!(view.is_some());
+        if let Some(view) = view {
+            assert_eq!(
+                sorted(view.iter_with(SliceStridedTraversal).copied()),
+                [42, 42, 42]
+            );
         }
     }
 }

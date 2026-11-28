@@ -2,7 +2,7 @@
 
 use divan::Bencher;
 use nd_alloc::PagedStorage;
-use nd_core::{ArrayBase, SliceView};
+use nd_core::{ArrayBase, SliceStridedTraversal, SliceView};
 use nd_layout::{BlockedLayout, ShapeN, StridedLayout};
 use ndarray::{Array2, ArrayView2, ShapeBuilder};
 
@@ -150,6 +150,23 @@ fn slice_view_contiguous_forward_iter_sum(bencher: Bencher<'_, '_>) {
 }
 
 #[divan::bench]
+fn slice_view_contiguous_planned_iter_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(view) = SliceView::try_new(&data, contiguous_layout(), 0) else {
+        unreachable!()
+    };
+    assert_eq!(
+        view.iter_with(SliceStridedTraversal).copied().sum::<u64>(),
+        data.iter().sum::<u64>()
+    );
+    let view = divan::black_box(view);
+
+    bencher.bench_local(|| {
+        divan::black_box(view.iter_with(SliceStridedTraversal).copied().sum::<u64>());
+    });
+}
+
+#[divan::bench]
 fn ndarray_contiguous_iter_sum(bencher: Bencher<'_, '_>) {
     let data = contiguous_data();
     let expected_sum = data.iter().sum::<u64>();
@@ -187,6 +204,23 @@ fn slice_view_row_strided_iter_sum(bencher: Bencher<'_, '_>) {
 
     bencher.bench_local(|| {
         divan::black_box(view.iter().copied().sum::<u64>());
+    });
+}
+
+#[divan::bench]
+fn slice_view_row_strided_planned_iter_sum(bencher: Bencher<'_, '_>) {
+    let data = strided_data();
+    let Some(view) = SliceView::try_new(&data, row_strided_layout(), 0) else {
+        unreachable!()
+    };
+    assert_eq!(
+        view.iter_with(SliceStridedTraversal).copied().sum::<u64>(),
+        row_strided_data_sum(&data)
+    );
+    let view = divan::black_box(view);
+
+    bencher.bench_local(|| {
+        divan::black_box(view.iter_with(SliceStridedTraversal).copied().sum::<u64>());
     });
 }
 

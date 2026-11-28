@@ -58,11 +58,15 @@ pub struct OffsetIter<'a, S: RefAccess, L: Layout + 'a> {
 }
 
 impl<'a, S: RefAccess, L: Layout + 'a> OffsetIter<'a, S, L> {
-    pub(crate) fn new(array: &'a ArrayBase<S, L>) -> Self {
+    pub(crate) fn from_parts(
+        storage: &'a S,
+        layout: &'a L,
+        zero_position: &'a S::Position,
+    ) -> Self {
         Self {
-            storage: &array.storage,
-            zero_position: &array.zero_position,
-            offsets: array.layout.offsets(),
+            storage,
+            zero_position,
+            offsets: layout.offsets(),
         }
     }
 }
