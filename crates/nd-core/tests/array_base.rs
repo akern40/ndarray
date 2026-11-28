@@ -29,6 +29,10 @@ fn paged_storage_composes_with_layouts() {
     assert_eq!(array.get(&[0, 1]), Some(&1));
     assert_eq!(array.get(&[1, 0]), Some(&3));
     assert_eq!(array.get(&[1, 1]), Some(&4));
+    assert_eq!(
+        array.index_iter().copied().collect::<Vec<_>>(),
+        array.offset_iter().copied().collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -103,4 +107,48 @@ fn composition_can_skip_unbacked_positions_outside_the_layout_image() {
 
     assert_eq!(array.get(&[0]), Some(&10));
     assert_eq!(array.get(&[1]), Some(&30));
+}
+
+#[test]
+fn index_and_offset_iteration_match_in_logical_order() {
+    let layout = StridedLayout::try_new(ShapeN::new([2, 2]), [1, 2]).unwrap();
+    let storage = VecStorage::from(vec![10, 11, 12, 13]);
+    let array = ArrayBase::try_compose(storage, layout, 0).unwrap();
+
+    let expected = [10, 12, 11, 13];
+    assert_eq!(array.index_iter().copied().collect::<Vec<_>>(), expected);
+    assert_eq!(array.offset_iter().copied().collect::<Vec<_>>(), expected);
+    assert_eq!((&array).into_iter().copied().collect::<Vec<_>>(), expected);
+}
+
+#[test]
+fn offset_iteration_supports_aliased_shared_positions() {
+    let layout = StridedLayout::try_new(ShapeN::new([3]), [0]).unwrap();
+    let storage = VecStorage::from(vec![42]);
+    let array = ArrayBase::try_compose(storage, layout, 0).unwrap();
+
+    assert_eq!(
+        array.index_iter().copied().collect::<Vec<_>>(),
+        [42, 42, 42]
+    );
+    assert_eq!(
+        array.offset_iter().copied().collect::<Vec<_>>(),
+        [42, 42, 42]
+    );
+}
+
+#[test]
+fn indexed_iteration_yields_logical_indices_with_elements() {
+    let layout = StridedLayout::try_new(ShapeN::new([2, 2]), [2, 1]).unwrap();
+    let storage = VecStorage::from(vec![10, 11, 12, 13]);
+    let array = ArrayBase::try_compose(storage, layout, 0).unwrap();
+
+    let values = array
+        .indexed_iter()
+        .map(|(index, value)| (index, *value))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        values,
+        [([0, 0], 10), ([0, 1], 11), ([1, 0], 12), ([1, 1], 13)]
+    );
 }
