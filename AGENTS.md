@@ -17,7 +17,7 @@ new elements, the following reference sources are important:
 - The `akern40/ndarray` `layout-spike` branch for some agent-driven experimentation
 - The `akern40/ndarray-design` repository, multiple branches, for design notes and exploration, both human-written and agent-generated
 
-## Comments and docs are human-only
+## Comments and docs are human-only, except `agent-docs`
 
 Agents never write comments of any kind: no `//`, `///`, `//!`, `/* */` in Rust, no `#` lines in
 TOML or YAML, no doc comments, no `// SAFETY:` notes. Never edit, move or delete an existing
