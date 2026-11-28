@@ -1,8 +1,9 @@
 //! Benchmarks for [`SliceView`] performance, mainly iteration.
 
 use divan::Bencher;
-use nd_core::SliceView;
-use nd_layout::{ShapeN, StridedLayout};
+use nd_alloc::PagedStorage;
+use nd_core::{ArrayBase, SliceView};
+use nd_layout::{BlockedLayout, ShapeN, StridedLayout};
 use ndarray::{Array2, ArrayView2, ShapeBuilder};
 
 const ROWS: usize = 128;
@@ -70,6 +71,48 @@ fn row_strided_layout() -> StridedLayout<2> {
         unreachable!()
     };
     layout
+}
+
+fn negative_stride_layout() -> StridedLayout<2> {
+    let Some(layout) =
+        StridedLayout::try_new(ShapeN::new([ROWS, COLS]), [-(COLS.cast_signed()), -1])
+    else {
+        unreachable!()
+    };
+    layout
+}
+
+fn broadcast_layout() -> StridedLayout<2> {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([ROWS, COLS]), [COLS.cast_signed(), 0])
+    else {
+        unreachable!()
+    };
+    layout
+}
+
+fn blocked_layout() -> BlockedLayout<2> {
+    let Some(layout) = BlockedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        ShapeN::new([4, 4]),
+        [(COLS * 4).cast_signed(), 16],
+        [4, 1],
+    ) else {
+        unreachable!()
+    };
+    layout
+}
+
+fn paged_storage(data: &[u64], page_len: usize) -> PagedStorage<u64> {
+    let Some(mut storage) = PagedStorage::new_filled(data.len(), page_len, 0) else {
+        unreachable!()
+    };
+    for (position, value) in data.iter().enumerate() {
+        let Some(element) = nd_storage::MutAccess::get_mut(&mut storage, &position) else {
+            unreachable!()
+        };
+        *element = *value;
+    }
+    storage
 }
 
 #[divan::bench]
@@ -205,6 +248,135 @@ fn ndarray_reversed_row_strided_iter_sum(bencher: Bencher<'_, '_>) {
 
     bencher.bench_local(|| {
         divan::black_box(reversed.iter().copied().sum::<u64>());
+    });
+}
+
+#[divan::bench]
+fn slice_view_contiguous_indexed_iter_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(view) = SliceView::try_new(&data, contiguous_layout(), 0) else {
+        unreachable!()
+    };
+    assert_eq!(
+        view.indexed_iter().map(|(_, value)| *value).sum::<u64>(),
+        data.iter().sum::<u64>()
+    );
+    let view = divan::black_box(view);
+
+    bencher.bench_local(|| {
+        divan::black_box(view.indexed_iter().map(|(_, value)| *value).sum::<u64>());
+    });
+}
+
+#[divan::bench]
+fn slice_view_contiguous_iter_manual_next_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(view) = SliceView::try_new(&data, contiguous_layout(), 0) else {
+        unreachable!()
+    };
+    assert_eq!(view.iter().copied().sum::<u64>(), data.iter().sum::<u64>());
+    let view = divan::black_box(view);
+
+    bencher.bench_local(|| {
+        let mut sum = 0_u64;
+        let mut iter = view.iter();
+        for _ in 0..ROWS * COLS {
+            match iter.next() {
+                Some(value) => sum = sum.wrapping_add(*value),
+                None => unreachable!(),
+            }
+        }
+        divan::black_box(sum);
+    });
+}
+
+#[divan::bench]
+fn slice_view_negative_stride_iter_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let origin = data.len() - 1;
+    let Some(view) = SliceView::try_new(&data, negative_stride_layout(), origin) else {
+        unreachable!()
+    };
+    assert_eq!(view.iter().copied().sum::<u64>(), data.iter().sum::<u64>());
+    let view = divan::black_box(view);
+
+    bencher.bench_local(|| {
+        divan::black_box(view.iter().copied().sum::<u64>());
+    });
+}
+
+#[divan::bench]
+fn slice_view_zero_stride_iter_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(view) = SliceView::try_new(&data, broadcast_layout(), 0) else {
+        unreachable!()
+    };
+    let expected = data
+        .iter()
+        .take(ROWS * COLS)
+        .step_by(COLS)
+        .copied()
+        .sum::<u64>()
+        .wrapping_mul(COLS as u64);
+    assert_eq!(view.iter().copied().sum::<u64>(), expected);
+    let view = divan::black_box(view);
+
+    bencher.bench_local(|| {
+        divan::black_box(view.iter().copied().sum::<u64>());
+    });
+}
+
+#[divan::bench]
+fn slice_view_blocked_iter_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(view) = SliceView::try_new(&data, blocked_layout(), 0) else {
+        unreachable!()
+    };
+    assert_eq!(view.iter().copied().sum::<u64>(), data.iter().sum::<u64>());
+    let view = divan::black_box(view);
+
+    bencher.bench_local(|| {
+        divan::black_box(view.iter().copied().sum::<u64>());
+    });
+}
+
+#[divan::bench]
+fn paged_contiguous_iter_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let expected = data.iter().sum::<u64>();
+    let storage = paged_storage(&data, 97);
+    let Some(array) = ArrayBase::try_compose(storage, contiguous_layout(), 0) else {
+        unreachable!()
+    };
+    assert_eq!(array.iter().copied().sum::<u64>(), expected);
+    let array = divan::black_box(array);
+
+    bencher.bench_local(|| {
+        divan::black_box(array.iter().copied().sum::<u64>());
+    });
+}
+
+#[divan::bench]
+fn paged_contiguous_iter_manual_next_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let expected = data.iter().sum::<u64>();
+    let storage = paged_storage(&data, 97);
+    let Some(array) = ArrayBase::try_compose(storage, contiguous_layout(), 0) else {
+        unreachable!()
+    };
+    assert_eq!(array.iter().copied().sum::<u64>(), expected);
+    let array = divan::black_box(array);
+
+    bencher.bench_local(|| {
+        let mut sum = 0_u64;
+        let mut iter = array.iter();
+        for _ in 0..ROWS * COLS {
+            match iter.next() {
+                Some(value) => sum = sum.wrapping_add(*value),
+                None => unreachable!(),
+            }
+        }
+        divan::black_box(sum);
     });
 }
 

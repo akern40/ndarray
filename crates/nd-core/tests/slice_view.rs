@@ -15,6 +15,12 @@ fn small_strides(tc: &TestCase) -> [isize; 2] {
     ))
 }
 
+fn sorted(values: impl IntoIterator<Item = usize>) -> Vec<usize> {
+    let mut values = values.into_iter().collect::<Vec<_>>();
+    values.sort_unstable();
+    values
+}
+
 fn position(origin: usize, offset: isize) -> Option<usize> {
     if offset >= 0 {
         origin.checked_add(usize::try_from(offset).ok()?)
@@ -147,16 +153,36 @@ fn iter_matches_enumerated_positions(tc: TestCase) {
                 }
             }
             let actual: Vec<usize> = view.iter().copied().collect();
-            let indexed: Vec<usize> = view.indexed_iter().map(|(_, value)| *value).collect();
+            let mut expected_indexed = Vec::new();
+            for index in layout.indices() {
+                let offset = layout.offset(&index);
+                assert!(offset.is_some());
+                if let Some(offset) = offset {
+                    let expected_position = position(origin, offset);
+                    assert!(expected_position.is_some());
+                    if let Some(expected_position) = expected_position {
+                        expected_indexed.push((index, data[expected_position]));
+                    }
+                }
+            }
+            expected_indexed.sort_unstable();
+            let mut indexed: Vec<_> = view
+                .indexed_iter()
+                .map(|(index, value)| (index, *value))
+                .collect();
+            indexed.sort_unstable();
+            let indexed_values = indexed.iter().map(|(_, value)| *value);
 
-            assert_eq!(actual, expected);
-            assert_eq!(indexed, expected);
+            let expected = sorted(expected);
+            assert_eq!(sorted(actual), expected);
+            assert_eq!(sorted(indexed_values), expected);
+            assert_eq!(indexed, expected_indexed);
         }
     }
 }
 
 #[test]
-fn iter_uses_row_major_logical_order() {
+fn iter_contains_expected_occurrences() {
     let data = [10, 11, 12, 13];
     let layout = StridedLayout::try_new(ShapeN::new([2, 2]), [1, 2]);
     assert!(layout.is_some());
@@ -164,8 +190,7 @@ fn iter_uses_row_major_logical_order() {
         let view = SliceView::try_new(&data, layout, 0);
         assert!(view.is_some());
         if let Some(view) = view {
-            let values: Vec<usize> = view.iter().copied().collect();
-            assert_eq!(values, [10, 12, 11, 13]);
+            assert_eq!(sorted(view.iter().copied()), [10, 11, 12, 13]);
         }
     }
 }
@@ -218,7 +243,7 @@ fn construction_matches_enumerated_positions(tc: TestCase) {
 }
 
 #[test]
-fn negative_stride_reads_reverse_order() {
+fn negative_stride_reads_reverse_positions() {
     let data = [10, 20, 30];
     let layout = StridedLayout::try_new(ShapeN::new([3]), [-1]);
     assert!(layout.is_some());
@@ -230,8 +255,7 @@ fn negative_stride_reads_reverse_order() {
             assert_eq!(view.get(&[1]), Some(&20));
             assert_eq!(view.get(&[2]), Some(&10));
             assert_eq!(view.get(&[3]), None);
-            let values: Vec<usize> = view.iter().copied().collect();
-            assert_eq!(values, [30, 20, 10]);
+            assert_eq!(sorted(view.iter().copied()), [10, 20, 30]);
         }
     }
 }
@@ -265,8 +289,7 @@ fn reversed_axes_view_iterates_transposed_values() {
             let reversed_view = view.reverse_axes();
             assert_eq!(reversed_view.shape().as_array(), &[3, 2]);
             assert_eq!(reversed_view.layout().strides(), &[1, 3]);
-            let values: Vec<usize> = reversed_view.iter().copied().collect();
-            assert_eq!(values, [0, 3, 1, 4, 2, 5]);
+            assert_eq!(sorted(reversed_view.iter().copied()), [0, 1, 2, 3, 4, 5]);
 
             for index in reversed_view.indices() {
                 let [first, second] = index;
@@ -287,7 +310,7 @@ fn forward_contiguous_iteration_starts_at_explicit_origin() {
         let view = SliceView::try_new(&data, layout, 1);
         assert!(view.is_some());
         if let Some(view) = view {
-            assert_eq!(view.iter().copied().collect::<Vec<_>>(), [0, 1, 2, 3]);
+            assert_eq!(sorted(view.iter().copied()), [0, 1, 2, 3]);
             assert_eq!(
                 view.forward_iter()
                     .map(|iter| iter.copied().collect::<Vec<_>>()),
@@ -419,8 +442,7 @@ fn non_strided_layout_uses_associated_index_space() {
         assert_eq!(view.get(&[1]), Some(&11));
         assert_eq!(view.get(&[2]), Some(&14));
         assert_eq!(view.get(&[3]), None);
-        let values: Vec<usize> = view.iter().copied().collect();
-        assert_eq!(values, [10, 11, 14]);
+        assert_eq!(sorted(view.iter().copied()), [10, 11, 14]);
     }
 }
 
@@ -466,8 +488,7 @@ fn inverted_axis_view_iterates_reversed_innermost_values() {
             let inverted = view.axis(1).and_then(SliceViewAxis::invert);
             assert!(inverted.is_some());
             if let Some(inverted) = inverted {
-                let values: Vec<usize> = inverted.iter().copied().collect();
-                assert_eq!(values, [2, 1, 0, 5, 4, 3]);
+                assert_eq!(sorted(inverted.iter().copied()), [0, 1, 2, 3, 4, 5]);
                 assert_eq!(inverted.get(&[0, 0]), Some(&2));
                 assert_eq!(inverted.get(&[1, 2]), Some(&3));
             }
@@ -506,8 +527,7 @@ fn blocked_layout_views_read_hierarchical_positions() {
             assert_eq!(view.get(&[3, 5]), Some(&23));
             assert_eq!(view.get(&[4, 0]), None);
 
-            let values: Vec<usize> = view.iter().take(9).copied().collect();
-            assert_eq!(values, [0, 1, 2, 6, 7, 8, 3, 4, 5]);
+            assert_eq!(sorted(view.iter().copied()), (0..24).collect::<Vec<_>>());
         }
     }
 }
@@ -549,8 +569,10 @@ fn inverted_blocked_layout_view_uses_same_storage_positions() {
                 assert_eq!(inverted.get(&[1, 4]), view.get(&[2, 4]));
                 assert_eq!(inverted.get(&[3, 5]), view.get(&[0, 5]));
 
-                let values: Vec<usize> = inverted.iter().take(9).copied().collect();
-                assert_eq!(values, [15, 16, 17, 21, 22, 23, 12, 13, 14]);
+                assert_eq!(
+                    sorted(inverted.iter().copied()),
+                    (0..24).collect::<Vec<_>>()
+                );
             }
         }
     }

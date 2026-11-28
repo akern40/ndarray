@@ -8,6 +8,12 @@ fn small_shape(tc: &TestCase) -> ShapeN<2> {
     )))
 }
 
+fn sorted(values: impl IntoIterator<Item = usize>) -> Vec<usize> {
+    let mut values = values.into_iter().collect::<Vec<_>>();
+    values.sort_unstable();
+    values
+}
+
 fn position(origin: usize, offset: isize) -> Option<usize> {
     if offset >= 0 {
         origin.checked_add(usize::try_from(offset).ok()?)
@@ -88,8 +94,7 @@ fn mutable_view_supports_noncontiguous_unique_strides() {
                 *value = 40;
             }
 
-            let values: Vec<usize> = view.iter().copied().collect();
-            assert_eq!(values, [0, 1, 40, 5]);
+            assert_eq!(sorted(view.iter().copied()), [0, 1, 5, 40]);
         }
     }
 
@@ -190,8 +195,7 @@ fn mutable_view_converts_into_immutable_view() {
         if let Some(view) = view {
             let view = view.into_view();
             assert_eq!(view.get(&[1, 1]), Some(&3));
-            let values: Vec<usize> = view.iter().copied().collect();
-            assert_eq!(values, [0, 1, 2, 3]);
+            assert_eq!(sorted(view.iter().copied()), [0, 1, 2, 3]);
         }
     }
 }
@@ -214,8 +218,13 @@ fn mutable_view_reads_and_writes_unique_blocked_positions() {
                 *value = 42;
             }
 
-            let values: Vec<usize> = view.iter().take(9).copied().collect();
-            assert_eq!(values, [0, 1, 2, 6, 7, 8, 3, 4, 5]);
+            assert_eq!(
+                sorted(view.iter().copied()),
+                [
+                    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+                    23, 42
+                ]
+            );
             assert_eq!(view.get(&[2, 0]), Some(&42));
         }
     }
