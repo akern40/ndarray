@@ -3,7 +3,7 @@ use core::fmt;
 use nd_layout::{AxisOps, IndexSpace, Layout, Ranked};
 use nd_storage::{MutAccess, RefAccess, Storage};
 
-use crate::iter::{IndexIter, IndexedIter, OffsetIter};
+use crate::iter::{IndexedIter, OffsetIter};
 use crate::storage::validate_storage_layout;
 
 #[derive(Debug, Clone, Copy)]
@@ -53,32 +53,22 @@ impl<S: RefAccess, L: Layout> ArrayBase<S, L> {
     }
 
     #[must_use]
-    pub fn iter(&self) -> IndexIter<'_, S, L> {
-        self.index_iter()
-    }
-
-    #[must_use]
-    pub fn index_iter(&self) -> IndexIter<'_, S, L> {
-        IndexIter::new(self)
+    pub fn iter(&self) -> OffsetIter<'_, S, L> {
+        OffsetIter::new(self)
     }
 
     #[must_use]
     pub fn indexed_iter(&self) -> IndexedIter<'_, S, L> {
         IndexedIter::new(self)
     }
-
-    #[must_use]
-    pub fn offset_iter(&self) -> OffsetIter<'_, S, L> {
-        OffsetIter::new(self)
-    }
 }
 
 impl<'a, S: RefAccess, L: Layout> IntoIterator for &'a ArrayBase<S, L> {
     type Item = S::Ref<'a>;
-    type IntoIter = IndexIter<'a, S, L>;
+    type IntoIter = OffsetIter<'a, S, L>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.index_iter()
+        self.iter()
     }
 }
 

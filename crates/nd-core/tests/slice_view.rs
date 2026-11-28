@@ -147,12 +147,10 @@ fn iter_matches_enumerated_positions(tc: TestCase) {
                 }
             }
             let actual: Vec<usize> = view.iter().copied().collect();
-            let index_driven: Vec<usize> = view.index_iter().copied().collect();
-            let offset_driven: Vec<usize> = view.offset_iter().copied().collect();
+            let indexed: Vec<usize> = view.indexed_iter().map(|(_, value)| *value).collect();
 
             assert_eq!(actual, expected);
-            assert_eq!(index_driven, expected);
-            assert_eq!(offset_driven, expected);
+            assert_eq!(indexed, expected);
         }
     }
 }
@@ -184,16 +182,8 @@ fn iter_items_can_outlive_the_view() {
     } else {
         None
     };
-    let positional_first = if let Some(layout) = layout {
-        let view = SliceView::try_new(&data, layout, 2);
-        assert!(view.is_some());
-        view.and_then(|view| view.offset_iter().next())
-    } else {
-        None
-    };
 
     assert_eq!(first, Some(&30));
-    assert_eq!(positional_first, Some(&30));
 }
 
 #[hegel::test]
