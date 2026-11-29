@@ -1,5 +1,12 @@
 use crate::{Layout, Ranked};
 
+pub trait SplitAxis: Layout {
+    type Origins: Layout;
+    type Body: Layout;
+
+    fn split_axis(self, axis: usize) -> Option<(Self::Origins, Self::Body)>;
+}
+
 pub trait AxisOps: Layout {
     type Reversed: AxisOps;
     type Inverted: AxisOps;

@@ -1,5 +1,6 @@
 use crate::{
-    MutAccess, PositionSpace, RefAccess, Storage, position_space::displace_in_linear_space,
+    MutAccess, PositionSpace, RefAccess, RefRunAccess, Storage,
+    position_space::displace_in_linear_space,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -94,6 +95,17 @@ impl<'a, T> SliceStorageMut<'a, T> {
     }
 }
 
+impl<'data, T> RefRunAccess for SliceStorage<'data, T> {
+    type Run<'a>
+        = &'data [T]
+    where
+        Self: 'a;
+
+    fn run<'a>(&'a self, position: &Self::Position, len: usize) -> Option<Self::Run<'a>> {
+        self.slice(*position, len)
+    }
+}
+
 impl<T> Storage for SliceStorageMut<'_, T> {
     type Elem = T;
 }
@@ -106,6 +118,17 @@ impl<T> RefAccess for SliceStorageMut<'_, T> {
 
     fn get(&self, position: &Self::Position) -> Option<Self::Ref<'_>> {
         self.data.get(*position)
+    }
+}
+
+impl<T> RefRunAccess for SliceStorageMut<'_, T> {
+    type Run<'a>
+        = &'a [T]
+    where
+        Self: 'a;
+
+    fn run<'a>(&'a self, position: &Self::Position, len: usize) -> Option<Self::Run<'a>> {
+        self.slice(*position, len)
     }
 }
 

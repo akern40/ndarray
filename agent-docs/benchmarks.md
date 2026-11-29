@@ -100,10 +100,67 @@ from this; the implementation is a correctness-oriented baseline.
 These are retained as design lessons, not as a chronological record. See git history for exact historical
 context.
 
+## Vector-of-lanes probe: `3 × N` norms
+
+A separate benchmark computes one Euclidean norm for each vector in a vector-major logical `3 × N` array
+with strides `(1, 3)`, for `N = 16_384` `f32` vectors. The measured operation includes mapping every lane
+and collecting the `N` results into a new `Vec<f32>`; input and composed-view construction are outside the
+measured region.
+
+Representative local medians after consuming every lane plan through the shared `RefLane`
+sequence interface:
+
+| benchmark | median |
+|---|---:|
+| raw component-major x/y/z slices | ~3.27 µs |
+| rewrite fixed-width dense lanes (`SliceFixedLanes::<3>`) | **~3.92 µs** |
+| raw vector-major `as_chunks::<3>()` | ~3.92 µs |
+| raw chunks hidden behind a custom iterator wrapper | ~11.8 µs |
+| nalgebra `Matrix3xX::column_iter().norm()` | ~16.1 µs |
+| ndarray `axis_iter` over columns | ~30.3 µs |
+| ndarray `lanes` along the coordinate axis | ~30.3 µs |
+| rewrite dynamic-width dense lanes (`SliceDenseLanes`) | ~28.7 µs |
+| rewrite per-lane contiguous-run cursor (`ContiguousLanes`) | ~42.8 µs |
+| rewrite dynamic affine lanes (`AffineLanes`) | ~77.1 µs |
+| rewrite nested positional lanes (`PositionalLanes`) | ~94.7 µs |
+| rewrite direct positional element access | ~178 µs |
+
+The exact values move with machine and benchmark noise. The ratios are the important evidence.
+
+This probe now gives direct empirical support for the traversal-strength hierarchy:
+
+1. Nested positional lanes roughly halve the cost of direct positional element access, but remain far from
+   memory-aware traversal.
+2. Replacing per-element multiplicative affine recomputation with running affine cursors gives only a
+   modest improvement. Checked displacement and positional access still dominate that level of the ladder.
+3. Discovering contiguous lane interiors and using per-lane slice access improves performance further, but
+   per-lane displacement and range validation remain expensive when each lane contains only three elements.
+4. Bulk dynamic-width dense lanes match upstream ndarray's lane performance without knowing the lane width
+   at compile time. Runtime evidence is enough to reach a useful dynamic fast path.
+5. Fixed-width refinement is the dramatic small-vector win. Validating once that the dynamic lane width is
+   three and returning concrete `slice::Iter<[f32; 3]>` reaches the raw `as_chunks::<3>()` ceiling. The
+   outer lane count remains dynamic.
+6. The shared `RefLane` consumer abstraction does not erase that win. The benchmark now uses one generic
+   lane-norm consumer for positional, affine, contiguous, dynamic-dense, and fixed-width plans. Because
+   each instantiation remains monomorphized over the concrete lane representation, fixed-width lanes still
+   reach the raw fixed-chunk ceiling. Representation-aware consumption and representation-preserving
+   production are compatible.
+7. Component-major x/y/z memory is still slightly faster than vector-major contiguous triples for this
+   batch norm kernel. Contiguous small lanes are important, but lane orientation should not be assumed to
+   be universally optimal.
+8. nalgebra's statically known row count helps it beat dynamic-width lane iteration substantially, while
+   remaining well above the concrete fixed-chunk ceiling. This is evidence that static small widths are
+   valuable refinements, not prerequisites for respectable dynamic performance.
+9. The custom-iterator wrapper comparison still shows the stable-Rust collection wall. Hiding a slice
+   iterator behind a user-defined iterator with exact `size_hint` and forwarded `fold` loses the standard
+   library's internal trusted-length/specialized collection behavior. Strong concrete producer types must
+   survive through consumption, or consumers must become representation-aware.
+
 ## Next measurements needed
 
 1. Stage-cost benchmarks separating offset generation, displacement, and access.
-2. A run-oriented row-strided plan exploiting contiguous inner rows.
+2. Gapped contiguous-lane measurements on row-strided matrices, where per-lane runs are the intended path.
 3. A paged cursor plan comparing canonical linear positions with page/offset cursor state.
-4. Fold-forwarding experiments after cursor fusion, not before.
-5. Mutable traversal benchmarks only after the aliasing/trusted-contract design exists.
+4. Producer-consumption benchmarks that separate `map`/`fold` performance from `collect` performance.
+5. Trusted-length or representation-aware collection experiments for custom lane cursors.
+6. Mutable traversal benchmarks only after the aliasing/trusted-contract design exists.

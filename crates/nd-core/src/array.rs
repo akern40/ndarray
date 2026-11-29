@@ -4,6 +4,7 @@ use nd_layout::{AxisOps, IndexSpace, Layout, Ranked};
 use nd_storage::{MutAccess, RefAccess, Storage};
 
 use crate::iter::{IndexedIter, OffsetIter};
+use crate::lanes::RefLanes;
 use crate::storage::validate_storage_layout;
 use crate::traversal::{PositionalTraversal, RefTraversal};
 
@@ -63,6 +64,13 @@ impl<S: RefAccess, L: Layout> ArrayBase<S, L> {
         P: RefTraversal<S, L> + 'a,
     {
         plan.iter(&self.storage, &self.layout, &self.zero_position)
+    }
+
+    pub fn lanes_with<'a, P>(&'a self, plan: P) -> Option<P::Lanes<'a>>
+    where
+        P: RefLanes<S, L> + 'a,
+    {
+        plan.lanes(&self.storage, &self.layout, &self.zero_position)
     }
 
     #[must_use]

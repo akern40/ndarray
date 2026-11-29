@@ -114,6 +114,34 @@ Likewise, avoid copying ndarray's scattered API shape. Parallel lanes should not
 zipped before it can be parallelized. Producer/subarray traversal should expose the necessary structure
 more directly.
 
+## Traversal strength hierarchy
+
+Traversal optimization should be understood as a ladder of increasingly strong runtime or compile-time
+structure. Static shape is an optional refinement near the top of the ladder, not the foundation of the
+design.
+
+1. Fully general positional traversal: index to offset to position to checked access. This is the universal
+   correctness baseline and makes no structural assumptions.
+2. Dynamic affine cursors: offsets advance by runtime strides, avoiding repeated affine recomputation even
+   when no contiguous memory exists.
+3. Dynamically contiguous lanes or runs: runtime evidence establishes facts such as unit inner stride,
+   forward order, exact runtime lane lengths, or contiguous inner rows. Dynamic-length slice access can be
+   fast without any compile-time shape knowledge.
+4. Dense lane sequences: runtime evidence establishes that lanes are adjacent in lane order and together
+   form one contiguous span, allowing bulk decomposition rather than per-lane positional validation.
+5. Fixed-width refinement: a user or plan asks for a specific lane width `K`; runtime validation proves that
+   the dynamic lane length is `K`, after which lane items can become fixed types such as `&[T; K]`. The
+   outer lane count remains dynamic.
+6. Fully static layout representations: shapes, strides, or canonical relationships are encoded in types
+   from the beginning, removing validation and preserving facts through generic transformations.
+
+Runtime exactness is orthogonal to compile-time shape. Exact runtime lane counts enable exact allocation,
+and dynamic-length contiguous memory can still vectorize well. Fixed small widths mainly enable
+small-vector-style unrolling and typed lane items.
+
+Capability composition should follow this ladder. Missing facts mean graceful fallback to a weaker producer,
+not failure. Static facts strengthen producers where available but must not become mandatory.
+
 ## Capability layer below plans
 
 Plans are the escape hatch, but bespoke plans for every pair would recreate the combinatorial explosion.
@@ -170,6 +198,17 @@ Overlap structure matters:
 - multiplicity of elements is not enough; mutable subarray traversal requires disjointness of yielded
   regions.
 
+## Producer adapter interface
+
+A future nd-producer surface should aim for the ergonomic clarity of `itertools`: lazy producers that
+compose through small adapters and consumers with familiar iterator-like behavior. Element iterators may
+already interoperate with `itertools` because they implement `Iterator`; the open design problem is the
+multidimensional producer layer, where geometry-aware adapters and consumers need analogous composition
+without recreating ndarray's scattered API. Treat `itertools` as ergonomic evidence, not as a specification.
+Order-sensitive adapters need explicit scrutiny because shared element iteration is unordered: ordinary
+`Iterator` adapters compose mechanically, but operations such as `enumerate`, positional `take`, or
+order-dependent folding cannot acquire logical-order meaning from unordered traversal.
+
 ## Lending iterators
 
 Subarray traversal often needs items that borrow from the iterator or cursor state. Ordinary Rust
@@ -180,6 +219,112 @@ way that becomes permanent.
 Do not force all subarray producers into owning or backing-lifetime view types merely to satisfy ordinary
 `Iterator`. Preserve enough internal structure for lending item types, especially mutable disjoint lanes
 and chunks.
+
+## Lane capability experiment
+
+The first lane experiment now exists in `nd-core` for `StridedLayout<2>`. The important semantic correction
+is that lanes are persistent rank-one sequence-like views, not stateful iterators. The initial consumer-side
+capability is `RefLane`:
+
+```text
+len()
+get(index) -> Option<lane reference>
+iter() -> repeatable shared cursor
+```
+
+`is_empty()` is derived from `len()`. This makes random access and repeated iteration coherent. Positional
+and affine lane implementations therefore now consist of persistent lane views plus separate cursor types:
+`PositionalLane`/`PositionalLaneCursor` and `AffineLane`/`AffineLaneCursor`. The cursor remains stateful;
+the lane itself does not.
+
+The experiment immediately caught a semantic bug in the weaker plans. Positional and affine random access
+initially delegated directly to storage displacement, so `lane.get(lane.len())` could read the first
+element of the next lane if storage happened to contain it. Slice-like random access must first check the
+logical lane bound. Producer evidence about memory is not enough; the lane abstraction itself has semantic
+invariants.
+
+The current producer ladder is:
+
+- `PositionalLanes`: a nested positional correctness baseline. Its outer iterator yields persistent
+  positional lane views, and each lane uses multiplicative affine offset computation, displacement, and
+  checked access per element.
+- `AffineLanes`: replaces multiplicative offset recomputation with running affine cursors inside and
+  between lanes while retaining checked displacement and positional access.
+- `ContiguousLanes`: uses runtime evidence that lane interiors have unit stride and yields one contiguous
+  storage run per lane through `RefRunAccess`.
+- `SliceDenseLanes`: uses runtime evidence that contiguous lanes are densely packed and returns the concrete
+  standard `slice::ChunksExact` iterator over runtime-width lanes.
+- `SliceFixedLanes<K>`: validates once that dense runtime-width lanes have width `K` and returns the
+  concrete standard `slice::Iter<[T; K]>` iterator.
+
+All five lane representations implement `RefLane`. Slice lanes implement it for `&[T]`; fixed lanes implement
+it for `&[T; K]`. Their element references use the backing data lifetime rather than merely the temporary
+borrow of the lane object, and a test verifies that fixed-lane references can escape the scope in which the
+lane value was produced. That behavior is sound for immutable backing memory and important if lanes are
+cheap handles into persistent storage.
+
+The consumer experiment succeeded at its main goal. One generic function over `Lane: RefLane<Elem = T>` now
+collects lane values in tests, and one generic lane-norm function consumes all five benchmark plans. The
+post-construction consumer bound is small and ergonomic:
+
+```text
+I: Iterator<Item = Lane>
+Lane: RefLane<Elem = T>
+```
+
+The fully plan-generic construction function is much noisier because it must name backing, borrow, plan, and
+associated lane lifetimes. This suggests a useful split: plan selection and construction are advanced or
+infrastructure-like operations, while ordinary consumption can be simple once a lane iterator exists.
+
+Generic consumption did not regress the fixed-width fast path. `SliceFixedLanes::<3>` still measures in the
+same approximately 4-microsecond range as raw `as_chunks::<3>()`. Monomorphization preserves the concrete
+lane representation behind the generic `RefLane` bound. This is evidence that the Rust-style producer and
+consumer trait meeting point can preserve specialization without requiring a single erased lane type.
+
+Implementing `RefLane` directly for `&[T]` and `&[T; K]` exposed a Rust method-resolution hazard: inside
+the trait implementation, an unqualified `self.get(index)` can resolve recursively to the trait method
+instead of slice indexing/access. The implementation must fully qualify slice operations. The hazard is
+especially easy to hit because arrays otherwise obtain slice methods through autoderef. Treat this as an
+implementation lesson, not necessarily a fatal flaw in implementing lane capabilities for standard reference
+types.
+
+The experiment confirms that associated producer types are essential. The dynamic-width dense plan and the
+fixed-width plan can expose concrete standard iterators, while the weaker plans expose custom persistent
+views and cursors. One uniform iterator type would erase these differences before collection. A downstream
+integration test can implement `RefLanes` for a local plan wrapping `PositionalLanes`, preserving the same
+coherence escape hatch as element traversal, but the lifetime and associated-type boilerplate is substantial.
+
+`SplitAxis` currently uses rank-preserving unit-axis decomposition for strided layouts. Splitting axis `a`
+produces a lane-origin layout whose axis `a` length is one and a lane-body layout whose other axis lengths
+are one, with both retaining the original strides. This avoids rank-changing type machinery for traversal
+experiments. The experiment proves that the representation is mechanically workable, not that full `Layout`
+is the right output bound. Lane origins and bodies may ultimately need a lighter offset-geometry interface,
+especially once outer lane iteration order and higher-rank decompositions are designed. The names are also
+still suspect: `factor_axis` better describes the operation than `split_axis`, and `Outer`/`Inner` may be
+clearer than `Origins`/`Body`.
+
+The storage experiment exposed an important capability distinction. Slice storage can provide an exact
+contiguous run for any valid in-bounds position and length. Paged storage can sometimes provide contiguous
+runs but may stop at page boundaries, so the same simple capability cannot honestly cover both. The design
+likely needs separate levels such as guaranteed contiguous runs, maximum/partial run evidence, and cursors
+that stitch fragmented runs together. Treating a page-crossing failure as end-of-lane-iteration would be
+semantically wrong.
+
+Open design questions now concentrate on the consumer ladder rather than producer existence:
+
+- whether exact length, positional random access, and repeatable iteration are all mandatory baseline lane
+  semantics, or whether iterable-only lanes should be weaker;
+- how contiguous and fixed-width refinements should be named and exposed as consumer capabilities;
+- whether lane iterators should implement standard exact-size/double-ended traits where possible;
+- how backing lifetimes should be represented consistently for views, runs, decoded references, and future
+  storage-specific reference types;
+- whether `IndexSpace` or `Layout` should become explicitly rank-aware enough to express the semantic
+  rank-one lane body and rank-(R - 1) outer lane-position factorization.
+
+The first experiment is deliberately narrow. Positional, affine, and contiguous lane plans currently treat
+empty lane bodies as logical empty lanes, but dense chunked representations cannot yet represent them
+because zero-width chunking is invalid. The experiment does not define negative-pitch dense reversal,
+higher-rank outer lane ordering, mutable lane disjointness, or automatic plan selection.
 
 ## Near-term experiments
 

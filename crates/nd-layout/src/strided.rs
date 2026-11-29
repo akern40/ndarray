@@ -1,4 +1,6 @@
-use crate::{AxisOps, ConstRank, IndexSpace, Layout, Ranked, RowMajorIndices, Shape, ShapeN};
+use crate::{
+    AxisOps, ConstRank, IndexSpace, Layout, Ranked, RowMajorIndices, Shape, ShapeN, SplitAxis,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StridedLayout<const N: usize> {
@@ -293,6 +295,31 @@ impl<const N: usize> AxisOps for StridedLayout<N> {
             },
             translation,
         ))
+    }
+}
+
+impl<const N: usize> SplitAxis for StridedLayout<N> {
+    type Origins = Self;
+    type Body = Self;
+
+    fn split_axis(self, axis: usize) -> Option<(Self::Origins, Self::Body)> {
+        if axis >= N {
+            return None;
+        }
+
+        let shape = self.shape.into_array();
+        let mut origin_shape = shape;
+        if let Some(len) = origin_shape.get_mut(axis) {
+            *len = 1;
+        }
+        let mut body_shape = [1; N];
+        if let Some((target, len)) = body_shape.get_mut(axis).zip(shape.get(axis)) {
+            *target = *len;
+        }
+
+        let origins = Self::try_new(ShapeN::new(origin_shape), self.strides)?;
+        let body = Self::try_new(ShapeN::new(body_shape), self.strides)?;
+        Some((origins, body))
     }
 }
 

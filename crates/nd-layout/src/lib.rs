@@ -8,7 +8,7 @@ mod rank;
 mod shape;
 mod strided;
 
-pub use axis::{AxisOps, AxisSelection};
+pub use axis::{AxisOps, AxisSelection, SplitAxis};
 pub use blocked::BlockedLayout;
 pub use index_space::{IndexSpace, RowMajorIndices};
 pub use layout::{Layout, LogicalOffsets};
