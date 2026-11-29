@@ -1,4 +1,4 @@
-use crate::{Shape, ShapeN};
+use crate::ShapeN;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ContiguousRun {
@@ -58,45 +58,95 @@ impl RunAxis {
 }
 
 #[derive(Debug, Clone)]
-pub struct UnitStrideRuns<const N: usize> {
-    axes: [RunAxis; N],
+pub struct UnitStrideRuns<const N: usize, const F: usize = 1> {
+    axes: [[RunAxis; F]; N],
     active: usize,
-    positions: [usize; N],
+    positions: [[usize; F]; N],
     current_offset: isize,
     remaining_runs: usize,
     run_len: usize,
     element_len: usize,
 }
 
-fn memory_order_axes<const N: usize>(
-    shape: ShapeN<N>,
-    strides: [isize; N],
-) -> Option<([RunAxis; N], usize)> {
-    let mut axes = [RunAxis::EMPTY; N];
+fn flat_indices<const F: usize>(index: usize) -> Option<(usize, usize)> {
+    if F == 0 {
+        return None;
+    }
+    Some((index / F, index % F))
+}
+
+fn get_axis<const N: usize, const F: usize>(
+    axes: &[[RunAxis; F]; N],
+    index: usize,
+) -> Option<RunAxis> {
+    let (axis_index, part_index) = flat_indices::<F>(index)?;
+    axes.get(axis_index)?.get(part_index).copied()
+}
+
+fn set_axis<const N: usize, const F: usize>(
+    axes: &mut [[RunAxis; F]; N],
+    index: usize,
+    value: RunAxis,
+) -> Option<()> {
+    let (axis_index, part_index) = flat_indices::<F>(index)?;
+    *axes.get_mut(axis_index)?.get_mut(part_index)? = value;
+    Some(())
+}
+
+fn get_position_mut<const N: usize, const F: usize>(
+    positions: &mut [[usize; F]; N],
+    index: usize,
+) -> Option<&mut usize> {
+    let (axis_index, part_index) = flat_indices::<F>(index)?;
+    positions.get_mut(axis_index)?.get_mut(part_index)
+}
+
+fn virtual_element_len<const N: usize, const F: usize>(lengths: &[[usize; F]; N]) -> Option<usize> {
+    let mut size = 1_usize;
+    for axis_lengths in lengths {
+        for len in axis_lengths {
+            size = size.checked_mul(*len)?;
+        }
+    }
+    Some(size)
+}
+
+fn memory_order_axes<const N: usize, const F: usize>(
+    lengths: [[usize; F]; N],
+    strides: [[isize; F]; N],
+) -> Option<([[RunAxis; F]; N], usize)> {
+    if F == 0 {
+        return None;
+    }
+
+    let mut axes = [[RunAxis::EMPTY; F]; N];
     let mut count = 0_usize;
     for axis_index in 0..N {
-        let axis_len = shape.as_array().get(axis_index).copied()?;
-        let stride = strides.get(axis_index).copied()?;
-        if axis_len <= 1 {
-            continue;
+        for part_index in 0..F {
+            let axis_len = lengths.get(axis_index)?.get(part_index).copied()?;
+            let stride = strides.get(axis_index)?.get(part_index).copied()?;
+            if axis_len <= 1 {
+                continue;
+            }
+            if stride <= 0 {
+                return None;
+            }
+            let run_axis = RunAxis::new(axis_len, stride)?;
+            set_axis(&mut axes, count, run_axis)?;
+            count = count.checked_add(1)?;
         }
-        if stride <= 0 {
-            return None;
-        }
-        let run_axis = RunAxis::new(axis_len, stride)?;
-        *axes.get_mut(count)? = run_axis;
-        count = count.checked_add(1)?;
     }
 
     for sorted_index in 1..count {
         let mut inner_index = sorted_index;
         while inner_index > 0 {
-            let inner = axes.get(inner_index).copied()?;
-            let previous = axes.get(inner_index - 1).copied()?;
+            let inner = get_axis(&axes, inner_index)?;
+            let previous = get_axis(&axes, inner_index - 1)?;
             if inner.stride >= previous.stride {
                 break;
             }
-            axes.swap(inner_index, inner_index - 1);
+            set_axis(&mut axes, inner_index, previous)?;
+            set_axis(&mut axes, inner_index - 1, inner)?;
             inner_index -= 1;
         }
     }
@@ -104,35 +154,38 @@ fn memory_order_axes<const N: usize>(
     Some((axes, count))
 }
 
-fn coalesce_axes<const N: usize>(
-    axes: [RunAxis; N],
+fn coalesce_axes<const N: usize, const F: usize>(
+    axes: [[RunAxis; F]; N],
     count: usize,
-) -> Option<([RunAxis; N], usize)> {
-    let mut coalesced = [RunAxis::EMPTY; N];
+) -> Option<([[RunAxis; F]; N], usize)> {
+    let mut coalesced = [[RunAxis::EMPTY; F]; N];
     let mut active = 0_usize;
-    let mut current = axes.first().copied()?;
+    let mut current = get_axis(&axes, 0)?;
     for index in 1..count {
-        let next = axes.get(index).copied()?;
+        let next = get_axis(&axes, index)?;
         let current_len = isize::try_from(current.len).ok()?;
         let boundary = current_len.checked_mul(current.stride)?;
         if next.stride == boundary {
             let merged_len = current.len.checked_mul(next.len)?;
             current = RunAxis::new(merged_len, current.stride)?;
         } else {
-            *coalesced.get_mut(active)? = current;
+            set_axis(&mut coalesced, active, current)?;
             active = active.checked_add(1)?;
             current = next;
         }
     }
-    *coalesced.get_mut(active)? = current;
+    set_axis(&mut coalesced, active, current)?;
     active = active.checked_add(1)?;
     Some((coalesced, active))
 }
 
-fn advancement_overflows<const N: usize>(axes: &[RunAxis; N], active: usize) -> bool {
+fn advancement_overflows<const N: usize, const F: usize>(
+    axes: &[[RunAxis; F]; N],
+    active: usize,
+) -> bool {
     let mut total = 0_isize;
     for index in 0..active {
-        let Some(run_axis) = axes.get(index) else {
+        let Some(run_axis) = get_axis(axes, index) else {
             return true;
         };
         let Some(next_total) = total.checked_add(run_axis.span) else {
@@ -143,15 +196,19 @@ fn advancement_overflows<const N: usize>(axes: &[RunAxis; N], active: usize) -> 
     false
 }
 
-impl<const N: usize> UnitStrideRuns<N> {
+impl<const N: usize, const F: usize> UnitStrideRuns<N, F> {
     #[must_use]
-    pub fn new(shape: ShapeN<N>, strides: [isize; N]) -> Option<Self> {
-        let element_len = shape.size()?;
+    pub fn from_virtual_axes(lengths: [[usize; F]; N], strides: [[isize; F]; N]) -> Option<Self> {
+        if F == 0 {
+            return None;
+        }
+
+        let element_len = virtual_element_len(&lengths)?;
         if element_len == 0 {
             return Some(Self {
-                axes: [RunAxis::EMPTY; N],
+                axes: [[RunAxis::EMPTY; F]; N],
                 active: 0,
-                positions: [0; N],
+                positions: [[0; F]; N],
                 current_offset: 0,
                 remaining_runs: 0,
                 run_len: 0,
@@ -159,12 +216,12 @@ impl<const N: usize> UnitStrideRuns<N> {
             });
         }
 
-        let (axes, count) = memory_order_axes(shape, strides)?;
+        let (axes, count) = memory_order_axes(lengths, strides)?;
         if count == 0 {
             return Some(Self {
                 axes,
                 active: 0,
-                positions: [0; N],
+                positions: [[0; F]; N],
                 current_offset: 0,
                 remaining_runs: 1,
                 run_len: 1,
@@ -172,7 +229,7 @@ impl<const N: usize> UnitStrideRuns<N> {
             });
         }
 
-        if axes.first().copied()?.stride != 1 {
+        if get_axis(&axes, 0)?.stride != 1 {
             return None;
         }
         let (coalesced, active) = coalesce_axes(axes, count)?;
@@ -180,7 +237,7 @@ impl<const N: usize> UnitStrideRuns<N> {
             return None;
         }
 
-        let first = coalesced.first().copied()?;
+        let first = get_axis(&coalesced, 0)?;
         let run_len = first.len;
         if run_len == 0 || element_len % run_len != 0 {
             return None;
@@ -190,7 +247,7 @@ impl<const N: usize> UnitStrideRuns<N> {
         Some(Self {
             axes: coalesced,
             active,
-            positions: [0; N],
+            positions: [[0; F]; N],
             current_offset: 0,
             remaining_runs,
             run_len,
@@ -210,10 +267,10 @@ impl<const N: usize> UnitStrideRuns<N> {
 
     fn advance_outer(&mut self) -> bool {
         for axis_index in 1..self.active {
-            let Some(run_axis) = self.axes.get(axis_index).copied() else {
+            let Some(run_axis) = get_axis(&self.axes, axis_index) else {
                 unreachable!()
             };
-            let Some(position) = self.positions.get_mut(axis_index) else {
+            let Some(position) = get_position_mut(&mut self.positions, axis_index) else {
                 unreachable!()
             };
             let Some(incremented) = (*position).checked_add(1) else {
@@ -237,7 +294,20 @@ impl<const N: usize> UnitStrideRuns<N> {
     }
 }
 
-impl<const N: usize> Iterator for UnitStrideRuns<N> {
+impl<const N: usize> UnitStrideRuns<N, 1> {
+    #[must_use]
+    pub fn new(shape: ShapeN<N>, strides: [isize; N]) -> Option<Self> {
+        let mut lengths = [[0_usize; 1]; N];
+        let mut virtual_strides = [[0_isize; 1]; N];
+        for axis in 0..N {
+            lengths[axis][0] = shape.as_array().get(axis).copied()?;
+            virtual_strides[axis][0] = strides.get(axis).copied()?;
+        }
+        Self::from_virtual_axes(lengths, virtual_strides)
+    }
+}
+
+impl<const N: usize, const F: usize> Iterator for UnitStrideRuns<N, F> {
     type Item = ContiguousRun;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -257,7 +327,7 @@ impl<const N: usize> Iterator for UnitStrideRuns<N> {
     }
 }
 
-impl<const N: usize> ExactSizeIterator for UnitStrideRuns<N> {
+impl<const N: usize, const F: usize> ExactSizeIterator for UnitStrideRuns<N, F> {
     fn len(&self) -> usize {
         self.remaining_runs
     }

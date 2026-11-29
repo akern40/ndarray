@@ -70,3 +70,61 @@ fn run_traversal_stitches_blocked_runs_across_pages() {
     let values = array.iter_with(RunTraversal).copied().collect::<Vec<_>>();
     assert_eq!(values, data);
 }
+
+#[test]
+fn run_traversal_covers_memory_contiguous_rank_three_blocked_layout() {
+    let data: Vec<_> = (0..512).collect();
+    let Some(layout) = BlockedLayout::try_new(
+        ShapeN::new([8, 8, 8]),
+        ShapeN::new([2, 2, 2]),
+        [128, 32, 8],
+        [4, 2, 1],
+    ) else {
+        unreachable!()
+    };
+    let storage = SliceStorage::new(&data);
+    let Some(array) = ArrayBase::try_compose(storage, layout, 0) else {
+        unreachable!()
+    };
+
+    let values = array.iter_with(RunTraversal).copied().collect::<Vec<_>>();
+    assert_eq!(values, data);
+}
+
+#[test]
+fn run_traversal_covers_gapped_rank_three_blocked_layout() {
+    let data: Vec<_> = (0..638).collect();
+    let Some(layout) = BlockedLayout::try_new(
+        ShapeN::new([8, 8, 8]),
+        ShapeN::new([2, 2, 2]),
+        [160, 40, 10],
+        [4, 2, 1],
+    ) else {
+        unreachable!()
+    };
+    let storage = SliceStorage::new(&data);
+    let Some(array) = ArrayBase::try_compose(storage, layout, 0) else {
+        unreachable!()
+    };
+
+    let mut positional = array.iter().copied().collect::<Vec<_>>();
+    let mut runs = array.iter_with(RunTraversal).copied().collect::<Vec<_>>();
+    positional.sort_unstable();
+    runs.sort_unstable();
+    assert_eq!(runs, positional);
+}
+
+#[test]
+fn run_traversal_covers_rank_zero_blocked_layout() {
+    let data = [7_usize];
+    let Some(layout) = BlockedLayout::<0>::try_new(ShapeN::new([]), ShapeN::new([]), [], []) else {
+        unreachable!()
+    };
+    let storage = SliceStorage::new(&data);
+    let Some(array) = ArrayBase::try_compose(storage, layout, 0) else {
+        unreachable!()
+    };
+
+    let values = array.iter_with(RunTraversal).copied().collect::<Vec<_>>();
+    assert_eq!(values, data);
+}

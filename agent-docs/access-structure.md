@@ -107,17 +107,20 @@ is executor overhead, not whether storage/layout composition is fundamentally bl
 The second vertical slice generalizes the first experiment across layout families. `ContiguousRun`,
 `UnitStrideRuns`, and the `UnorderedRuns` evidence trait now live in `nd-layout`. `UnitStrideRuns` is no
 longer strided-layout machinery; it is a generic coalescer for independent affine Cartesian axes. A strided
-layout uses its axes directly. A rank-two blocked layout instead decomposes each logical axis into inner and
-outer virtual axes, producing four virtual affine axes, and then reuses the same coalescer.
+layout uses its axes directly. A blocked layout instead decomposes each logical axis into inner and outer virtual axes and then
+reuses the same coalescer. `UnitStrideRuns` now has a small fan-in dimension: strided layouts use one
+virtual axis per source axis, while blocked layouts use two. The fan-in axes are stored in nested arrays
+such as `[[RunAxis; 2]; N]`, avoiding both allocation and unavailable const-generic arithmetic like
+`2 * N`.
 
 `nd-core` now owns the generic `RunTraversal` plan. It works for any layout implementing `UnorderedRuns`
 and any storage implementing `RefRunAccess`, choosing `PositionRunIter` when evidence is available and
 positional traversal otherwise. `StridedRunTraversal` and the slice-specific compatibility layers have been
 removed rather than kept as separate implementations.
 
-Correctness tests cover blocked layouts over both slice and paged storage. In particular, paged traversal
-stitches the blocked layout's contiguous memory-order evidence across page boundaries without either
-implementation crate knowing about the other.
+Correctness tests cover blocked layouts over both slice and paged storage, including rank-zero, rank-two,
+and rank-three blocked layouts. In particular, paged traversal stitches the blocked layout's contiguous
+memory-order evidence across page boundaries without either implementation crate knowing about the other.
 
 Representative local medians for the 128 by 128 `u64` traversal benchmark:
 
@@ -143,8 +146,6 @@ The experiment therefore now provides initial evidence in both composition direc
 Important limitations remain:
 
 - `UnorderedRuns` is unordered occurrence evidence only; it does not solve logical-order traversal.
-- blocked evidence is currently implemented only for rank two because each logical axis expands to two
-  virtual axes and stable Rust cannot express `2 * N` in const-generic array lengths;
 - complete-block blocked layouts still produce uniform run lengths after coalescing, so variable-length
   layout evidence remains untested;
 - layouts without a positive unit-stride interior fall back to positional traversal rather than emitting
