@@ -156,11 +156,72 @@ This probe now gives direct empirical support for the traversal-strength hierarc
    library's internal trusted-length/specialized collection behavior. Strong concrete producer types must
    survive through consumption, or consumers must become representation-aware.
 
+
+## Adaptive run-iteration snapshot
+
+Representative local medians from the normalized run-cursor experiment, again for a 128 by 128 `u64` array:
+
+| benchmark | median |
+|---|---:|
+| raw Rust contiguous slice sum | ~1.27 µs |
+| positional contiguous sum | ~32.5 µs |
+| `SliceStridedTraversal` contiguous sum | ~1.26 µs |
+| `SliceStridedRunTraversal` contiguous sum | **~1.27 µs** |
+| positional row-strided sum | ~33.7 µs |
+| `SliceStridedTraversal` row-strided sum | ~72.7 µs |
+| `SliceStridedRunTraversal` row-strided sum | **~2.25 µs** |
+| ndarray row-strided sum | ~1.98 µs |
+| positional reversed-axes sum | ~32.3 µs |
+| `SliceStridedRunTraversal` reversed-axes sum | **~1.30 µs** |
+| ndarray reversed-axes sum | ~5.71 µs |
+
+The reversed-axes comparison is semantic evidence as well as performance evidence: the adaptive run iterator
+exploits unspecified-order traversal by using memory order, while upstream ndarray's default iterator and the
+rewrite's positional baseline retain logical-index order.
+
+Collection measurements from the same experiment:
+
+| benchmark | median |
+|---|---:|
+| raw Rust contiguous slice collection/copy | ~2.58 µs |
+| positional contiguous collect | ~70.7 µs |
+| `SliceStridedRunTraversal` contiguous collect | ~32.8 µs |
+| `SliceStridedRunTraversal` row-strided collect | ~34.3 µs |
+
+The collection results do not contradict the fold results. They isolate the stable-Rust custom-iterator
+collection wall: even when the adaptive iterator knows its exact length and its fold reaches slice speed,
+`collect::<Vec<_>>()` cannot use the standard library's internal trusted-length specialization.
+
+## Adaptive lane snapshot
+
+Representative local medians for the existing vector-major `3 × 16_384` `f32` norm benchmark:
+
+| benchmark | median |
+|---|---:|
+| raw vector-major `as_chunks::<3>()` collect | ~4.0-4.4 µs |
+| fixed-width `SliceFixedLanes::<3>` collect | ~4.1 µs |
+| dynamic dense `SliceDenseLanes` collect | ~29.7 µs |
+| adaptive `SliceStridedLanes` collect | ~53.8 µs |
+| dynamic dense `SliceDenseLanes` fold/sum | ~29.0 µs |
+| adaptive `SliceStridedLanes` fold/sum | **~29.0 µs** |
+| contiguous per-lane `ContiguousLanes` collect | ~44.4 µs |
+
+The fold/collect split is the central finding. In fold-style consumption, the adaptive outer implementation
+matches once on its dense representation and constructs contiguous lane variants inside that branch; after
+inlining, representation information survives and adaptive lanes reach the dynamic dense ceiling. In
+pull-style collection, every `next()` returns the same enum type without static variant information, so the
+consumer repeatedly crosses a representation boundary. Adaptive dynamic lanes are therefore not a complete
+substitute for representation-preserving lane types, especially for small lanes.
+
+This is also evidence that internal-versus-external iteration is not merely a stylistic choice. Push-style
+terminal consumption can preserve runtime-selected representation information that pull-style iteration
+erases. The ergonomic cost is greatest for lanes because their item types differ; element iteration has a
+uniform item type and is much more amenable to adaptive pull iterators.
+
 ## Next measurements needed
 
 1. Stage-cost benchmarks separating offset generation, displacement, and access.
 2. Gapped contiguous-lane measurements on row-strided matrices, where per-lane runs are the intended path.
 3. A paged cursor plan comparing canonical linear positions with page/offset cursor state.
-4. Producer-consumption benchmarks that separate `map`/`fold` performance from `collect` performance.
-5. Trusted-length or representation-aware collection experiments for custom lane cursors.
+4. Trusted-length or representation-aware collection experiments for custom lane cursors.
 6. Mutable traversal benchmarks only after the aliasing/trusted-contract design exists.

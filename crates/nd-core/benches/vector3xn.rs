@@ -2,7 +2,7 @@ use divan::Bencher;
 use nalgebra::Matrix3xX;
 use nd_core::{
     AffineLanes, ContiguousLanes, PositionalLanes, RefLane, RefLanes, SliceDenseLanes,
-    SliceFixedLanes, SliceView,
+    SliceFixedLanes, SliceStridedLanes, SliceView,
 };
 use nd_layout::{ShapeN, StridedLayout};
 use nd_storage::SliceStorage;
@@ -154,6 +154,28 @@ fn collect_rewrite_dense_lanes(view: &SliceView<'_, f32, StridedLayout<2>>) -> V
 
 fn collect_rewrite_fixed_lanes(view: &SliceView<'_, f32, StridedLayout<2>>) -> Vec<f32> {
     collect_rewrite_lanes(view, SliceFixedLanes::<3>::along(0))
+}
+
+fn collect_rewrite_adaptive_lanes(view: &SliceView<'_, f32, StridedLayout<2>>) -> Vec<f32> {
+    collect_rewrite_lanes(view, SliceStridedLanes::along(0))
+}
+
+fn fold_rewrite_adaptive_lanes(view: &SliceView<'_, f32, StridedLayout<2>>) -> f32 {
+    let Some(lanes) = view.lanes_with(SliceStridedLanes::along(0)) else {
+        unreachable!()
+    };
+    lanes
+        .map(|lane| lane.iter().map(|value| value * value).sum::<f32>().sqrt())
+        .sum()
+}
+
+fn fold_rewrite_dense_lanes(view: &SliceView<'_, f32, StridedLayout<2>>) -> f32 {
+    let Some(lanes) = view.lanes_with(SliceDenseLanes::along(0)) else {
+        unreachable!()
+    };
+    lanes
+        .map(|lane| lane.iter().map(|value| value * value).sum::<f32>().sqrt())
+        .sum()
 }
 
 fn collect_ndarray_axis_iter(array: &Array2<f32>) -> Vec<f32> {
@@ -334,6 +356,49 @@ fn rewrite_dense_lane_norms(bencher: Bencher<'_, '_>) {
 
     bencher.bench_local(|| {
         divan::black_box(collect_rewrite_dense_lanes(&view));
+    });
+}
+
+#[divan::bench]
+fn rewrite_adaptive_lane_norms(bencher: Bencher<'_, '_>) {
+    let data = input_data();
+    let reference = collect_slice_chunks(&data);
+    let Some(view) = SliceView::try_new(&data, vector_layout(), 0) else {
+        unreachable!()
+    };
+    assert_matches_reference(&collect_rewrite_adaptive_lanes(&view), &reference);
+    let view = divan::black_box(view);
+
+    bencher.bench_local(|| {
+        divan::black_box(collect_rewrite_adaptive_lanes(&view));
+    });
+}
+
+#[divan::bench]
+fn rewrite_adaptive_lane_norms_fold(bencher: Bencher<'_, '_>) {
+    let data = input_data();
+    let Some(view) = SliceView::try_new(&data, vector_layout(), 0) else {
+        unreachable!()
+    };
+    assert!(fold_rewrite_adaptive_lanes(&view).is_finite());
+    let view = divan::black_box(view);
+
+    bencher.bench_local(|| {
+        divan::black_box(fold_rewrite_adaptive_lanes(&view));
+    });
+}
+
+#[divan::bench]
+fn rewrite_dense_lane_norms_fold(bencher: Bencher<'_, '_>) {
+    let data = input_data();
+    let Some(view) = SliceView::try_new(&data, vector_layout(), 0) else {
+        unreachable!()
+    };
+    assert!(fold_rewrite_dense_lanes(&view).is_finite());
+    let view = divan::black_box(view);
+
+    bencher.bench_local(|| {
+        divan::black_box(fold_rewrite_dense_lanes(&view));
     });
 }
 

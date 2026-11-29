@@ -1,4 +1,4 @@
-use nd_core::{PositionalTraversal, RefTraversal, SliceView};
+use nd_core::{PositionalTraversal, RefTraversal, SliceStridedRunTraversal, SliceView};
 use nd_layout::{ShapeN, StridedLayout};
 use nd_storage::{RefAccess, SliceStorage};
 
@@ -74,4 +74,54 @@ fn downstream_plan_types_can_wrap_positional_traversal() {
             assert_eq!(values, [10, 11, 12]);
         }
     }
+}
+
+#[test]
+fn run_traversal_covers_gapped_rows() {
+    let data: Vec<_> = (0..8).collect();
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), [4, 1]) else {
+        unreachable!()
+    };
+    let Some(view) = SliceView::try_new(&data, layout, 0) else {
+        unreachable!()
+    };
+
+    let values = view
+        .iter_with(SliceStridedRunTraversal)
+        .copied()
+        .collect::<Vec<_>>();
+    assert_eq!(values, vec![0, 1, 2, 4, 5, 6]);
+}
+
+#[test]
+fn run_traversal_coalesces_permuted_dense_layouts_in_memory_order() {
+    let data: Vec<_> = (0..24).collect();
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3, 4]), [4, 8, 1]) else {
+        unreachable!()
+    };
+    let Some(view) = SliceView::try_new(&data, layout, 0) else {
+        unreachable!()
+    };
+
+    let values = view
+        .iter_with(SliceStridedRunTraversal)
+        .copied()
+        .collect::<Vec<_>>();
+    assert_eq!(values, data);
+}
+
+#[test]
+fn run_traversal_fold_continues_correctly_after_next() {
+    let data: Vec<_> = (0..8).collect();
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), [4, 1]) else {
+        unreachable!()
+    };
+    let Some(view) = SliceView::try_new(&data, layout, 0) else {
+        unreachable!()
+    };
+    let mut iter = view.iter_with(SliceStridedRunTraversal);
+    assert_eq!(iter.next().copied(), Some(0));
+
+    let values = iter.copied().collect::<Vec<_>>();
+    assert_eq!(values, vec![1, 2, 4, 5, 6]);
 }

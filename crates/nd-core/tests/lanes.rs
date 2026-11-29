@@ -1,6 +1,6 @@
 use nd_core::{
     AffineLanes, ContiguousLanes, PositionalLanes, RefLane, RefLanes, SliceDenseLanes,
-    SliceFixedLanes, SliceView,
+    SliceFixedLanes, SliceStridedLanes, SliceView,
 };
 use nd_layout::{IndexSpace, ShapeN, SplitAxis, StridedLayout};
 use nd_storage::SliceStorage;
@@ -452,4 +452,70 @@ fn invalid_lane_axes_are_rejected() {
     assert!(view.lanes_with(ContiguousLanes::along(2)).is_none());
     assert!(view.lanes_with(SliceDenseLanes::along(2)).is_none());
     assert!(view.lanes_with(SliceFixedLanes::<3>::along(2)).is_none());
+}
+
+#[test]
+fn adaptive_lanes_use_contiguous_rank_two_rows() {
+    let data = [1, 2, 3, 4, 5, 6];
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), [3, 1]) else {
+        unreachable!()
+    };
+    let Some(view) = SliceView::try_new(&data, layout, 0) else {
+        unreachable!()
+    };
+
+    let Some(values) = lane_values(&view, SliceStridedLanes::along(1)) else {
+        unreachable!()
+    };
+    assert_eq!(values, vec![vec![1, 2, 3], vec![4, 5, 6]]);
+}
+
+#[test]
+fn adaptive_lanes_cover_rank_three_origins() {
+    let data: Vec<_> = (0..24).collect();
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3, 4]), [12, 4, 1]) else {
+        unreachable!()
+    };
+    let Some(view) = SliceView::try_new(&data, layout, 0) else {
+        unreachable!()
+    };
+    let Some(lanes) = view.lanes_with(SliceStridedLanes::along(2)) else {
+        unreachable!()
+    };
+
+    let values = lanes
+        .map(|lane| lane.iter().copied().collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let mut expected = Vec::new();
+    for i in 0..2 {
+        for j in 0..3 {
+            expected.push((0..4).map(|k| data[i * 12 + j * 4 + k]).collect::<Vec<_>>());
+        }
+    }
+    assert_eq!(values, expected);
+}
+
+#[test]
+fn adaptive_lanes_cover_strided_interiors() {
+    let data: Vec<_> = (0..30).collect();
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3, 4]), [15, 1, 4]) else {
+        unreachable!()
+    };
+    let Some(view) = SliceView::try_new(&data, layout, 0) else {
+        unreachable!()
+    };
+    let Some(lanes) = view.lanes_with(SliceStridedLanes::along(1)) else {
+        unreachable!()
+    };
+
+    let values = lanes
+        .map(|lane| lane.iter().copied().collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let mut expected = Vec::new();
+    for i in 0..2 {
+        for k in 0..4 {
+            expected.push((0..3).map(|j| data[i * 15 + j + k * 4]).collect::<Vec<_>>());
+        }
+    }
+    assert_eq!(values, expected);
 }

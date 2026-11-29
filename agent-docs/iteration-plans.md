@@ -336,11 +336,95 @@ empty lane bodies as logical empty lanes, but dense chunked representations cann
 because zero-width chunking is invalid. The experiment does not define negative-pitch dense reversal,
 higher-rank outer lane ordering, mutable lane disjointness, or automatic plan selection.
 
+
+## Adaptive slice-strided run experiment
+
+The first rank-`N` normalization/coalescing experiment now exists. `nd-layout` has `UnitStrideRuns<N>`,
+which currently accepts nonzero positive-stride strided layouts, sorts non-singleton axes by memory stride,
+coalesces adjacent axes when the next stride equals the prior axis length times stride, and yields maximal
+contiguous memory runs. Negative strides and zero strides currently cause the adaptive element plan to fall
+back rather than being normalized.
+
+`SliceStridedRunTraversal` in `nd-core` uses that evidence for `SliceStorage × StridedLayout<N>`. It exposes
+one concrete public iterator type whose hidden implementation is either a contiguous-run cursor or the
+positional baseline. The run cursor forwards `fold` through whole backing slices. This is the first useful
+test of a data-driven adaptive iterator rather than a family of unrelated concrete traversal types.
+
+The element-iteration result is strong. In local 128 by 128 `u64` benchmarks, the adaptive run iterator is
+approximately at the direct-slice ceiling for contiguous layouts, approximately 2.2 microseconds for
+row-strided layouts with contiguous rows, and approximately 1.3 microseconds for reversed dense axes because
+unspecified-order iteration permits memory-order traversal. Positional traversal remains around 32
+microseconds in the same local snapshot. This supports the hypothesis that one adaptive concrete type can go
+far for element iteration, where every representation yields the same item type.
+
+Collection is different. `collect::<Vec<_>>()` through the custom adaptive iterator remains around 33
+microseconds even when traversal is one contiguous run, while collecting a raw slice is around 2.6
+microseconds. Exact `size_hint` is not enough: stable Rust does not expose the standard library's internal
+trusted-length collection specialization to user-defined iterators. Fast `fold` does not imply fast
+`collect`. Terminal built-ins, representation-preserving concrete iterators, or future standard-library
+capabilities are separate design problems.
+
+The lane half of the experiment is `SliceStridedLanes`. It is rank-generic over `StridedLayout<N>` and
+returns one public adaptive lane enum with contiguous slice lanes and positional fallback lanes. Its outer
+lane-position iterator uses rank-`N` strided offsets rather than the rank-two pitch shortcut. It also detects
+when unit-stride lanes are densely packed in logical outer-lane order and then uses `slice::ChunksExact` as
+the outer producer. This detection is a lane-specific use of the same axis-coalescing algebra, currently
+restricted to logical outer order rather than memory-reordered outer order.
+
+The lane result is more nuanced than the element result. In the `3 × N` norm benchmark, adaptive dynamic
+lanes reach the dynamic dense-lane performance of approximately 29 microseconds for fold-style consumption.
+That is evidence for consumer inversion: when the outer adaptive iterator's `fold` constructs contiguous
+variant values inside one matched branch, the compiler can propagate the representation through the consumer.
+In pull-style `collect`, the same adaptive lanes cost approximately 54 microseconds versus approximately 30
+microseconds for concrete dense lanes. The enum variant is no longer statically visible after crossing each
+`next()` call, and the collection loop repeatedly rediscovers it. This is direct evidence that heterogeneous
+lane representations are not merely an implementation detail when representation affects the item type.
+
+The emerging boundary is therefore:
+
+```text
+element iteration:
+  adaptive concrete iterators can cover much of slice × strided storage well
+
+lane/subarray iteration:
+  adaptive types are useful, but heterogeneous item representations preserve optimization
+  most strongly when consumed through traits or representation-aware terminal operations
+
+fixed small widths:
+  const-generic evidence remains a separate ceiling and cannot be manufactured at runtime
+```
+
+The current adaptive lane implementation is experimental. It does not reorder outer lane positions by memory
+stride, does not normalize negative lane interiors, does not yet use affine cursor state for non-contiguous
+lanes, and does not resolve whether positional, affine, and contiguous rank-two plans remain independent
+public plans or become internal representations/fallbacks.
+
+## API direction implied by the experiments
+
+Plans increasingly look like compilation machinery rather than user-facing vocabulary. A future facade type
+for common slice-backed strided arrays can expose semantic operations while hiding plan selection and most
+associated-type machinery. The richer storage/layout/plan library remains underneath for extension and
+nonstandard representations.
+
+The preferred semantic axis is two forms of traversal where order matters:
+
+```text
+unspecified order
+logical order
+```
+
+Indexed iteration may not need to be a third ordering API if logical-order traversal can carry indices or
+if index generation is treated as a separate adapter. That remains undecided.
+
+`RefLane` is semantically a persistent finite rank-one sequence with exact length, random access, and
+repeatable shared iteration. `Sequence` is currently the preferred eventual name over `Lane` for that
+capability; no rename has been performed yet.
+
 ## Near-term experiments
 
 1. Implement a second optimized plan family for `PagedStorage × StridedLayout`. This should expose whether
    canonical positions and cursor positions need to diverge.
-2. Explore run-oriented layout capabilities using row-strided contiguous inner rows.
+2. Extend run-oriented layout capabilities with negative-stride normalization, logical-order variants, and memory-ordered outer lane positions.
 3. Decide how fold/unsigned-size/double-ended capabilities propagate through plan iterator wrappers.
 4. Prototype mutable traversal only after the trusted-uniqueness and unchecked-access boundary is clear.
 5. Defer automatic plan selection until at least two nontrivial plan families exist.
