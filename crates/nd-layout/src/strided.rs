@@ -31,15 +31,15 @@ impl<const N: usize> StridedLayout<N> {
 }
 
 #[derive(Debug, Clone)]
-pub struct StridedOffsets<'a, const N: usize> {
-    shape: &'a ShapeN<N>,
-    strides: &'a [isize; N],
+pub struct StridedOffsets<const N: usize> {
+    shape: ShapeN<N>,
+    strides: [isize; N],
     index: Option<[usize; N]>,
     offset: isize,
 }
 
-impl<'a, const N: usize> StridedOffsets<'a, N> {
-    fn new(layout: &'a StridedLayout<N>) -> Self {
+impl<const N: usize> StridedOffsets<N> {
+    fn new(layout: &StridedLayout<N>) -> Self {
         let index = layout
             .shape
             .as_array()
@@ -47,21 +47,21 @@ impl<'a, const N: usize> StridedOffsets<'a, N> {
             .all(|len| *len > 0)
             .then_some([0; N]);
         Self {
-            shape: &layout.shape,
-            strides: &layout.strides,
+            shape: layout.shape,
+            strides: layout.strides,
             index,
             offset: 0,
         }
     }
 }
 
-impl<const N: usize> Iterator for StridedOffsets<'_, N> {
+impl<const N: usize> Iterator for StridedOffsets<N> {
     type Item = isize;
 
     fn next(&mut self) -> Option<Self::Item> {
         let mut index = self.index?;
         let current = self.offset;
-        self.index = advance_offsets(self.shape, self.strides, &mut index, &mut self.offset)
+        self.index = advance_offsets(&self.shape, &self.strides, &mut index, &mut self.offset)
             .then_some(index);
         Some(current)
     }
@@ -101,7 +101,7 @@ impl<const N: usize> Iterator for StridedOffsets<'_, N> {
                 unreachable!()
             };
             *last = len - 1;
-            self.index = advance_offsets(self.shape, self.strides, &mut index, &mut self.offset)
+            self.index = advance_offsets(&self.shape, &self.strides, &mut index, &mut self.offset)
                 .then_some(index);
         }
         accum
@@ -354,7 +354,7 @@ impl<const N: usize> IndexSpace for StridedLayout<N> {
 
 impl<const N: usize> Layout for StridedLayout<N> {
     type Offsets<'a>
-        = StridedOffsets<'a, N>
+        = StridedOffsets<N>
     where
         Self: 'a;
 
