@@ -29,7 +29,7 @@ branches. Build one abstraction at a time and treat spike code as evidence, not 
 ## Layering
 
 ```text
-nd-layout     logical geometry traits and coordinate vocabulary
+nd-layout     logical geometry traits, coordinate vocabulary, and layout evidence
 nd-storage    position-space and storage-access traits
 nd-core       composition of storage + layout + zero position into array-like values
 nd-*-layout   concrete layout implementations
@@ -51,7 +51,8 @@ combination crates such as nd-array
 ```
 
 `nd-core` owns backed-array composition invariants. Layouts do not know positions or elements. Storage
-does not know logical indices or layouts.
+does not know logical indices or layouts. Layout-owned access evidence is expressed in signed displacement
+units; `nd-core` executors compose that evidence with storage-owned position and access capabilities.
 
 
 ## Crate ownership rules
@@ -115,7 +116,7 @@ access.
 | access | checked positional shared and mutable access; no unsafe access |
 | shared iteration | unordered occurrence semantics; positional baseline plan |
 | indexed iteration | positional indexed iterator using logical index enumeration |
-| optimized traversal | `nd-array` provides slice-backed strided fast paths, adaptive run traversal, and adaptive lanes |
+| optimized traversal | `nd-core` provides generic unordered run traversal; layout crates provide run evidence; `nd-array` provides slice-backed strided fast paths and adaptive lanes |
 
 ## Current major design decisions
 
@@ -146,6 +147,15 @@ general pattern is expected later for matrix-multiplication backends.
 Automatic plan selection is deliberately deferred. It raises unresolved questions about type identity,
 layout transformations, replanning, priority, and validity conditions.
 
+### Layout evidence is displacement-structure evidence
+
+Layout crates can implement structural evidence traits in addition to pointwise `Layout`. The first such
+trait is unordered contiguous-run evidence. Evidence is expressed as displacements relative to the array
+zero position and remains storage-independent. `nd-core` owns executors and traversal plans that compose
+that evidence with storage capabilities such as short contiguous-run access. Evidence is optional and may
+be withheld when the structural decomposition would not be profitable; executors can then fall back to
+positional traversal. Unordered evidence does not promise logical index order.
+
 ### Parallelism is not a required planning axis
 
 Do not multiply the required implementation space by making parallelism a separate mandatory dimension
@@ -171,7 +181,7 @@ subarray iteration is legitimate; overlapping windows cannot safely offer mutabl
 
 ## Active open questions
 
-1. Can layout and storage expose reusable cursor/run capabilities without coupling the crates?
+1. How far can reusable layout evidence and storage access capabilities scale beyond contiguous runs?
 2. Are canonical positions and traversal cursors distinct abstractions, especially for paged storage?
 3. How should element positions, boundary positions, and empty-layout placement be represented?
 4. Which layout invariants eventually become trusted unsafe contracts when unchecked mutable or contiguous

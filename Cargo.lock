@@ -460,7 +460,11 @@ name = "nd-blocked-layout"
 version = "0.0.0"
 dependencies = [
  "hegeltest",
+ "nd-core",
  "nd-layout",
+ "nd-paged-storage",
+ "nd-slice-storage",
+ "nd-storage",
 ]
 
 [[package]]

@@ -1,10 +1,10 @@
-use nd_array::{SliceStridedRunTraversal, SliceView, SliceViewExt};
-use nd_core::{ArrayBase, PositionalTraversal, RefTraversal};
+use nd_array::{SliceView, SliceViewExt};
+use nd_core::{ArrayBase, PositionalTraversal, RefTraversal, RunTraversal};
 use nd_layout::ShapeN;
 use nd_paged_storage::PagedStorage;
 use nd_slice_storage::SliceStorage;
 use nd_storage::{MutAccess, RefAccess};
-use nd_strided_layout::{StridedLayout, StridedRunTraversal};
+use nd_strided_layout::StridedLayout;
 
 struct ObservedPlan {
     tag: usize,
@@ -90,10 +90,7 @@ fn run_traversal_covers_gapped_rows() {
         unreachable!()
     };
 
-    let values = view
-        .iter_with(SliceStridedRunTraversal)
-        .copied()
-        .collect::<Vec<_>>();
+    let values = view.iter_with(RunTraversal).copied().collect::<Vec<_>>();
     assert_eq!(values, vec![0, 1, 2, 4, 5, 6]);
 }
 
@@ -107,10 +104,7 @@ fn run_traversal_coalesces_permuted_dense_layouts_in_memory_order() {
         unreachable!()
     };
 
-    let values = view
-        .iter_with(SliceStridedRunTraversal)
-        .copied()
-        .collect::<Vec<_>>();
+    let values = view.iter_with(RunTraversal).copied().collect::<Vec<_>>();
     assert_eq!(values, data);
 }
 
@@ -123,7 +117,7 @@ fn run_traversal_fold_continues_correctly_after_next() {
     let Some(view) = SliceView::try_new(&data, layout, 0) else {
         unreachable!()
     };
-    let mut iter = view.iter_with(SliceStridedRunTraversal);
+    let mut iter = view.iter_with(RunTraversal);
     assert_eq!(iter.next().copied(), Some(0));
 
     let values = iter.copied().collect::<Vec<_>>();
@@ -144,6 +138,20 @@ fn paged_from_data(data: &[usize], page_len: usize) -> PagedStorage<usize> {
 }
 
 #[test]
+fn run_traversal_falls_back_without_unit_stride_evidence() {
+    let data: Vec<_> = (0..15).collect();
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), [2, 6]) else {
+        unreachable!()
+    };
+    let Some(view) = SliceView::try_new(&data, layout, 0) else {
+        unreachable!()
+    };
+
+    let values = view.iter_with(RunTraversal).copied().collect::<Vec<_>>();
+    assert_eq!(values, vec![0, 6, 12, 2, 8, 14]);
+}
+
+#[test]
 fn short_run_traversal_crosses_page_boundaries() {
     let data: Vec<_> = (0..10).collect();
     let storage = paged_from_data(&data, 3);
@@ -154,14 +162,11 @@ fn short_run_traversal_crosses_page_boundaries() {
         unreachable!()
     };
 
-    let pulled = array
-        .iter_with(StridedRunTraversal)
-        .copied()
-        .collect::<Vec<_>>();
+    let pulled = array.iter_with(RunTraversal).copied().collect::<Vec<_>>();
     assert_eq!(pulled, vec![0, 1, 2, 4, 5, 6]);
 
     let folded = array
-        .iter_with(StridedRunTraversal)
+        .iter_with(RunTraversal)
         .fold(Vec::new(), |mut values, value| {
             values.push(*value);
             values
@@ -179,7 +184,7 @@ fn short_run_traversal_fold_continues_correctly_after_next() {
     let Some(array) = ArrayBase::try_compose(storage, layout, 0) else {
         unreachable!()
     };
-    let mut iter = array.iter_with(StridedRunTraversal);
+    let mut iter = array.iter_with(RunTraversal);
     assert_eq!(iter.next().copied(), Some(0));
 
     let rest = iter.fold(Vec::new(), |mut values, value| {
@@ -201,7 +206,7 @@ fn short_run_traversal_covers_a_fragmented_contiguous_layout() {
     };
 
     let folded = array
-        .iter_with(StridedRunTraversal)
+        .iter_with(RunTraversal)
         .fold(Vec::new(), |mut values, value| {
             values.push(*value);
             values

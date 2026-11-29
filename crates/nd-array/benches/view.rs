@@ -1,13 +1,13 @@
 //! Benchmarks for [`SliceView`] performance, mainly iteration.
 
 use divan::Bencher;
-use nd_array::{SliceStridedRunTraversal, SliceStridedTraversal, SliceView, SliceViewExt};
+use nd_array::{SliceStridedTraversal, SliceView, SliceViewExt};
 use nd_blocked_layout::BlockedLayout;
-use nd_core::ArrayBase;
+use nd_core::{ArrayBase, RunTraversal};
 use nd_layout::ShapeN;
 use nd_paged_storage::PagedStorage;
 use nd_storage::RefRunAccess;
-use nd_strided_layout::{StridedLayout, StridedRunTraversal};
+use nd_strided_layout::StridedLayout;
 use ndarray::{Array2, ArrayView2, ShapeBuilder};
 
 const ROWS: usize = 128;
@@ -177,19 +177,13 @@ fn slice_view_contiguous_run_iter_sum(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
     assert_eq!(
-        view.iter_with(SliceStridedRunTraversal)
-            .copied()
-            .sum::<u64>(),
+        view.iter_with(RunTraversal).copied().sum::<u64>(),
         data.iter().sum::<u64>()
     );
     let view = divan::black_box(view);
 
     bencher.bench_local(|| {
-        divan::black_box(
-            view.iter_with(SliceStridedRunTraversal)
-                .copied()
-                .sum::<u64>(),
-        );
+        divan::black_box(view.iter_with(RunTraversal).copied().sum::<u64>());
     });
 }
 
@@ -223,19 +217,13 @@ fn slice_view_contiguous_run_iter_collect(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
     assert_eq!(
-        view.iter_with(SliceStridedRunTraversal)
-            .copied()
-            .collect::<Vec<_>>(),
+        view.iter_with(RunTraversal).copied().collect::<Vec<_>>(),
         data
     );
     let view = divan::black_box(view);
 
     bencher.bench_local(|| {
-        divan::black_box(
-            view.iter_with(SliceStridedRunTraversal)
-                .copied()
-                .collect::<Vec<_>>(),
-        );
+        divan::black_box(view.iter_with(RunTraversal).copied().collect::<Vec<_>>());
     });
 }
 
@@ -304,19 +292,13 @@ fn slice_view_row_strided_run_iter_sum(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
     assert_eq!(
-        view.iter_with(SliceStridedRunTraversal)
-            .copied()
-            .sum::<u64>(),
+        view.iter_with(RunTraversal).copied().sum::<u64>(),
         row_strided_data_sum(&data)
     );
     let view = divan::black_box(view);
 
     bencher.bench_local(|| {
-        divan::black_box(
-            view.iter_with(SliceStridedRunTraversal)
-                .copied()
-                .sum::<u64>(),
-        );
+        divan::black_box(view.iter_with(RunTraversal).copied().sum::<u64>());
     });
 }
 
@@ -327,19 +309,13 @@ fn slice_view_row_strided_run_iter_collect(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
     assert_eq!(
-        view.iter_with(SliceStridedRunTraversal)
-            .copied()
-            .sum::<u64>(),
+        view.iter_with(RunTraversal).copied().sum::<u64>(),
         row_strided_data_sum(&data)
     );
     let view = divan::black_box(view);
 
     bencher.bench_local(|| {
-        divan::black_box(
-            view.iter_with(SliceStridedRunTraversal)
-                .copied()
-                .collect::<Vec<_>>(),
-        );
+        divan::black_box(view.iter_with(RunTraversal).copied().collect::<Vec<_>>());
     });
 }
 
@@ -384,21 +360,13 @@ fn slice_view_reversed_axes_run_iter_sum(bencher: Bencher<'_, '_>) {
     };
     let reversed = view.reverse_axes();
     assert_eq!(
-        reversed
-            .iter_with(SliceStridedRunTraversal)
-            .copied()
-            .sum::<u64>(),
+        reversed.iter_with(RunTraversal).copied().sum::<u64>(),
         data.iter().sum::<u64>()
     );
     let reversed = divan::black_box(reversed);
 
     bencher.bench_local(|| {
-        divan::black_box(
-            reversed
-                .iter_with(SliceStridedRunTraversal)
-                .copied()
-                .sum::<u64>(),
-        );
+        divan::black_box(reversed.iter_with(RunTraversal).copied().sum::<u64>());
     });
 }
 
@@ -540,6 +508,23 @@ fn slice_view_blocked_iter_sum(bencher: Bencher<'_, '_>) {
 }
 
 #[divan::bench]
+fn slice_view_blocked_run_iter_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(view) = SliceView::try_new(&data, blocked_layout(), 0) else {
+        unreachable!()
+    };
+    assert_eq!(
+        view.iter_with(RunTraversal).copied().sum::<u64>(),
+        data.iter().sum::<u64>()
+    );
+    let view = divan::black_box(view);
+
+    bencher.bench_local(|| {
+        divan::black_box(view.iter_with(RunTraversal).copied().sum::<u64>());
+    });
+}
+
+#[divan::bench]
 fn paged_contiguous_iter_sum(bencher: Bencher<'_, '_>) {
     let data = contiguous_data();
     let expected = data.iter().sum::<u64>();
@@ -648,13 +633,13 @@ fn paged_contiguous_run_iter_sum(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
     assert_eq!(
-        array.iter_with(StridedRunTraversal).copied().sum::<u64>(),
+        array.iter_with(RunTraversal).copied().sum::<u64>(),
         expected
     );
     let array = divan::black_box(array);
 
     bencher.bench_local(|| {
-        divan::black_box(array.iter_with(StridedRunTraversal).copied().sum::<u64>());
+        divan::black_box(array.iter_with(RunTraversal).copied().sum::<u64>());
     });
 }
 
@@ -667,14 +652,14 @@ fn paged_contiguous_run_iter_manual_next_sum(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
     assert_eq!(
-        array.iter_with(StridedRunTraversal).copied().sum::<u64>(),
+        array.iter_with(RunTraversal).copied().sum::<u64>(),
         expected
     );
     let array = divan::black_box(array);
 
     bencher.bench_local(|| {
         let mut sum = 0_u64;
-        let mut iter = array.iter_with(StridedRunTraversal);
+        let mut iter = array.iter_with(RunTraversal);
         for _ in 0..ROWS * COLS {
             match iter.next() {
                 Some(value) => sum = sum.wrapping_add(*value),
@@ -693,21 +678,13 @@ fn paged_contiguous_run_iter_collect(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
     assert_eq!(
-        array
-            .iter_with(StridedRunTraversal)
-            .copied()
-            .collect::<Vec<_>>(),
+        array.iter_with(RunTraversal).copied().collect::<Vec<_>>(),
         data
     );
     let array = divan::black_box(array);
 
     bencher.bench_local(|| {
-        divan::black_box(
-            array
-                .iter_with(StridedRunTraversal)
-                .copied()
-                .collect::<Vec<_>>(),
-        );
+        divan::black_box(array.iter_with(RunTraversal).copied().collect::<Vec<_>>());
     });
 }
 

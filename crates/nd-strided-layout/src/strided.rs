@@ -1,5 +1,6 @@
 use nd_layout::{
     AxisOps, ConstRank, IndexSpace, Layout, Ranked, RowMajorIndices, Shape, ShapeN, SplitAxis,
+    UnitStrideRuns, UnorderedRuns,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -320,6 +321,24 @@ impl<const N: usize> SplitAxis for StridedLayout<N> {
         let origins = Self::try_new(ShapeN::new(origin_shape), self.strides)?;
         let body = Self::try_new(ShapeN::new(body_shape), self.strides)?;
         Some((origins, body))
+    }
+}
+
+impl<const N: usize> StridedLayout<N> {
+    #[must_use]
+    pub fn unit_stride_runs(&self) -> Option<UnitStrideRuns<N>> {
+        UnitStrideRuns::new(*self.shape(), self.strides)
+    }
+}
+
+impl<const N: usize> UnorderedRuns for StridedLayout<N> {
+    type Runs<'a>
+        = UnitStrideRuns<N>
+    where
+        Self: 'a;
+
+    fn unordered_runs(&self) -> Option<Self::Runs<'_>> {
+        self.unit_stride_runs()
     }
 }
 

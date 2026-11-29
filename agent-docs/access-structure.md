@@ -43,11 +43,12 @@ Exact-run lane construction is not part of this first contract decision. Lane us
 
 ## First implementation result
 
-The first vertical slice now exists. `nd-core` owns the position-run vocabulary and a storage-generic
-`PositionRunIter` executor. `nd-strided-layout` owns `StridedRunTraversal`, which lowers strided layouts to
-unit-stride position runs when possible and otherwise falls back to positional traversal. `nd-array` no
-longer owns the run-stitching cursor; its former slice-specific run traversal is a re-export of the generic
-strided plan.
+The first vertical slice initially put the position-run vocabulary and a storage-generic
+`PositionRunIter` executor in `nd-core`. `nd-strided-layout` owned `StridedRunTraversal`, which lowered
+strided layouts to unit-stride position runs when possible and otherwise fell back to positional traversal.
+`nd-array` no longer owned the run-stitching cursor; its former slice-specific run traversal became a
+re-export of the generic strided plan. The ownership and trait shape in that paragraph were interim and are
+superseded by the generic run-evidence result below.
 
 `RefRunAccess` currently uses the short-run contract. Its associated run type must both dereference to a
 slice and be iterable with the same reference representation as point access. That second constraint is what
@@ -100,3 +101,52 @@ returned length rather than assuming success means exact length.
 The full shared executor is slower than the direct storage-level loop (~2.58 µs versus ~2.1 µs at page
 length 97), but remains more than ten times faster than positional traversal. The next optimization question
 is executor overhead, not whether storage/layout composition is fundamentally blocked.
+
+## Generic run-evidence implementation result
+
+The second vertical slice generalizes the first experiment across layout families. `ContiguousRun`,
+`UnitStrideRuns`, and the `UnorderedRuns` evidence trait now live in `nd-layout`. `UnitStrideRuns` is no
+longer strided-layout machinery; it is a generic coalescer for independent affine Cartesian axes. A strided
+layout uses its axes directly. A rank-two blocked layout instead decomposes each logical axis into inner and
+outer virtual axes, producing four virtual affine axes, and then reuses the same coalescer.
+
+`nd-core` now owns the generic `RunTraversal` plan. It works for any layout implementing `UnorderedRuns`
+and any storage implementing `RefRunAccess`, choosing `PositionRunIter` when evidence is available and
+positional traversal otherwise. `StridedRunTraversal` and the slice-specific compatibility layers have been
+removed rather than kept as separate implementations.
+
+Correctness tests cover blocked layouts over both slice and paged storage. In particular, paged traversal
+stitches the blocked layout's contiguous memory-order evidence across page boundaries without either
+implementation crate knowing about the other.
+
+Representative local medians for the 128 by 128 `u64` traversal benchmark:
+
+| measurement | median |
+|---|---:|
+| blocked positional fold/sum | ~77.8 µs |
+| blocked shared run traversal fold/sum | **~1.28-1.34 µs** |
+| contiguous strided shared run traversal fold/sum | ~1.25-1.28 µs |
+| reversed-axes unordered shared run traversal fold/sum | ~1.25-1.27 µs |
+| row-strided shared run traversal fold/sum | ~2.29-2.40 µs |
+| paged contiguous shared run traversal fold/sum | ~2.67-2.87 µs |
+
+The benchmark blocked layout is a complete tiling of contiguous memory. Once its virtual axes are sorted and
+coalesced, the evidence collapses to one contiguous run of 16,384 elements. That explains why it reaches the
+same performance tier as contiguous slice iteration. This is still architecturally significant: the blocked
+layout did not require a bespoke cursor or pair-specific executor.
+
+The experiment therefore now provides initial evidence in both composition directions:
+
+- one layout family composing with multiple storage implementations;
+- multiple layout families composing through one storage-generic executor.
+
+Important limitations remain:
+
+- `UnorderedRuns` is unordered occurrence evidence only; it does not solve logical-order traversal.
+- blocked evidence is currently implemented only for rank two because each logical axis expands to two
+  virtual axes and stable Rust cannot express `2 * N` in const-generic array lengths;
+- complete-block blocked layouts still produce uniform run lengths after coalescing, so variable-length
+  layout evidence remains untested;
+- layouts without a positive unit-stride interior fall back to positional traversal rather than emitting
+  useless length-one runs;
+- affine non-unit sequences remain a separate structural family and are not represented by this contract.

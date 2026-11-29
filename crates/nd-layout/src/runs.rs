@@ -1,7 +1,40 @@
-use nd_core::ContiguousRun;
-use nd_layout::{IndexSpace, Shape, ShapeN};
+use crate::{Shape, ShapeN};
 
-use crate::StridedLayout;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ContiguousRun {
+    offset: isize,
+    len: usize,
+}
+
+impl ContiguousRun {
+    #[must_use]
+    pub const fn new(offset: isize, len: usize) -> Self {
+        Self { offset, len }
+    }
+
+    #[must_use]
+    pub const fn offset(&self) -> isize {
+        self.offset
+    }
+
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+pub trait UnorderedRuns: crate::Layout {
+    type Runs<'a>: Iterator<Item = ContiguousRun>
+    where
+        Self: 'a;
+
+    fn unordered_runs(&self) -> Option<Self::Runs<'_>>;
+}
 
 #[derive(Debug, Clone, Copy)]
 struct RunAxis {
@@ -227,12 +260,5 @@ impl<const N: usize> Iterator for UnitStrideRuns<N> {
 impl<const N: usize> ExactSizeIterator for UnitStrideRuns<N> {
     fn len(&self) -> usize {
         self.remaining_runs
-    }
-}
-
-impl<const N: usize> StridedLayout<N> {
-    #[must_use]
-    pub fn unit_stride_runs(&self) -> Option<UnitStrideRuns<N>> {
-        UnitStrideRuns::new(*self.shape(), *self.strides())
     }
 }

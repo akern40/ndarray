@@ -15,3 +15,7 @@ nd-layout = { path = "../nd-layout" }
 workspace = true
 [dev-dependencies]
 hegeltest.workspace = true
+nd-core = { path = "../nd-core" }
+nd-slice-storage = { path = "../nd-slice-storage" }
+nd-paged-storage = { path = "../nd-paged-storage" }
+nd-storage = { path = "../nd-storage" }

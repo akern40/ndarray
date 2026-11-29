@@ -1,33 +1,7 @@
 use core::fmt;
 use nd_storage::RefRunAccess;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ContiguousRun {
-    offset: isize,
-    len: usize,
-}
-
-impl ContiguousRun {
-    #[must_use]
-    pub const fn new(offset: isize, len: usize) -> Self {
-        Self { offset, len }
-    }
-
-    #[must_use]
-    pub const fn offset(&self) -> isize {
-        self.offset
-    }
-
-    #[must_use]
-    pub const fn len(&self) -> usize {
-        self.len
-    }
-
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-}
+use nd_layout::ContiguousRun;
 
 type RunIter<'a, S> = <<S as RefRunAccess>::Run<'a> as IntoIterator>::IntoIter;
 
