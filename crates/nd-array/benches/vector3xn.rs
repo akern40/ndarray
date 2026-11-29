@@ -1,11 +1,11 @@
 use divan::Bencher;
 use nalgebra::Matrix3xX;
-use nd_core::{
-    AffineLanes, ContiguousLanes, PositionalLanes, RefLane, RefLanes, SliceDenseLanes,
-    SliceFixedLanes, SliceStridedLanes, SliceView,
-};
-use nd_layout::{ShapeN, StridedLayout};
-use nd_storage::SliceStorage;
+use nd_array::{SliceDenseLanes, SliceFixedLanes, SliceStridedLanes, SliceView, SliceViewExt};
+use nd_core::{RefLane, RefLanes};
+use nd_layout::ShapeN;
+use nd_slice_storage::SliceStorage;
+use nd_strided_layout::StridedLayout;
+use nd_strided_layout::{AffineLanes, ContiguousLanes, PositionalLanes};
 use ndarray::{Array2, Axis, ShapeBuilder};
 
 const VECTOR_COUNT: usize = 16_384;

@@ -232,7 +232,7 @@ normalization, ordering, merging, and coalescing machinery.
 
 ## Lane capability experiment
 
-The first lane experiment now exists in `nd-core` for `StridedLayout<2>`. The important semantic correction
+The first lane experiment originally existed in `nd-core` for `StridedLayout<2>`; after the crate reorganization, generic lane traits live in `nd-core`, storage-generic strided lane implementations live in `nd-strided-layout`, and slice×strided implementations live in `nd-array`. The important semantic correction
 is that lanes are persistent rank-one sequence-like views, not stateful iterators. The initial consumer-side
 capability is `RefLane`:
 
@@ -345,7 +345,7 @@ coalesces adjacent axes when the next stride equals the prior axis length times 
 contiguous memory runs. Negative strides and zero strides currently cause the adaptive element plan to fall
 back rather than being normalized.
 
-`SliceStridedRunTraversal` in `nd-core` uses that evidence for `SliceStorage × StridedLayout<N>`. It exposes
+`SliceStridedRunTraversal` in `nd-array` uses that evidence for `SliceStorage × StridedLayout<N>`. It exposes
 one concrete public iterator type whose hidden implementation is either a contiguous-run cursor or the
 positional baseline. The run cursor forwards `fold` through whole backing slices. This is the first useful
 test of a data-driven adaptive iterator rather than a family of unrelated concrete traversal types.
@@ -364,7 +364,7 @@ trusted-length collection specialization to user-defined iterators. Fast `fold` 
 `collect`. Terminal built-ins, representation-preserving concrete iterators, or future standard-library
 capabilities are separate design problems.
 
-The lane half of the experiment is `SliceStridedLanes`. It is rank-generic over `StridedLayout<N>` and
+The lane half of the experiment is `SliceStridedLanes` in `nd-array`. It is rank-generic over `StridedLayout<N>` and
 returns one public adaptive lane enum with contiguous slice lanes and positional fallback lanes. Its outer
 lane-position iterator uses rank-`N` strided offsets rather than the rank-two pitch shortcut. It also detects
 when unit-stride lanes are densely packed in logical outer-lane order and then uses `slice::ChunksExact` as

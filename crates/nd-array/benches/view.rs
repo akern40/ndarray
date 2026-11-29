@@ -1,9 +1,12 @@
 //! Benchmarks for [`SliceView`] performance, mainly iteration.
 
 use divan::Bencher;
-use nd_alloc::PagedStorage;
-use nd_core::{ArrayBase, SliceStridedRunTraversal, SliceStridedTraversal, SliceView};
-use nd_layout::{BlockedLayout, ShapeN, StridedLayout};
+use nd_array::{SliceStridedRunTraversal, SliceStridedTraversal, SliceView, SliceViewExt};
+use nd_blocked_layout::BlockedLayout;
+use nd_core::ArrayBase;
+use nd_layout::ShapeN;
+use nd_paged_storage::PagedStorage;
+use nd_strided_layout::StridedLayout;
 use ndarray::{Array2, ArrayView2, ShapeBuilder};
 
 const ROWS: usize = 128;

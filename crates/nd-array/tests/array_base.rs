@@ -1,8 +1,11 @@
 use hegel::{TestCase, generators as gs};
-use nd_alloc::{PagedStorage, VecStorage};
 use nd_core::ArrayBase;
-use nd_layout::{IndexSpace, Layout, ShapeN, StridedLayout};
-use nd_storage::{MutAccess, SliceStorage};
+use nd_layout::{IndexSpace, Layout, ShapeN};
+use nd_paged_storage::PagedStorage;
+use nd_slice_storage::SliceStorage;
+use nd_storage::MutAccess;
+use nd_strided_layout::StridedLayout;
+use nd_vec_storage::VecStorage;
 
 fn sorted(values: impl IntoIterator<Item = usize>) -> Vec<usize> {
     let mut values = values.into_iter().collect::<Vec<_>>();

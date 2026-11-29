@@ -1,7 +1,18 @@
-use crate::{
-    MutAccess, PositionSpace, RefAccess, RefRunAccess, Storage,
-    position_space::displace_in_linear_space,
-};
+#![no_std]
+
+use nd_storage::{MutAccess, PositionSpace, RefAccess, RefRunAccess, Storage};
+
+fn displace_in_linear_space(position: usize, offset: isize, len: usize) -> Option<usize> {
+    if position > len {
+        return None;
+    }
+    let position = if offset >= 0 {
+        position.checked_add(usize::try_from(offset).ok()?)
+    } else {
+        position.checked_sub(offset.unsigned_abs())
+    }?;
+    (position <= len).then_some(position)
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct SliceStorage<'a, T> {
@@ -154,7 +165,15 @@ impl<T> PositionSpace for SliceStorageMut<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::{SliceStorage, SliceStorageMut};
-    use crate::{MutAccess, PositionSpace, RefAccess, position_space::displace_position};
+    use nd_storage::{MutAccess, PositionSpace, RefAccess};
+
+    fn displace_position(position: usize, offset: isize) -> Option<usize> {
+        if offset >= 0 {
+            position.checked_add(usize::try_from(offset).ok()?)
+        } else {
+            position.checked_sub(offset.unsigned_abs())
+        }
+    }
 
     #[test]
     fn displacement_is_checked() {
@@ -288,5 +307,60 @@ mod tests {
             pages.displace(&PagePosition { page: 1, offset: 4 }, 0),
             None
         );
+    }
+    fn cloned_at<S>(storage: &S, position: usize) -> Option<S::Elem>
+    where
+        S: RefAccess<Position = usize>,
+        S::Elem: Clone,
+    {
+        storage.get(&position).map(|value| (*value).clone())
+    }
+
+    #[test]
+    fn shared_slice_references_use_the_backing_lifetime() {
+        let data = [10, 20, 30];
+        let value = {
+            let storage = SliceStorage::new(&data);
+            let Some(value) = RefAccess::get(&storage, &1) else {
+                unreachable!()
+            };
+            value
+        };
+
+        assert_eq!(*value, 20);
+    }
+
+    #[test]
+    fn generic_access_works_for_borrowed_slice_storage() {
+        let data = [10, 20, 30];
+        let shared = SliceStorage::new(&data);
+        assert_eq!(cloned_at(&shared, 1), Some(20));
+        assert_eq!(cloned_at(&shared, 3), None);
+
+        let mutable_data = &mut [10, 20, 30];
+        let mutable = SliceStorageMut::new(mutable_data);
+        assert_eq!(cloned_at(&mutable, 2), Some(30));
+    }
+
+    fn replace_at<S>(storage: &mut S, position: usize, value: S::Elem) -> bool
+    where
+        S: MutAccess<Position = usize>,
+    {
+        if let Some(mut target) = storage.get_mut(&position) {
+            *target = value;
+            true
+        } else {
+            false
+        }
+    }
+
+    #[test]
+    fn generic_mutable_access_works_for_borrowed_slices() {
+        let data = &mut [10, 20, 30];
+        let mut storage = SliceStorageMut::new(data);
+
+        assert!(replace_at(&mut storage, 1, 40));
+        assert!(!replace_at(&mut storage, 3, 50));
+        assert_eq!(storage.get(&1).copied(), Some(40));
     }
 }

@@ -1,6 +1,9 @@
-use nd_core::{PositionalTraversal, RefTraversal, SliceStridedRunTraversal, SliceView};
-use nd_layout::{ShapeN, StridedLayout};
-use nd_storage::{RefAccess, SliceStorage};
+use nd_array::{SliceStridedRunTraversal, SliceView, SliceViewExt};
+use nd_core::{PositionalTraversal, RefTraversal};
+use nd_layout::ShapeN;
+use nd_slice_storage::SliceStorage;
+use nd_storage::RefAccess;
+use nd_strided_layout::StridedLayout;
 
 struct ObservedPlan {
     tag: usize,

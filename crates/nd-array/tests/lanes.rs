@@ -1,9 +1,9 @@
-use nd_core::{
-    AffineLanes, ContiguousLanes, PositionalLanes, RefLane, RefLanes, SliceDenseLanes,
-    SliceFixedLanes, SliceStridedLanes, SliceView,
-};
-use nd_layout::{IndexSpace, ShapeN, SplitAxis, StridedLayout};
-use nd_storage::SliceStorage;
+use nd_array::{SliceDenseLanes, SliceFixedLanes, SliceStridedLanes, SliceView, SliceViewExt};
+use nd_core::{RefLane, RefLanes};
+use nd_layout::{IndexSpace, ShapeN, SplitAxis};
+use nd_slice_storage::SliceStorage;
+use nd_strided_layout::StridedLayout;
+use nd_strided_layout::{AffineLanes, ContiguousLanes, PositionalLanes};
 
 struct ObservedLanePlan;
 

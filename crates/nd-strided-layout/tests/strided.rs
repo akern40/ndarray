@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 
 use hegel::{TestCase, generators as gs};
-use nd_layout::{AxisOps, AxisSelection, IndexSpace, Layout, Shape, ShapeN, StridedLayout};
+use nd_layout::{AxisOps, AxisSelection, IndexSpace, Layout, Shape, ShapeN};
+use nd_strided_layout::StridedLayout;
 
 fn small_shape(tc: &TestCase) -> ShapeN<2> {
     ShapeN::new(tc.draw(gs::arrays(gs::integers::<usize>().max_value(3))))

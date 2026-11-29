@@ -30,6 +30,11 @@ impl<S: Storage, L: Layout> ArrayBase<S, L> {
     }
 
     #[must_use]
+    pub const fn storage_mut(&mut self) -> &mut S {
+        &mut self.storage
+    }
+
+    #[must_use]
     pub const fn layout(&self) -> &L {
         &self.layout
     }
@@ -37,6 +42,11 @@ impl<S: Storage, L: Layout> ArrayBase<S, L> {
     #[must_use]
     pub const fn zero_position(&self) -> &S::Position {
         &self.zero_position
+    }
+
+    #[must_use]
+    pub fn into_parts(self) -> (S, L, S::Position) {
+        (self.storage, self.layout, self.zero_position)
     }
 }
 

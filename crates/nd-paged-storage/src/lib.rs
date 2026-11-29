@@ -1,8 +1,22 @@
+#![no_std]
+
+extern crate alloc;
+
 use alloc::vec::Vec;
 
 use nd_storage::{IntoElements, MutAccess, PositionSpace, RefAccess, Storage};
 
-use crate::linear::displace_in_linear_space;
+fn displace_in_linear_space(position: usize, offset: isize, len: usize) -> Option<usize> {
+    if position > len {
+        return None;
+    }
+    let position = if offset >= 0 {
+        position.checked_add(usize::try_from(offset).ok()?)
+    } else {
+        position.checked_sub(offset.unsigned_abs())
+    }?;
+    (position <= len).then_some(position)
+}
 
 #[derive(Debug)]
 pub struct PagedStorage<T> {

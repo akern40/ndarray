@@ -1,10 +1,9 @@
 use core::fmt;
 
 use nd_core::{ArrayBase, PositionalTraversal, RefTraversal};
-use nd_layout::{
-    AxisOps, ConstRank, IndexSpace, Layout, LogicalOffsets, Ranked, Shape, ShapeN, StridedLayout,
-};
-use nd_storage::SliceStorage;
+use nd_layout::{AxisOps, ConstRank, IndexSpace, Layout, LogicalOffsets, Ranked, Shape, ShapeN};
+use nd_slice_storage::SliceStorage;
+use nd_strided_layout::StridedLayout;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Cov3x3xN {

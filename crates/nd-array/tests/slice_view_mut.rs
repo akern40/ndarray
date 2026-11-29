@@ -1,6 +1,8 @@
 use hegel::{TestCase, generators as gs};
-use nd_core::{SliceView, SliceViewMut, SliceViewMutAxis};
-use nd_layout::{BlockedLayout, IndexSpace, Layout, ShapeN, StridedLayout};
+use nd_array::{SliceView, SliceViewExt, SliceViewMut, SliceViewMutAxis, SliceViewMutExt};
+use nd_blocked_layout::BlockedLayout;
+use nd_layout::{IndexSpace, Layout, ShapeN};
+use nd_strided_layout::StridedLayout;
 
 fn small_shape(tc: &TestCase) -> ShapeN<2> {
     ShapeN::new(tc.draw(gs::arrays(

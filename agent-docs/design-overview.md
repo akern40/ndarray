@@ -29,10 +29,12 @@ branches. Build one abstraction at a time and treat spike code as evidence, not 
 ## Layering
 
 ```text
-nd-layout     logical geometry: rank, shape, index spaces, layouts, axis transformations
-nd-storage    position spaces, storage identity, shared/mutable/consuming access capabilities
-nd-alloc      allocating storage implementations built on nd-storage
+nd-layout     logical geometry traits and coordinate vocabulary
+nd-storage    position-space and storage-access traits
 nd-core       composition of storage + layout + zero position into array-like values
+nd-*-layout   concrete layout implementations
+nd-*-storage  concrete storage implementations
+nd-array      slice-backed strided combination crate and user-facing facade
 ```
 
 Dependency direction is intentional:
@@ -42,12 +44,44 @@ nd-layout  nd-storage
     \         /
      \       /
       nd-core
-
-nd-alloc depends only on nd-storage; nd-core uses nd-alloc in tests and benchmarks.
+        |
+representation implementation crates
+        |
+combination crates such as nd-array
 ```
 
 `nd-core` owns backed-array composition invariants. Layouts do not know positions or elements. Storage
 does not know logical indices or layouts.
+
+
+## Crate ownership rules
+
+Concrete implementations are sorted by how much of the storage/layout pair they know:
+
+```text
+generic over both storage and layout       -> nd-core
+specific to exactly one side             -> that side's implementation crate
+specific to a storage/layout combination -> a combination crate
+```
+
+Concrete layout implementation crate names end in `-layout`; concrete storage implementation crate names end
+in `-storage`. Examples are `nd-strided-layout`, `nd-blocked-layout`, `nd-slice-storage`, and
+`nd-paged-storage`. Implementation crates may depend on `nd-layout`, `nd-storage`, or `nd-core` as needed,
+but `nd-core` must not depend back on concrete implementation crates. `nd-array` is the slice-backed strided
+combination crate and user-facing facade. `nd-alloc` is reserved for future allocation capabilities rather
+than concrete storage implementations such as paged storage.
+
+Tests belong in the most concrete crate whose types they exercise. Combination tests belong in combination
+crates rather than creating upward dev-dependency pressure in core or trait crates.
+
+The first reorganization exposed a Rust orphan-rule boundary: inherent implementations on `ArrayBase` cannot
+move from `nd-core` into `nd-array`, even when they are specific to slice storage. Slice-view convenience
+methods therefore currently live in local extension traits in `nd-array`. Treat those traits as migration
+adapters, not proof of the final user-facing view API. `ArrayBase` also gained general `storage_mut` and
+`into_parts` accessors so combination crates can implement representation-specific behavior without access
+to `nd-core` private fields. Mutable-to-shared view conversion currently revalidates composition rather
+than bypassing validation; whether a zero-cost invariant-preserving storage conversion belongs in `nd-core`
+is an open API question.
 
 ## Central model
 
@@ -73,15 +107,15 @@ access.
 
 | area | current state |
 |---|---|
-| layouts | fixed-rank dynamic-extent `StridedLayout<N>` and restricted complete-block `BlockedLayout<N>` |
+| layouts | `nd-strided-layout` provides fixed-rank dynamic-extent `StridedLayout<N>`; `nd-blocked-layout` provides restricted complete-block `BlockedLayout<N>` |
 | axis operations | `reverse_axes` and `invert_axis` through grouped `AxisOps`; validated fluent axis selection |
-| borrowed storage | shared and mutable slice storage |
-| owned storage | `VecStorage` and `PagedStorage` |
+| borrowed storage | `nd-slice-storage` provides shared and mutable slice storage |
+| owned storage | `nd-vec-storage` provides `VecStorage`; `nd-paged-storage` provides `PagedStorage` |
 | composition | generic `ArrayBase<S, L>` with strong construction validation |
 | access | checked positional shared and mutable access; no unsafe access |
 | shared iteration | unordered occurrence semantics; positional baseline plan |
 | indexed iteration | positional indexed iterator using logical index enumeration |
-| optimized traversal | explicit `SliceStridedTraversal` fast path for fully contiguous slice-backed strided layouts |
+| optimized traversal | `nd-array` provides slice-backed strided fast paths, adaptive run traversal, and adaptive lanes |
 
 ## Current major design decisions
 

@@ -1,4 +1,6 @@
-use crate::{IndexSpace, Shape, ShapeN, StridedLayout};
+use nd_layout::{IndexSpace, Shape, ShapeN};
+
+use crate::StridedLayout;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ContiguousRun {

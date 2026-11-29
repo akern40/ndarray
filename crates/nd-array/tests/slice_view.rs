@@ -1,9 +1,10 @@
 use hegel::{TestCase, generators as gs};
-use nd_core::{SliceStridedTraversal, SliceView, SliceViewAxis};
+use nd_array::{SliceStridedTraversal, SliceView, SliceViewAxis, SliceViewExt};
+use nd_blocked_layout::BlockedLayout;
 use nd_layout::{
-    AxisOps, BlockedLayout, IndexSpace, Layout, LogicalOffsets, Ranked, RowMajorIndices, Shape,
-    ShapeN, StridedLayout,
+    AxisOps, IndexSpace, Layout, LogicalOffsets, Ranked, RowMajorIndices, Shape, ShapeN,
 };
+use nd_strided_layout::StridedLayout;
 
 fn small_shape(tc: &TestCase) -> ShapeN<2> {
     ShapeN::new(tc.draw(gs::arrays(gs::integers::<usize>().max_value(3))))

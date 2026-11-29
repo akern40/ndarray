@@ -1,4 +1,4 @@
-use crate::{
+use nd_layout::{
     AxisOps, ConstRank, IndexSpace, Layout, Ranked, RowMajorIndices, Shape, ShapeN, SplitAxis,
 };
 

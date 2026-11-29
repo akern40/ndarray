@@ -1,4 +1,5 @@
-use nd_layout::{ShapeN, StridedLayout};
+use nd_layout::ShapeN;
+use nd_strided_layout::StridedLayout;
 
 #[test]
 fn contiguous_rank_three_layout_coalesces_into_one_run() {

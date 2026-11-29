@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 
 use hegel::{TestCase, generators as gs};
-use nd_layout::{AxisOps, AxisSelection, BlockedLayout, IndexSpace, Layout, ShapeN};
+use nd_blocked_layout::BlockedLayout;
+use nd_layout::{AxisOps, AxisSelection, IndexSpace, Layout, ShapeN};
 
 fn small_block_geometry(tc: &TestCase) -> (ShapeN<2>, ShapeN<2>) {
     let block_lengths: [usize; 2] = tc.draw(gs::arrays(
