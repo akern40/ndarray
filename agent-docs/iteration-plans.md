@@ -345,7 +345,7 @@ coalesces adjacent axes when the next stride equals the prior axis length times 
 contiguous memory runs. Negative strides and zero strides currently cause the adaptive element plan to fall
 back rather than being normalized.
 
-`SliceStridedRunTraversal` in `nd-array` uses that evidence for `SliceStorage × StridedLayout<N>`. It exposes
+`StridedRunTraversal` in `nd-strided-layout` uses that evidence for any storage implementing the short-run capability. `nd-array` re-exports it under the older slice-oriented experiment name. It exposes
 one concrete public iterator type whose hidden implementation is either a contiguous-run cursor or the
 positional baseline. The run cursor forwards `fold` through whole backing slices. This is the first useful
 test of a data-driven adaptive iterator rather than a family of unrelated concrete traversal types.
@@ -422,12 +422,13 @@ capability; no rename has been performed yet.
 
 ## Near-term experiments
 
-1. Implement a second optimized plan family for `PagedStorage × StridedLayout`. This should expose whether
-   canonical positions and cursor positions need to diverge.
+1. Use blocked layouts as the second layout-side structural evidence family, reusing the shared run executor
+   rather than writing another run cursor.
 2. Extend run-oriented layout capabilities with negative-stride normalization, logical-order variants, and memory-ordered outer lane positions.
-3. Decide how fold/unsigned-size/double-ended capabilities propagate through plan iterator wrappers.
-4. Prototype mutable traversal only after the trusted-uniqueness and unchecked-access boundary is clear.
-5. Defer automatic plan selection until at least two nontrivial plan families exist.
+3. Build a generic positional lane baseline from axis decomposition before optimizing blocked lanes.
+4. Decide how fold/unsigned-size/double-ended capabilities propagate through plan iterator wrappers.
+5. Prototype mutable traversal only after the trusted-uniqueness and unchecked-access boundary is clear.
+6. Defer automatic plan selection until layout-side and storage-side reuse have both been demonstrated.
 
 ## Non-goals for the next step
 

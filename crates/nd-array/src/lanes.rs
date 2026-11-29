@@ -263,6 +263,9 @@ where
                 let position = storage.displace(self.zero_position, base_offset)?;
                 storage.run(&position, self.len)?
             };
+            if run.len() != self.len {
+                return None;
+            }
             Some(SliceStridedLane::Contiguous(run))
         } else {
             Some(SliceStridedLane::Positional(PositionalLane::from_parts(

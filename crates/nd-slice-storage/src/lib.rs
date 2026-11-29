@@ -113,6 +113,8 @@ impl<'data, T> RefRunAccess for SliceStorage<'data, T> {
         Self: 'a;
 
     fn run<'a>(&'a self, position: &Self::Position, len: usize) -> Option<Self::Run<'a>> {
+        let available = self.len().checked_sub(*position)?;
+        let len = len.min(available);
         self.slice(*position, len)
     }
 }
@@ -139,6 +141,8 @@ impl<T> RefRunAccess for SliceStorageMut<'_, T> {
         Self: 'a;
 
     fn run<'a>(&'a self, position: &Self::Position, len: usize) -> Option<Self::Run<'a>> {
+        let available = self.len().checked_sub(*position)?;
+        let len = len.min(available);
         self.slice(*position, len)
     }
 }
@@ -165,7 +169,7 @@ impl<T> PositionSpace for SliceStorageMut<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::{SliceStorage, SliceStorageMut};
-    use nd_storage::{MutAccess, PositionSpace, RefAccess};
+    use nd_storage::{MutAccess, PositionSpace, RefAccess, RefRunAccess};
 
     fn displace_position(position: usize, offset: isize) -> Option<usize> {
         if offset >= 0 {
@@ -328,6 +332,16 @@ mod tests {
         };
 
         assert_eq!(*value, 20);
+    }
+
+    #[test]
+    fn short_runs_end_at_the_slice_boundary() {
+        let data = [10, 20, 30];
+        let storage = SliceStorage::new(&data);
+
+        assert_eq!(storage.run(&1, 5).unwrap().len(), 2);
+        assert_eq!(storage.run(&3, 5).unwrap().len(), 0);
+        assert!(storage.run(&4, 5).is_none());
     }
 
     #[test]

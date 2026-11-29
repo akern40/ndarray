@@ -4,7 +4,7 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
-use nd_storage::{IntoElements, MutAccess, PositionSpace, RefAccess, Storage};
+use nd_storage::{IntoElements, MutAccess, PositionSpace, RefAccess, RefRunAccess, Storage};
 
 fn displace_in_linear_space(position: usize, offset: isize, len: usize) -> Option<usize> {
     if position > len {
@@ -149,6 +149,24 @@ impl<T> RefAccess for PagedStorage<T> {
     }
 }
 
+impl<T> RefRunAccess for PagedStorage<T> {
+    type Run<'a>
+        = &'a [T]
+    where
+        Self: 'a;
+
+    fn run<'a>(&'a self, position: &Self::Position, len: usize) -> Option<Self::Run<'a>> {
+        let available = self.contiguous_len(*position)?;
+        let len = len.min(available);
+        if len == 0 {
+            return Some(&[]);
+        }
+        let (page, offset) = self.page_index(*position)?;
+        let end = offset.checked_add(len)?;
+        self.pages.get(page)?.get(offset..end)
+    }
+}
+
 impl<T> MutAccess for PagedStorage<T> {
     type Mut<'s>
         = &'s mut T
@@ -179,7 +197,7 @@ impl<T> PositionSpace for PagedStorage<T> {
 
 #[cfg(test)]
 mod tests {
-    use nd_storage::{IntoElements, MutAccess, PositionSpace, RefAccess};
+    use nd_storage::{IntoElements, MutAccess, PositionSpace, RefAccess, RefRunAccess};
 
     use crate::PagedStorage;
 
@@ -235,6 +253,17 @@ mod tests {
         assert_eq!(storage.contiguous_len(6), Some(1));
         assert_eq!(storage.contiguous_len(7), Some(0));
         assert_eq!(storage.contiguous_len(8), None);
+    }
+
+    #[test]
+    fn short_runs_stop_at_page_boundaries() {
+        let storage = PagedStorage::new_filled(7, 3, 10).unwrap();
+
+        assert_eq!(storage.run(&1, 4).unwrap().len(), 2);
+        assert_eq!(storage.run(&3, 4).unwrap().len(), 3);
+        assert_eq!(storage.run(&5, 4).unwrap().len(), 1);
+        assert_eq!(storage.run(&7, 4).unwrap().len(), 0);
+        assert!(storage.run(&8, 4).is_none());
     }
 
     #[test]

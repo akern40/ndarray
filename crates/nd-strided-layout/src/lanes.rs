@@ -466,6 +466,9 @@ impl<'a, S: RefRunAccess> Iterator for ContiguousLaneIter<'a, S> {
             let position = storage.displace(self.zero_position, base_offset)?;
             storage.run(&position, self.geometry.len)?
         };
+        if run.len() != self.geometry.len {
+            return None;
+        }
         self.next_lane = self.next_lane.checked_add(1)?;
         Some(run)
     }

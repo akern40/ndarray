@@ -3,7 +3,7 @@ use core::ops::Deref;
 use crate::RefAccess;
 
 pub trait RefRunAccess: RefAccess {
-    type Run<'a>: Deref<Target = [Self::Elem]>
+    type Run<'a>: Deref<Target = [Self::Elem]> + IntoIterator<Item = Self::Ref<'a>>
     where
         Self: 'a;
 

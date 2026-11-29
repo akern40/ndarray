@@ -1,29 +1,7 @@
+use nd_core::ContiguousRun;
 use nd_layout::{IndexSpace, Shape, ShapeN};
 
 use crate::StridedLayout;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ContiguousRun {
-    offset: isize,
-    len: usize,
-}
-
-impl ContiguousRun {
-    #[must_use]
-    pub const fn offset(&self) -> isize {
-        self.offset
-    }
-
-    #[must_use]
-    pub const fn len(&self) -> usize {
-        self.len
-    }
-
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-}
 
 #[derive(Debug, Clone, Copy)]
 struct RunAxis {
@@ -233,10 +211,7 @@ impl<const N: usize> Iterator for UnitStrideRuns<N> {
         if self.remaining_runs == 0 {
             return None;
         }
-        let run = ContiguousRun {
-            offset: self.current_offset,
-            len: self.run_len,
-        };
+        let run = ContiguousRun::new(self.current_offset, self.run_len);
         self.remaining_runs = self.remaining_runs.checked_sub(1)?;
         if self.remaining_runs != 0 && !self.advance_outer() {
             unreachable!()

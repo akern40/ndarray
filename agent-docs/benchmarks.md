@@ -218,6 +218,30 @@ terminal consumption can preserve runtime-selected representation information th
 erases. The ergonomic cost is greatest for lanes because their item types differ; element iteration has a
 uniform item type and is much more amenable to adaptive pull iterators.
 
+## Storage-generic short-run snapshot
+
+The first storage-generic run executor experiment compared strided traversal over slice storage and paged
+storage. Representative local medians for a contiguous 128 by 128 `u64` array with page length 97:
+
+| benchmark | median |
+|---|---:|
+| paged positional fold/sum | ~34.7 µs |
+| paged shared run traversal fold/sum | **~2.58 µs** |
+| paged shared run traversal manual `next` sum | ~34.0 µs |
+| paged shared run traversal collect | ~36.3 µs |
+| slice shared run traversal contiguous fold/sum | ~1.34 µs |
+| slice shared run traversal row-strided fold/sum | ~2.42 µs |
+
+The result is evidence that one executor can compose strided layout evidence with multiple short-run storage
+implementations without regressing the original slice fast path. It is also unusually direct evidence for
+internal iteration: `fold` consumes whole page-local runs internally and is more than ten times faster than
+positional access, while repeated external `next` calls through the same custom iterator remain at positional
+cost. Collection remains at the custom-iterator wall.
+
+A direct storage-level comparison of short-run access versus separate contiguous-length measurement plus
+exact-run access found no decisive performance difference. Short-run access currently survives because it is
+the smaller composition contract, not because it was shown to be faster.
+
 ## Next measurements needed
 
 1. Stage-cost benchmarks separating offset generation, displacement, and access.

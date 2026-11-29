@@ -4,7 +4,7 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
-use nd_storage::{IntoElements, MutAccess, PositionSpace, RefAccess, Storage};
+use nd_storage::{IntoElements, MutAccess, PositionSpace, RefAccess, RefRunAccess, Storage};
 
 fn displace_in_linear_space(position: usize, offset: isize, len: usize) -> Option<usize> {
     if position > len {
@@ -74,6 +74,20 @@ impl<T> RefAccess for VecStorage<T> {
     }
 }
 
+impl<T> RefRunAccess for VecStorage<T> {
+    type Run<'a>
+        = &'a [T]
+    where
+        Self: 'a;
+
+    fn run<'a>(&'a self, position: &Self::Position, len: usize) -> Option<Self::Run<'a>> {
+        let available = self.len().checked_sub(*position)?;
+        let len = len.min(available);
+        let end = position.checked_add(len)?;
+        self.data.get(*position..end)
+    }
+}
+
 impl<T> MutAccess for VecStorage<T> {
     type Mut<'s>
         = &'s mut T
@@ -97,7 +111,7 @@ impl<T> IntoElements for VecStorage<T> {
 mod tests {
     use alloc::vec;
 
-    use nd_storage::{IntoElements, MutAccess, PositionSpace, RefAccess};
+    use nd_storage::{IntoElements, MutAccess, PositionSpace, RefAccess, RefRunAccess};
 
     use crate::VecStorage;
 
@@ -111,6 +125,15 @@ mod tests {
             *value = 40;
         }
         assert_eq!(storage.get(&1), Some(&40));
+    }
+
+    #[test]
+    fn short_runs_end_at_the_vector_boundary() {
+        let storage = VecStorage::from(vec![10, 20, 30]);
+
+        assert_eq!(storage.run(&1, 5).unwrap().len(), 2);
+        assert_eq!(storage.run(&3, 5).unwrap().len(), 0);
+        assert!(storage.run(&4, 5).is_none());
     }
 
     #[test]

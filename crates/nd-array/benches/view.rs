@@ -6,7 +6,8 @@ use nd_blocked_layout::BlockedLayout;
 use nd_core::ArrayBase;
 use nd_layout::ShapeN;
 use nd_paged_storage::PagedStorage;
-use nd_strided_layout::StridedLayout;
+use nd_storage::RefRunAccess;
+use nd_strided_layout::{StridedLayout, StridedRunTraversal};
 use ndarray::{Array2, ArrayView2, ShapeBuilder};
 
 const ROWS: usize = 128;
@@ -551,6 +552,162 @@ fn paged_contiguous_iter_sum(bencher: Bencher<'_, '_>) {
 
     bencher.bench_local(|| {
         divan::black_box(array.iter().copied().sum::<u64>());
+    });
+}
+
+fn paged_short_run_storage_sum(storage: &PagedStorage<u64>, len: usize) -> u64 {
+    let mut position = 0_usize;
+    let mut remaining = len;
+    let mut sum = 0_u64;
+    while remaining > 0 {
+        let Some(run) = storage.run(&position, remaining) else {
+            unreachable!()
+        };
+        assert_ne!(run.len(), 0);
+        sum = run
+            .iter()
+            .fold(sum, |accum, value| accum.wrapping_add(*value));
+        let Some(next_position) = position.checked_add(run.len()) else {
+            unreachable!()
+        };
+        position = next_position;
+        let Some(next_remaining) = remaining.checked_sub(run.len()) else {
+            unreachable!()
+        };
+        remaining = next_remaining;
+    }
+    sum
+}
+
+fn paged_measured_run_storage_sum(storage: &PagedStorage<u64>, len: usize) -> u64 {
+    let mut position = 0_usize;
+    let mut remaining = len;
+    let mut sum = 0_u64;
+    while remaining > 0 {
+        let Some(available) = storage.contiguous_len(position) else {
+            unreachable!()
+        };
+        let len = available.min(remaining);
+        assert_ne!(len, 0);
+        let Some(run) = storage.slice(position, len) else {
+            unreachable!()
+        };
+        sum = run
+            .iter()
+            .fold(sum, |accum, value| accum.wrapping_add(*value));
+        let Some(next_position) = position.checked_add(len) else {
+            unreachable!()
+        };
+        position = next_position;
+        let Some(next_remaining) = remaining.checked_sub(len) else {
+            unreachable!()
+        };
+        remaining = next_remaining;
+    }
+    sum
+}
+
+#[divan::bench(args = [7, 17, 97])]
+fn paged_storage_short_run_fold_sum(bencher: Bencher<'_, '_>, page_len: usize) {
+    let data = contiguous_data();
+    let storage = paged_storage(&data, page_len);
+    let len = data.len();
+    assert_eq!(
+        paged_short_run_storage_sum(&storage, len),
+        data.iter().sum::<u64>()
+    );
+    let storage = divan::black_box(storage);
+
+    bencher.bench_local(|| {
+        divan::black_box(paged_short_run_storage_sum(&storage, len));
+    });
+}
+
+#[divan::bench(args = [7, 17, 97])]
+fn paged_storage_measured_run_fold_sum(bencher: Bencher<'_, '_>, page_len: usize) {
+    let data = contiguous_data();
+    let storage = paged_storage(&data, page_len);
+    let len = data.len();
+    assert_eq!(
+        paged_measured_run_storage_sum(&storage, len),
+        data.iter().sum::<u64>()
+    );
+    let storage = divan::black_box(storage);
+
+    bencher.bench_local(|| {
+        divan::black_box(paged_measured_run_storage_sum(&storage, len));
+    });
+}
+
+#[divan::bench]
+fn paged_contiguous_run_iter_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let expected = data.iter().sum::<u64>();
+    let storage = paged_storage(&data, 97);
+    let Some(array) = ArrayBase::try_compose(storage, contiguous_layout(), 0) else {
+        unreachable!()
+    };
+    assert_eq!(
+        array.iter_with(StridedRunTraversal).copied().sum::<u64>(),
+        expected
+    );
+    let array = divan::black_box(array);
+
+    bencher.bench_local(|| {
+        divan::black_box(array.iter_with(StridedRunTraversal).copied().sum::<u64>());
+    });
+}
+
+#[divan::bench]
+fn paged_contiguous_run_iter_manual_next_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let expected = data.iter().sum::<u64>();
+    let storage = paged_storage(&data, 97);
+    let Some(array) = ArrayBase::try_compose(storage, contiguous_layout(), 0) else {
+        unreachable!()
+    };
+    assert_eq!(
+        array.iter_with(StridedRunTraversal).copied().sum::<u64>(),
+        expected
+    );
+    let array = divan::black_box(array);
+
+    bencher.bench_local(|| {
+        let mut sum = 0_u64;
+        let mut iter = array.iter_with(StridedRunTraversal);
+        for _ in 0..ROWS * COLS {
+            match iter.next() {
+                Some(value) => sum = sum.wrapping_add(*value),
+                None => unreachable!(),
+            }
+        }
+        divan::black_box(sum);
+    });
+}
+
+#[divan::bench]
+fn paged_contiguous_run_iter_collect(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let storage = paged_storage(&data, 97);
+    let Some(array) = ArrayBase::try_compose(storage, contiguous_layout(), 0) else {
+        unreachable!()
+    };
+    assert_eq!(
+        array
+            .iter_with(StridedRunTraversal)
+            .copied()
+            .collect::<Vec<_>>(),
+        data
+    );
+    let array = divan::black_box(array);
+
+    bencher.bench_local(|| {
+        divan::black_box(
+            array
+                .iter_with(StridedRunTraversal)
+                .copied()
+                .collect::<Vec<_>>(),
+        );
     });
 }
 
