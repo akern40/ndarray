@@ -220,6 +220,16 @@ Do not force all subarray producers into owning or backing-lifetime view types m
 `Iterator`. Preserve enough internal structure for lending item types, especially mutable disjoint lanes
 and chunks.
 
+## Layout normalization and coalescing
+
+General affine-layout traversal needs a layout-algebra layer beyond axis factorization. For strided layouts,
+runtime planning should be able to normalize negative or inverted axes, order axes by memory stride when
+unordered traversal permits it, and merge or coalesce adjacent axes when their lengths and strides tile memory
+without gaps. Coalescing can reduce a multidimensional traversal to a shorter loop nest, nested contiguous
+runs, or ideally one contiguous span. Lane density is a special case of this algebra rather than a separate
+rank-two trick. Arbitrary-rank traversal and lane planning should both be expressed in terms of this
+normalization, ordering, merging, and coalescing machinery.
+
 ## Lane capability experiment
 
 The first lane experiment now exists in `nd-core` for `StridedLayout<2>`. The important semantic correction
