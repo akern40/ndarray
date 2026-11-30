@@ -1,7 +1,7 @@
 use divan::Bencher;
 use nd_core::ArrayBase;
 use nd_layout::{ShapeN, StridedLayout};
-use ndarray::ArrayView2;
+use ndarray::{ArrayView2, ShapeBuilder};
 
 const ROWS: usize = 128;
 const COLS: usize = 128;
@@ -69,9 +69,27 @@ fn raw_row_strided_iter_sum(bencher: Bencher<'_, '_>) {
         let (rows, _) = data.as_chunks::<ROW_STRIDE>();
         divan::black_box(
             rows.iter()
-                .flat_map(|row| row.iter().take(COLS))
+                .flat_map(|row| {
+                    let Some(head) = row.first_chunk::<COLS>() else {
+                        unreachable!()
+                    };
+                    head.iter()
+                })
                 .sum::<u64>(),
         );
+    });
+}
+
+#[divan::bench]
+fn ndarray_row_strided_iter_sum(bencher: Bencher<'_, '_>) {
+    let data = row_strided_data();
+    let Ok(view) = ArrayView2::from_shape((ROWS, COLS).strides((ROW_STRIDE, 1)), &data) else {
+        unreachable!()
+    };
+    let view = divan::black_box(view);
+
+    bencher.bench_local(|| {
+        divan::black_box(view.iter().sum::<u64>());
     });
 }
 
