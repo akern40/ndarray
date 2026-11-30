@@ -12,6 +12,9 @@ mod shape;
 #[cfg(feature = "alloc")]
 mod shape_dyn;
 mod strided;
+mod strides;
+#[cfg(feature = "alloc")]
+mod strides_dyn;
 
 pub use axis::{AxisOps, AxisSelection, SplitAxis};
 pub use index_space::{IndexSpace, RowMajorIndices};
@@ -22,3 +25,6 @@ pub use shape::{Shape, ShapeN};
 #[cfg(feature = "alloc")]
 pub use shape_dyn::ShapeDyn;
 pub use strided::{StridedLayout, StridedOffsets};
+pub use strides::{Strides, StridesN};
+#[cfg(feature = "alloc")]
+pub use strides_dyn::StridesDyn;

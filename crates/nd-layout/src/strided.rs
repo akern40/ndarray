@@ -1,22 +1,23 @@
 use crate::{
     AxisOps, ConstRank, IndexSpace, Layout, MemoryRuns, Ranked, RowMajorIndices, Shape, ShapeN,
-    SplitAxis,
+    SplitAxis, StridesN,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StridedLayout<const N: usize> {
     shape: ShapeN<N>,
-    strides: [isize; N],
+    strides: StridesN<N>,
     offset_bounds: Option<(isize, isize)>,
 }
 
 impl<const N: usize> StridedLayout<N> {
     #[must_use]
-    pub fn try_new(shape: ShapeN<N>, strides: [isize; N]) -> Option<Self> {
+    pub fn try_new<S: Into<StridesN<N>>>(shape: ShapeN<N>, strides: S) -> Option<Self> {
+        let strides = strides.into();
         let offset_bounds = if shape.as_array().contains(&0) {
             None
         } else {
-            Some(compute_offset_bounds(&shape, &strides)?)
+            Some(compute_offset_bounds(shape.as_slice(), strides.as_slice())?)
         };
         Some(Self {
             shape,
@@ -27,7 +28,7 @@ impl<const N: usize> StridedLayout<N> {
 
     #[must_use]
     pub const fn strides(&self) -> &[isize; N] {
-        &self.strides
+        self.strides.as_array()
     }
 }
 
@@ -49,7 +50,7 @@ impl<const N: usize> StridedOffsets<N> {
             .then_some([0; N]);
         Self {
             shape: layout.shape,
-            strides: layout.strides,
+            strides: layout.strides.into_array(),
             index,
             offset: 0,
         }
@@ -135,13 +136,10 @@ fn advance_offsets<const N: usize>(
     false
 }
 
-fn compute_offset_bounds<const N: usize>(
-    shape: &ShapeN<N>,
-    strides: &[isize; N],
-) -> Option<(isize, isize)> {
+fn compute_offset_bounds(lengths: &[usize], strides: &[isize]) -> Option<(isize, isize)> {
     let mut min = 0_isize;
     let mut max = 0_isize;
-    for (len, stride) in shape.as_array().iter().zip(strides.iter()) {
+    for (len, stride) in lengths.iter().zip(strides.iter()) {
         let steps = len.checked_sub(1)?;
         if steps == 0 || *stride == 0 {
             continue;
@@ -157,13 +155,9 @@ fn compute_offset_bounds<const N: usize>(
     Some((min, max))
 }
 
-fn checked_offset<const N: usize>(layout: &StridedLayout<N>, index: &[usize; N]) -> Option<isize> {
-    if !layout.contains(index) {
-        return None;
-    }
-
+fn checked_affine_offset(index: &[usize], strides: &[isize]) -> Option<isize> {
     let mut offset = 0_isize;
-    for (position, stride) in index.iter().zip(layout.strides.iter()) {
+    for (position, stride) in index.iter().zip(strides.iter()) {
         if *stride == 0 {
             continue;
         }
@@ -174,7 +168,14 @@ fn checked_offset<const N: usize>(layout: &StridedLayout<N>, index: &[usize; N])
     Some(offset)
 }
 
-fn unchecked_offset<const N: usize>(strides: &[isize; N], index: &[usize; N]) -> isize {
+fn checked_offset<const N: usize>(layout: &StridedLayout<N>, index: &[usize; N]) -> Option<isize> {
+    if !layout.contains(index) {
+        return None;
+    }
+    checked_affine_offset(index, layout.strides())
+}
+
+fn unchecked_offset(strides: &[isize], index: &[usize]) -> isize {
     let mut offset = 0_isize;
     for (position, stride) in index.iter().zip(strides.iter()) {
         if *stride != 0 {
@@ -184,21 +185,19 @@ fn unchecked_offset<const N: usize>(strides: &[isize; N], index: &[usize; N]) ->
     offset
 }
 
-fn forward_contiguous_len<const N: usize>(
-    shape: &ShapeN<N>,
-    strides: &[isize; N],
-) -> Option<usize> {
+fn forward_contiguous_len<S: Shape + ?Sized>(shape: &S, strides: &[isize]) -> Option<usize> {
     let len = shape.size()?;
-    if len == 0 || N == 0 {
+    let ndim = shape.ndim();
+    if len == 0 || ndim == 0 {
         return Some(len);
     }
 
     let mut inner_len = 1_usize;
-    for axis in (0..N).rev() {
-        let axis_len = shape.as_array()[axis];
+    for axis in (0..ndim).rev() {
+        let axis_len = shape.axis_len(axis)?;
         if axis_len > 1 {
             let expected = isize::try_from(inner_len).ok()?;
-            if strides[axis] != expected {
+            if strides.get(axis).copied()? != expected {
                 return None;
             }
         }
@@ -257,13 +256,13 @@ impl<const N: usize> AxisOps for StridedLayout<N> {
 
     fn reverse_axes(self) -> Self {
         let mut shape = self.shape.into_array();
-        let mut strides = self.strides;
+        let mut strides = self.strides.into_array();
         shape.reverse();
         strides.reverse();
 
         Self {
             shape: ShapeN::new(shape),
-            strides,
+            strides: StridesN::new(strides),
             offset_bounds: self.offset_bounds,
         }
     }
@@ -278,20 +277,20 @@ impl<const N: usize> AxisOps for StridedLayout<N> {
             return Some((self, 0));
         }
 
-        let stride = self.strides[axis];
+        let stride = self.strides.as_array()[axis];
         let steps = len.checked_sub(1)?;
         let steps = isize::try_from(steps).ok()?;
         let translation = steps.checked_mul(stride)?;
         let inverted_stride = stride.checked_neg()?;
 
-        let mut strides = self.strides;
+        let mut strides = self.strides.into_array();
         strides[axis] = inverted_stride;
-        let offset_bounds = Some(compute_offset_bounds(&self.shape, &strides)?);
+        let offset_bounds = Some(compute_offset_bounds(self.shape.as_slice(), &strides)?);
 
         Some((
             Self {
                 shape: self.shape,
-                strides,
+                strides: StridesN::new(strides),
                 offset_bounds,
             },
             translation,
@@ -318,8 +317,9 @@ impl<const N: usize> SplitAxis for StridedLayout<N> {
             *target = *len;
         }
 
-        let origins = Self::try_new(ShapeN::new(origin_shape), self.strides)?;
-        let body = Self::try_new(ShapeN::new(body_shape), self.strides)?;
+        let strides = self.strides.into_array();
+        let origins = Self::try_new(ShapeN::new(origin_shape), strides)?;
+        let body = Self::try_new(ShapeN::new(body_shape), strides)?;
         Some((origins, body))
     }
 }
@@ -371,7 +371,7 @@ impl<const N: usize> Layout for StridedLayout<N> {
     }
 
     fn offset_unchecked(&self, index: &Self::Index) -> isize {
-        unchecked_offset(&self.strides, index)
+        unchecked_offset(self.strides(), index)
     }
 
     fn offset_bounds(&self) -> Option<(isize, isize)> {
@@ -379,11 +379,11 @@ impl<const N: usize> Layout for StridedLayout<N> {
     }
 
     fn is_unique(&self) -> bool {
-        conservative_uniqueness(&self.shape, &self.strides)
+        conservative_uniqueness(&self.shape, self.strides())
     }
 
     fn forward_contiguous_len(&self) -> Option<usize> {
-        forward_contiguous_len(&self.shape, &self.strides)
+        forward_contiguous_len(&self.shape, self.strides())
     }
 
     fn offsets(&self) -> Self::Offsets<'_> {

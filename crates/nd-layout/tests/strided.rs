@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use hegel::{TestCase, generators as gs};
 use nd_layout::StridedLayout;
-use nd_layout::{AxisOps, AxisSelection, IndexSpace, Layout, Shape, ShapeN};
+use nd_layout::{AxisOps, AxisSelection, IndexSpace, Layout, Shape, ShapeN, StridesN};
 
 fn small_shape(tc: &TestCase) -> ShapeN<2> {
     ShapeN::new(tc.draw(gs::arrays(gs::integers::<usize>().max_value(3))))
@@ -535,5 +535,15 @@ fn invert_axis_is_identity_for_empty_layouts() {
         if let Some(inverted) = inverted {
             assert_eq!(inverted, (layout, 0));
         }
+    }
+}
+
+#[test]
+fn constructor_accepts_strided_metadata() {
+    let layout = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([3, 1]));
+
+    assert!(layout.is_some());
+    if let Some(layout) = layout {
+        assert_eq!(layout.strides(), &[3, 1]);
     }
 }
