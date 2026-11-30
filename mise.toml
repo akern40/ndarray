@@ -9,6 +9,7 @@ release-plz = "0.4.3"
 run = [
   "cargo fmt --all --check",
   "cargo clippy --workspace --all-targets --all-features",
+  "cargo clippy -p nd-layout --all-targets --no-default-features",
   "cargo nextest run --workspace --all-features --no-tests=warn",
   "cargo test --doc --workspace --all-features",
   "cargo build -p nd-layout --target thumbv7em-none-eabihf",

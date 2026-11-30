@@ -1,11 +1,16 @@
 #![no_std]
 
+#[cfg(feature = "alloc")]
+extern crate alloc;
+
 mod axis;
 mod index_space;
 mod layout;
 mod memory_runs;
 mod rank;
 mod shape;
+#[cfg(feature = "alloc")]
+mod shape_dyn;
 mod strided;
 
 pub use axis::{AxisOps, AxisSelection, SplitAxis};
@@ -14,4 +19,6 @@ pub use layout::{Layout, LogicalOffsets};
 pub use memory_runs::{MemoryRun, MemoryRuns};
 pub use rank::{ConstRank, DynRank, Rank, Ranked};
 pub use shape::{Shape, ShapeN};
+#[cfg(feature = "alloc")]
+pub use shape_dyn::ShapeDyn;
 pub use strided::{StridedLayout, StridedOffsets};
