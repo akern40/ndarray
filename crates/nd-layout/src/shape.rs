@@ -1,4 +1,4 @@
-use crate::{ConstRank, Ranked};
+use crate::{AxisValuesN, Ranked};
 
 pub trait Shape: Ranked {
     type Iter<'a>: Iterator<Item = usize>
@@ -25,70 +25,19 @@ pub trait Shape: Ranked {
     fn iter(&self) -> Self::Iter<'_>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ShapeN<const N: usize> {
-    lengths: [usize; N],
-}
+pub type ShapeN<const N: usize> = AxisValuesN<usize, N>;
 
-impl<const N: usize> ShapeN<N> {
-    #[must_use]
-    pub const fn new(lengths: [usize; N]) -> Self {
-        Self { lengths }
-    }
-
-    #[must_use]
-    pub const fn as_array(&self) -> &[usize; N] {
-        &self.lengths
-    }
-
-    #[must_use]
-    pub fn as_slice(&self) -> &[usize] {
-        &self.lengths
-    }
-
-    #[must_use]
-    pub const fn into_array(self) -> [usize; N] {
-        self.lengths
-    }
-}
-
-impl<const N: usize> From<[usize; N]> for ShapeN<N> {
-    fn from(lengths: [usize; N]) -> Self {
-        Self::new(lengths)
-    }
-}
-
-impl<const N: usize> From<ShapeN<N>> for [usize; N] {
-    fn from(shape: ShapeN<N>) -> Self {
-        shape.into_array()
-    }
-}
-
-impl<const N: usize> AsRef<[usize]> for ShapeN<N> {
-    fn as_ref(&self) -> &[usize] {
-        self.as_slice()
-    }
-}
-
-impl<const N: usize> Ranked for ShapeN<N> {
-    type NDim = ConstRank<N>;
-
-    fn ndim(&self) -> usize {
-        N
-    }
-}
-
-impl<const N: usize> Shape for ShapeN<N> {
+impl<const N: usize> Shape for AxisValuesN<usize, N> {
     type Iter<'a>
         = core::iter::Copied<core::slice::Iter<'a, usize>>
     where
         Self: 'a;
 
     fn axis_len(&self, axis: usize) -> Option<usize> {
-        self.lengths.get(axis).copied()
+        self.as_slice().get(axis).copied()
     }
 
     fn iter(&self) -> Self::Iter<'_> {
-        self.lengths.iter().copied()
+        self.as_slice().iter().copied()
     }
 }

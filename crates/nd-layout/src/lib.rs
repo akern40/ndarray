@@ -4,6 +4,9 @@
 extern crate alloc;
 
 mod axis;
+mod axis_values;
+#[cfg(feature = "alloc")]
+mod axis_values_dyn;
 mod index_space;
 mod layout;
 mod memory_runs;
@@ -17,6 +20,9 @@ mod strides;
 mod strides_dyn;
 
 pub use axis::{AxisOps, AxisSelection, SplitAxis};
+pub use axis_values::AxisValuesN;
+#[cfg(feature = "alloc")]
+pub use axis_values_dyn::AxisValuesDyn;
 pub use index_space::{IndexSpace, RowMajorIndices};
 pub use layout::{Layout, LogicalOffsets};
 pub use memory_runs::{MemoryRun, MemoryRuns};
