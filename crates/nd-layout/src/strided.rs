@@ -1,6 +1,6 @@
-use nd_layout::{
-    AxisOps, ConstRank, IndexSpace, Layout, Ranked, RowMajorIndices, Shape, ShapeN, SplitAxis,
-    UnitStrideRuns, UnorderedRuns,
+use crate::{
+    AxisOps, ConstRank, IndexSpace, Layout, MemoryRuns, Ranked, RowMajorIndices, Shape, ShapeN,
+    SplitAxis,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -326,19 +326,8 @@ impl<const N: usize> SplitAxis for StridedLayout<N> {
 
 impl<const N: usize> StridedLayout<N> {
     #[must_use]
-    pub fn unit_stride_runs(&self) -> Option<UnitStrideRuns<N>> {
-        UnitStrideRuns::new(*self.shape(), self.strides)
-    }
-}
-
-impl<const N: usize> UnorderedRuns for StridedLayout<N> {
-    type Runs<'a>
-        = UnitStrideRuns<N>
-    where
-        Self: 'a;
-
-    fn unordered_runs(&self) -> Option<Self::Runs<'_>> {
-        self.unit_stride_runs()
+    pub fn memory_runs(&self) -> Option<MemoryRuns<N>> {
+        MemoryRuns::new(self)
     }
 }
 

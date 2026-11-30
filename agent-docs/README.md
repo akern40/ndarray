@@ -20,6 +20,7 @@ Use progressive disclosure. Do not read every file by default.
 | `iteration-plans.md` | changing element traversal, traversal plans, producers, or iteration semantics |
 | `ndarray-iteration-survey.md` | comparing against upstream ndarray's iteration surface |
 | `benchmarks.md` | benchmark methodology, current measurements, and performance conclusions |
+| `pivot-lessons.md` | lessons from the abandoned arbitrary-storage composition direction |
 
 The old chronological design log was intentionally removed from the active notes. Git history preserves
 it if archaeology is needed; do not copy chronology back into these files. Record current conclusions,

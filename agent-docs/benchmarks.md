@@ -15,6 +15,28 @@ Current conclusions first. Benchmarks use divan through `codspeed-divan-compat` 
 - Treat local wall-clock numbers as indicative, not portable regression thresholds. CodSpeed CI is the
   stable comparison environment.
 
+## Post-pivot simplification snapshot
+
+After the workspace was reduced to `nd-layout`, `nd-storage`, and `nd-core`, representative local medians
+for summing a 128 by 128 `u64` strided slice-backed array were:
+
+| benchmark | median |
+|---|---:|
+| raw Rust contiguous slice iteration | ~1.30 µs |
+| ndarray contiguous `.iter()` | ~1.29 µs |
+| simplified contiguous `.iter()` | ~1.34 µs |
+| simplified reversed dense `.iter()` | ~1.34 µs |
+| raw row-strided slice-chunk iteration | ~2.37 µs |
+| simplified row-strided `.iter()` | ~2.32 µs |
+
+The simplified iterator uses memory-order contiguous runs when available and positional cursor traversal
+otherwise. Its order is intentionally unspecified. These measurements indicate that the simplified
+implementation reaches the contiguous slice ceiling and matches the equivalent manual row-strided
+traversal.
+
+The sections below are pre-pivot measurements against machinery that has now been deleted or demoted.
+Retain them as design evidence, not as descriptions of the current API.
+
 ## Current iteration snapshot
 
 Representative local medians for summing a 128 by 128 `u64` array, using a low-count local run:
