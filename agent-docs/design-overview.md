@@ -9,7 +9,7 @@ branches. Build one abstraction at a time and treat spike code as evidence, not 
 - No panics in safe APIs. Total APIs report invalid input with `Option` or `Result`.
 - No unsafe code currently exists. Unsafe traits or operations are demand-driven: introduce them only at
   the first concrete boundary where memory safety must trust an invariant that cannot be checked.
-- `nd-layout` is currently `no_std`, `no_alloc`, and unsafe-free. It maps logical indices to signed element
+- `nd-layout` maps logical indices to signed element
   offsets and never mentions memory, elements, allocation, or storage. Small-memory constraints are not a
   global design straitjacket: do not contort representations around them before the need is concrete.
 - `nd-storage` and `nd-layout` are independent siblings. Neither depends on the other.

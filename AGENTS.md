@@ -8,6 +8,13 @@ This branch (`next`) is a ground-up rewrite of ndarray as layered crates. It sha
 This project uses `mise` for provisioning and managing development tools and commands.
 Checks, docs, and pinned tools can be run via `mise exec --`.
 
+## Communication
+
+- Keep responses short and conversational by default.
+- In design discussions, lead with the key distinction or recommendation in a few sentences.
+- Do not produce exhaustive taxonomies, option menus, or long structured essays unless explicitly asked.
+- Prefer one or two short paragraphs or a small bullet list; expand only when the human asks.
+
 ## Reference Material
 
 Since this branch is a ground-up rewrite, it shares no history with `master`. When designing its

@@ -12,6 +12,8 @@ Current conclusions first. Benchmarks use divan through `codspeed-divan-compat` 
   access.
 - Compare with upstream ndarray and raw slices even when the rewrite loses; the size and shape of the gap
   is design evidence.
+- Format benchmark tables with one capability or experiment per row and baseline columns such as
+  `raw rust`, `ndarray baseline`, `{description of our code, before}`, and `{description of our code, after}`.
 - Treat local wall-clock numbers as indicative, not portable regression thresholds. CodSpeed CI is the
   stable comparison environment.
 
@@ -20,14 +22,11 @@ Current conclusions first. Benchmarks use divan through `codspeed-divan-compat` 
 After the workspace was reduced to `nd-layout`, `nd-storage`, and `nd-core`, representative local medians
 for summing a 128 by 128 `u64` strided slice-backed array were:
 
-| benchmark | median |
-|---|---:|
-| raw Rust contiguous slice iteration | ~1.30 µs |
-| ndarray contiguous `.iter()` | ~1.29 µs |
-| simplified contiguous `.iter()` | ~1.34 µs |
-| simplified reversed dense `.iter()` | ~1.34 µs |
-| raw row-strided slice-chunk iteration | ~2.37 µs |
-| simplified row-strided `.iter()` | ~2.32 µs |
+| capability | raw rust | ndarray baseline | before | after |
+|---|---:|---:|---:|---:|
+| contiguous unordered sum | ~1.30 µs | ~1.29 µs | ~32.5 µs | ~1.34 µs |
+| reversed dense unordered sum | ~1.30 µs | ~5.71 µs | ~32.3 µs | ~1.34 µs |
+| row-strided unordered sum | ~2.37 µs | ~1.98 µs | ~33.7 µs | ~2.32 µs |
 
 The simplified iterator uses memory-order contiguous runs when available and positional cursor traversal
 otherwise. Its order is intentionally unspecified. These measurements indicate that the simplified
