@@ -1,11 +1,11 @@
 use hegel::{TestCase, generators as gs};
 use nd_core::ArrayBase;
-use nd_layout::{ShapeN, StridedLayout};
+use nd_layout::{ShapeN, StridedLayout, StridesN};
 
 #[test]
 fn contiguous_iter_yields_memory_order() {
     let data: Vec<_> = (0..6).collect();
-    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), [3, 1]) else {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([3, 1])) else {
         unreachable!()
     };
     let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
@@ -19,7 +19,7 @@ fn contiguous_iter_yields_memory_order() {
 #[test]
 fn row_strided_iter_skips_gaps() {
     let data: Vec<_> = (0..10).collect();
-    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), [4, 1]) else {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([4, 1])) else {
         unreachable!()
     };
     let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
@@ -33,7 +33,7 @@ fn row_strided_iter_skips_gaps() {
 #[test]
 fn reversed_dense_iter_may_use_memory_order() {
     let data: Vec<_> = (0..6).collect();
-    let Some(layout) = StridedLayout::try_new(ShapeN::new([6]), [-1]) else {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([6]), StridesN::new([-1])) else {
         unreachable!()
     };
     let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 5) else {
@@ -47,7 +47,7 @@ fn reversed_dense_iter_may_use_memory_order() {
 #[test]
 fn zero_stride_iter_preserves_multiplicity() {
     let data: Vec<_> = (0..3).collect();
-    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), [0, 1]) else {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([0, 1])) else {
         unreachable!()
     };
     let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
@@ -62,7 +62,7 @@ fn zero_stride_iter_preserves_multiplicity() {
 #[test]
 fn construction_rejects_out_of_bounds_positions() {
     let data = [0, 1, 2];
-    let Some(layout) = StridedLayout::try_new(ShapeN::new([3]), [2]) else {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([3]), StridesN::new([2])) else {
         unreachable!()
     };
     assert!(ArrayBase::try_compose(data.as_slice(), layout, 0).is_none());
@@ -71,7 +71,7 @@ fn construction_rejects_out_of_bounds_positions() {
 #[test]
 fn empty_layout_accepts_boundary_origin() {
     let data = [0, 1, 2];
-    let Some(layout) = StridedLayout::try_new(ShapeN::new([0, 3]), [3, 1]) else {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([0, 3]), StridesN::new([3, 1])) else {
         unreachable!()
     };
     let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, data.len()) else {
@@ -83,7 +83,7 @@ fn empty_layout_accepts_boundary_origin() {
 #[test]
 fn fold_matches_next_after_partial_consumption() {
     let data: Vec<_> = (0..10).collect();
-    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), [4, 1]) else {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([4, 1])) else {
         unreachable!()
     };
     let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
@@ -144,7 +144,7 @@ fn iter_preserves_position_multiset(tc: TestCase) {
     let origin = usize::try_from(-min).unwrap_or(0);
     let data_len = usize::try_from(max - min + 1).unwrap_or(1);
     let data: Vec<_> = (0..data_len).collect();
-    let Some(layout) = StridedLayout::try_new(ShapeN::new(shape), strides) else {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new(shape), StridesN::new(strides)) else {
         unreachable!()
     };
     let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, origin) else {

@@ -1,6 +1,6 @@
 use core::mem::size_of;
 
-use nd_layout::StridedLayout;
+use nd_layout::StridedLayoutN;
 use nd_layout::{IndexSpace, Layout, Ranked, Shape};
 use nd_storage::{ContiguousMemory, MutAccess, RefAccess, Storage};
 
@@ -64,14 +64,14 @@ impl<S: RefAccess, L: Layout> ArrayBase<S, L> {
     }
 }
 
-impl<S: ContiguousMemory, const N: usize> ArrayBase<S, StridedLayout<N>> {
+impl<S: ContiguousMemory, const N: usize> ArrayBase<S, StridedLayoutN<N>> {
     #[must_use]
     pub fn iter(&self) -> StridedIter<'_, S::Elem, N> {
         StridedIter::new(self.storage.as_slice(), &self.layout, self.zero_position)
     }
 }
 
-impl<'a, S: ContiguousMemory, const N: usize> IntoIterator for &'a ArrayBase<S, StridedLayout<N>> {
+impl<'a, S: ContiguousMemory, const N: usize> IntoIterator for &'a ArrayBase<S, StridedLayoutN<N>> {
     type Item = &'a S::Elem;
     type IntoIter = StridedIter<'a, S::Elem, N>;
 
@@ -100,10 +100,6 @@ impl<S: Storage, L: Layout> Ranked for ArrayBase<S, L> {
 impl<S: Storage, L: Layout> IndexSpace for ArrayBase<S, L> {
     type Shape = L::Shape;
     type Index = L::Index;
-    type Indices<'a>
-        = L::Indices<'a>
-    where
-        Self: 'a;
 
     fn shape(&self) -> &Self::Shape {
         self.layout.shape()
@@ -111,10 +107,6 @@ impl<S: Storage, L: Layout> IndexSpace for ArrayBase<S, L> {
 
     fn contains(&self, index: &Self::Index) -> bool {
         self.layout.contains(index)
-    }
-
-    fn indices(&self) -> Self::Indices<'_> {
-        self.layout.indices()
     }
 }
 
@@ -135,8 +127,7 @@ fn validate_storage_layout<S: RefAccess, L: Layout>(
         return Some(());
     }
 
-    for index in layout.indices() {
-        let offset = layout.offset(&index)?;
+    for offset in layout.offsets() {
         let position = storage.displace(zero_position, offset)?;
         storage.get(&position)?;
     }

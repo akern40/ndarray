@@ -1,6 +1,6 @@
 use divan::Bencher;
 use nd_core::ArrayBase;
-use nd_layout::{ShapeN, StridedLayout};
+use nd_layout::{ShapeN, StridedLayout, StridesN};
 use ndarray::{ArrayView2, ShapeBuilder};
 
 const ROWS: usize = 128;
@@ -45,8 +45,10 @@ fn ndarray_contiguous_iter_sum(bencher: Bencher<'_, '_>) {
 #[divan::bench]
 fn contiguous_iter_sum(bencher: Bencher<'_, '_>) {
     let data = contiguous_data();
-    let Some(layout) = StridedLayout::try_new(ShapeN::new([ROWS, COLS]), [COLS.cast_signed(), 1])
-    else {
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        StridesN::new([COLS.cast_signed(), 1]),
+    ) else {
         unreachable!()
     };
     let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
@@ -96,9 +98,10 @@ fn ndarray_row_strided_iter_sum(bencher: Bencher<'_, '_>) {
 #[divan::bench]
 fn row_strided_iter_sum(bencher: Bencher<'_, '_>) {
     let data = row_strided_data();
-    let Some(layout) =
-        StridedLayout::try_new(ShapeN::new([ROWS, COLS]), [ROW_STRIDE.cast_signed(), 1])
-    else {
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        StridesN::new([ROW_STRIDE.cast_signed(), 1]),
+    ) else {
         unreachable!()
     };
     let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
@@ -122,8 +125,10 @@ fn row_strided_iter_sum(bencher: Bencher<'_, '_>) {
 #[divan::bench]
 fn reversed_dense_iter_sum(bencher: Bencher<'_, '_>) {
     let data = contiguous_data();
-    let Some(layout) = StridedLayout::try_new(ShapeN::new([ROWS, COLS]), [-COLS.cast_signed(), -1])
-    else {
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        StridesN::new([-COLS.cast_signed(), -1]),
+    ) else {
         unreachable!()
     };
     let origin = ROWS * COLS - 1;

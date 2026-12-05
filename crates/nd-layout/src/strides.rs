@@ -11,6 +11,13 @@ pub trait Strides: Ranked {
     fn iter(&self) -> Self::Iter<'_>;
 }
 
+pub trait WithAxisStride: Strides {
+    type Updated: Strides<NDim = Self::NDim>;
+
+    #[must_use]
+    fn with_axis_stride(self, axis: usize, stride: isize) -> Option<Self::Updated>;
+}
+
 pub type StridesN<const N: usize> = AxisValuesN<isize, N>;
 
 impl<const N: usize> Strides for AxisValuesN<isize, N> {
@@ -25,5 +32,13 @@ impl<const N: usize> Strides for AxisValuesN<isize, N> {
 
     fn iter(&self) -> Self::Iter<'_> {
         self.as_slice().iter().copied()
+    }
+}
+
+impl<const N: usize> WithAxisStride for AxisValuesN<isize, N> {
+    type Updated = Self;
+
+    fn with_axis_stride(self, axis: usize, stride: isize) -> Option<Self::Updated> {
+        self.with_value(axis, stride)
     }
 }
