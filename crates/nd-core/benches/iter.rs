@@ -22,11 +22,11 @@ fn main() {
 #[divan::bench]
 fn raw_slice_iter_sum(bencher: Bencher<'_, '_>) {
     let data = contiguous_data();
-    let data = data.as_slice();
+    let slice = data.as_slice();
 
-    bencher.bench_local(|| {
-        divan::black_box(divan::black_box(data).iter().sum::<u64>());
-    });
+    bencher
+        .with_inputs(|| slice)
+        .bench_local_values(|data| data.iter().sum::<u64>());
 }
 
 #[divan::bench]
@@ -36,9 +36,9 @@ fn ndarray_contiguous_iter_sum(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
 
-    bencher.bench_local(|| {
-        divan::black_box(divan::black_box(view).iter().sum::<u64>());
-    });
+    bencher
+        .with_inputs(|| view)
+        .bench_local_values(|view| view.iter().sum::<u64>());
 }
 
 #[divan::bench]
@@ -55,28 +55,26 @@ fn contiguous_iter_sum(bencher: Bencher<'_, '_>) {
     };
     assert_eq!(array.iter().sum::<u64>(), data.iter().sum::<u64>());
 
-    bencher.bench_local(|| {
-        divan::black_box(divan::black_box(&array).iter().sum::<u64>());
-    });
+    bencher
+        .with_inputs(|| &array)
+        .bench_local_values(|array| array.iter().sum::<u64>());
 }
 
 #[divan::bench]
 fn raw_row_strided_iter_sum(bencher: Bencher<'_, '_>) {
     let data = row_strided_data();
-    let data = data.as_slice();
+    let slice = data.as_slice();
 
-    bencher.bench_local(|| {
-        let (rows, _) = divan::black_box(data).as_chunks::<ROW_STRIDE>();
-        divan::black_box(
-            rows.iter()
-                .flat_map(|row| {
-                    let Some(head) = row.first_chunk::<COLS>() else {
-                        unreachable!()
-                    };
-                    head.iter()
-                })
-                .sum::<u64>(),
-        );
+    bencher.with_inputs(|| slice).bench_local_values(|data| {
+        let (rows, _) = data.as_chunks::<ROW_STRIDE>();
+        rows.iter()
+            .flat_map(|row| {
+                let Some(head) = row.first_chunk::<COLS>() else {
+                    unreachable!()
+                };
+                head.iter()
+            })
+            .sum::<u64>()
     });
 }
 
@@ -87,9 +85,9 @@ fn ndarray_row_strided_iter_sum(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
 
-    bencher.bench_local(|| {
-        divan::black_box(divan::black_box(view).iter().sum::<u64>());
-    });
+    bencher
+        .with_inputs(|| view)
+        .bench_local_values(|view| view.iter().sum::<u64>());
 }
 
 #[divan::bench]
@@ -113,9 +111,9 @@ fn row_strided_iter_sum(bencher: Bencher<'_, '_>) {
         .sum::<u64>();
     assert_eq!(array.iter().sum::<u64>(), expected);
 
-    bencher.bench_local(|| {
-        divan::black_box(divan::black_box(&array).iter().sum::<u64>());
-    });
+    bencher
+        .with_inputs(|| &array)
+        .bench_local_values(|array| array.iter().sum::<u64>());
 }
 
 #[divan::bench]
@@ -133,7 +131,7 @@ fn reversed_dense_iter_sum(bencher: Bencher<'_, '_>) {
     };
     assert_eq!(array.iter().sum::<u64>(), data.iter().sum::<u64>());
 
-    bencher.bench_local(|| {
-        divan::black_box(divan::black_box(&array).iter().sum::<u64>());
-    });
+    bencher
+        .with_inputs(|| &array)
+        .bench_local_values(|array| array.iter().sum::<u64>());
 }
