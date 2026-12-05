@@ -1,6 +1,6 @@
 use divan::Bencher;
 use nd_layout::{
-    AxisSlice, InvertAxis, Layout, ReorderAxes, ShapeN, SliceAxis, StridedLayout, StridesN,
+    InvertAxis, Layout, ReorderAxes, ShapeN, SliceAxis, SplitAt, StepAxis, StridedLayout, StridesN,
 };
 #[cfg(feature = "alloc")]
 use nd_layout::{ShapeDyn, StridesDyn};
@@ -91,23 +91,29 @@ fn fixed_4d_invert_axis(bencher: Bencher<'_, '_>) {
 }
 
 #[divan::bench]
-fn fixed_4d_slice_axis_positive(bencher: Bencher<'_, '_>) {
+fn fixed_4d_slice_axis_range(bencher: Bencher<'_, '_>) {
     let layout = divan::black_box(fixed_layout_4d());
-    let Some(slice) = AxisSlice::new(4, Some(28), 2) else {
-        unreachable!()
-    };
-    let slice = divan::black_box(slice);
-    bencher.bench_local(|| divan::black_box(layout.slice_axis(2, slice)));
+    let range = divan::black_box(4_usize..28);
+    bencher.bench_local(|| divan::black_box(layout.slice_axis(2, range.clone())));
 }
 
 #[divan::bench]
-fn fixed_4d_slice_axis_negative(bencher: Bencher<'_, '_>) {
+fn fixed_4d_slice_axis_signed(bencher: Bencher<'_, '_>) {
     let layout = divan::black_box(fixed_layout_4d());
-    let Some(slice) = AxisSlice::new(4, Some(28), -2) else {
-        unreachable!()
-    };
-    let slice = divan::black_box(slice);
-    bencher.bench_local(|| divan::black_box(layout.slice_axis(2, slice)));
+    let range = divan::black_box(-28_isize..-4);
+    bencher.bench_local(|| divan::black_box(layout.slice_axis(2, range.clone())));
+}
+
+#[divan::bench]
+fn fixed_4d_step_axis_positive(bencher: Bencher<'_, '_>) {
+    let layout = divan::black_box(fixed_layout_4d());
+    bencher.bench_local(|| divan::black_box(layout.step_axis(2, 2)));
+}
+
+#[divan::bench]
+fn fixed_4d_step_axis_negative(bencher: Bencher<'_, '_>) {
+    let layout = divan::black_box(fixed_layout_4d());
+    bencher.bench_local(|| divan::black_box(layout.step_axis(2, -2)));
 }
 
 #[divan::bench]
@@ -172,11 +178,8 @@ fn dyn_4d_invert_axis(bencher: Bencher<'_, '_>) {
 #[divan::bench]
 fn dyn_4d_slice_axis(bencher: Bencher<'_, '_>) {
     let layout = dyn_layout_4d();
-    let Some(slice) = AxisSlice::new(4, Some(28), -2) else {
-        unreachable!()
-    };
-    let slice = divan::black_box(slice);
-    bencher.bench_local(|| divan::black_box(layout.clone().slice_axis(2, slice)));
+    let range = divan::black_box(-28_isize..-4);
+    bencher.bench_local(|| divan::black_box(layout.clone().slice_axis(2, range.clone())));
 }
 
 #[cfg(feature = "alloc")]

@@ -2,7 +2,7 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::{AxisValuesN, DynRank, Ranked, ReorderAxes};
+use crate::{AxisValuesN, DynRank, Ranked};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AxisValuesDyn<T> {
@@ -84,17 +84,13 @@ impl<T> Ranked for AxisValuesDyn<T> {
     }
 }
 
-impl<T: Clone> ReorderAxes for AxisValuesDyn<T> {
-    type Reversed = Self;
-    type Swapped = Self;
-    type Permuted = Self;
-
-    fn reverse_axes(mut self) -> Self::Reversed {
+impl<T: Clone> AxisValuesDyn<T> {
+    pub(crate) fn reverse_axes(mut self) -> Self {
         self.values.reverse();
         self
     }
 
-    fn swap_axes(mut self, first: usize, second: usize) -> Option<Self::Swapped> {
+    pub(crate) fn swap_axes(mut self, first: usize, second: usize) -> Option<Self> {
         let ndim = self.values.len();
         if first >= ndim || second >= ndim {
             return None;
@@ -103,7 +99,7 @@ impl<T: Clone> ReorderAxes for AxisValuesDyn<T> {
         Some(self)
     }
 
-    fn permute_axes(self, order: &[usize]) -> Option<Self::Permuted> {
+    pub(crate) fn permute_axes(self, order: &[usize]) -> Option<Self> {
         let ndim = self.values.len();
         if order.len() != ndim {
             return None;

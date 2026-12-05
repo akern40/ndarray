@@ -1,90 +1,23 @@
 use crate::Layout;
 
-pub trait ReorderAxes: Ranked {
-    type Reversed: Ranked<NDim = Self::NDim>;
-    type Swapped: Ranked<NDim = Self::NDim>;
-    type Permuted: Ranked<NDim = Self::NDim>;
+pub trait ReorderAxes: Layout + Ranked {
+    type Reordered: Layout + Ranked<NDim = Self::NDim>;
 
     #[must_use]
-    fn reverse_axes(self) -> Self::Reversed;
+    fn reverse_axes(self) -> Self::Reordered;
 
     #[must_use]
-    fn swap_axes(self, first: usize, second: usize) -> Option<Self::Swapped>;
+    fn swap_axes(self, first: usize, second: usize) -> Option<Self::Reordered>;
 
     #[must_use]
-    fn permute_axes(self, order: &[usize]) -> Option<Self::Permuted>;
+    fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered>;
 }
 
-pub trait InvertAxis: Layout {
-    type Inverted: Layout;
+pub trait InvertAxis: Layout + Ranked {
+    type Inverted: Layout + Ranked<NDim = Self::NDim>;
 
     #[must_use]
     fn invert_axis(self, axis: usize) -> Option<(Self::Inverted, isize)>;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct AxisSlice {
-    start: usize,
-    end: Option<usize>,
-    step: isize,
-}
-
-impl AxisSlice {
-    #[must_use]
-    pub const fn new(start: usize, end: Option<usize>, step: isize) -> Option<Self> {
-        if step == 0 {
-            return None;
-        }
-        if let Some(end) = end
-            && start > end
-        {
-            return None;
-        }
-        Some(Self { start, end, step })
-    }
-
-    #[must_use]
-    pub const fn full() -> Self {
-        Self {
-            start: 0,
-            end: None,
-            step: 1,
-        }
-    }
-
-    #[must_use]
-    pub const fn from(start: usize) -> Self {
-        Self {
-            start,
-            end: None,
-            step: 1,
-        }
-    }
-
-    #[must_use]
-    pub const fn range(start: usize, end: usize) -> Option<Self> {
-        Self::new(start, Some(end), 1)
-    }
-
-    #[must_use]
-    pub const fn step_by(self, step: isize) -> Option<Self> {
-        Self::new(self.start, self.end, step)
-    }
-
-    #[must_use]
-    pub const fn start(&self) -> usize {
-        self.start
-    }
-
-    #[must_use]
-    pub const fn end(&self) -> Option<usize> {
-        self.end
-    }
-
-    #[must_use]
-    pub const fn step(&self) -> isize {
-        self.step
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -125,14 +58,25 @@ impl<L> SplitLayouts<L> {
     }
 }
 
-pub trait SliceAxis: Layout {
-    type Sliced: Layout;
+pub trait SliceAxis<S>: Layout + Ranked {
+    type Sliced: Layout + Ranked<NDim = Self::NDim>;
 
     #[must_use]
-    fn slice_axis(self, axis: usize, slice: AxisSlice) -> Option<(Self::Sliced, isize)>;
+    fn slice_axis(self, axis: usize, slice: S) -> Option<(Self::Sliced, isize)>;
+}
+
+pub trait SplitAt: Layout + Ranked {
+    type Part: Layout + Ranked<NDim = Self::NDim>;
 
     #[must_use]
-    fn split_at(self, axis: usize, index: usize) -> Option<SplitLayouts<Self::Sliced>>;
+    fn split_at(self, axis: usize, index: usize) -> Option<SplitLayouts<Self::Part>>;
+}
+
+pub trait StepAxis: Layout + Ranked {
+    type Stepped: Layout + Ranked<NDim = Self::NDim>;
+
+    #[must_use]
+    fn step_axis(self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)>;
 }
 
 pub trait SplitAxis: Layout {
@@ -174,6 +118,13 @@ impl<T> AxisSelection<T> {
     pub fn into_inner(self) -> T {
         self.target
     }
+
+    pub fn slice<S>(self, slice: S) -> Option<(T::Sliced, isize)>
+    where
+        T: SliceAxis<S>,
+    {
+        self.target.slice_axis(self.axis, slice)
+    }
 }
 
 impl<T: InvertAxis> AxisSelection<T> {
@@ -182,13 +133,15 @@ impl<T: InvertAxis> AxisSelection<T> {
     }
 }
 
-impl<T: SliceAxis> AxisSelection<T> {
-    pub fn slice(self, slice: AxisSlice) -> Option<(T::Sliced, isize)> {
-        self.target.slice_axis(self.axis, slice)
-    }
-
-    pub fn split_at(self, index: usize) -> Option<SplitLayouts<T::Sliced>> {
+impl<T: SplitAt> AxisSelection<T> {
+    pub fn split_at(self, index: usize) -> Option<SplitLayouts<T::Part>> {
         self.target.split_at(self.axis, index)
+    }
+}
+
+impl<T: StepAxis> AxisSelection<T> {
+    pub fn step(self, step: isize) -> Option<(T::Stepped, isize)> {
+        self.target.step_axis(self.axis, step)
     }
 }
 

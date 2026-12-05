@@ -1,4 +1,4 @@
-use crate::{ConstRank, Ranked, ReorderAxes};
+use crate::{ConstRank, Ranked};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AxisValuesN<T, const N: usize> {
@@ -62,17 +62,13 @@ impl<T, const N: usize> Ranked for AxisValuesN<T, N> {
     }
 }
 
-impl<T: Copy, const N: usize> ReorderAxes for AxisValuesN<T, N> {
-    type Reversed = Self;
-    type Swapped = Self;
-    type Permuted = Self;
-
-    fn reverse_axes(mut self) -> Self::Reversed {
+impl<T: Copy, const N: usize> AxisValuesN<T, N> {
+    pub(crate) fn reverse_axes(mut self) -> Self {
         self.values.reverse();
         self
     }
 
-    fn swap_axes(mut self, first: usize, second: usize) -> Option<Self::Swapped> {
+    pub(crate) fn swap_axes(mut self, first: usize, second: usize) -> Option<Self> {
         if first >= N || second >= N {
             return None;
         }
@@ -80,7 +76,7 @@ impl<T: Copy, const N: usize> ReorderAxes for AxisValuesN<T, N> {
         Some(self)
     }
 
-    fn permute_axes(self, order: &[usize]) -> Option<Self::Permuted> {
+    pub(crate) fn permute_axes(self, order: &[usize]) -> Option<Self> {
         if order.len() != N {
             return None;
         }
