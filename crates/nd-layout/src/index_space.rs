@@ -13,48 +13,6 @@ pub trait IndexSpace: Ranked {
     fn contains(&self, index: &Self::Index) -> bool;
 }
 
-#[derive(Debug, Clone)]
-pub struct RowMajorIndices<'a, const N: usize> {
-    shape: &'a ShapeN<N>,
-    next: Option<[usize; N]>,
-}
-
-impl<'a, const N: usize> RowMajorIndices<'a, N> {
-    #[must_use]
-    pub fn new(shape: &'a ShapeN<N>) -> Self {
-        let next = shape
-            .as_array()
-            .iter()
-            .all(|len| *len > 0)
-            .then_some([0; N]);
-        Self { shape, next }
-    }
-}
-
-impl<const N: usize> Iterator for RowMajorIndices<'_, N> {
-    type Item = [usize; N];
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let current = self.next?;
-        let mut following = current;
-        self.next = advance(self.shape, &mut following).then_some(following);
-        Some(current)
-    }
-}
-
-fn advance<const N: usize>(shape: &ShapeN<N>, index: &mut [usize; N]) -> bool {
-    for (value, len) in index.iter_mut().rev().zip(shape.as_array().iter().rev()) {
-        if let Some(incremented) = value.checked_add(1)
-            && incremented < *len
-        {
-            *value = incremented;
-            return true;
-        }
-        *value = 0;
-    }
-    false
-}
-
 impl<const N: usize> IndexSpace for ShapeN<N> {
     type Shape = Self;
     type Index = [usize; N];
