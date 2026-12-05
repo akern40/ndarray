@@ -1,8 +1,8 @@
 use divan::Bencher;
 use nd_layout::{
-    Broadcast, BroadcastShape, IndexAxis, InsertAxis, InsertShapeAxis, InvertAxis, Layout,
-    MergeAxes, RemoveShapeAxis, ReorderAxes, ReorderShape, Reshape, ResizeAxis, ShapeN, SliceAxis,
-    SplitAt, StepAxis, StridedLayout, StridedLayoutN, StridesN,
+    AffineTraversal, Broadcast, BroadcastShape, IndexAxis, InsertAxis, InsertShapeAxis, InvertAxis,
+    Layout, MergeAxes, RemoveShapeAxis, ReorderAxes, ReorderShape, Reshape, ResizeAxis, ShapeN,
+    SliceAxis, SplitAt, StepAxis, StridedLayout, StridedLayoutN, StridesN,
 };
 #[cfg(feature = "alloc")]
 use nd_layout::{ShapeDyn, StridedLayoutDyn, StridesDyn};
@@ -493,4 +493,23 @@ fn dyn_4d_row_major(bencher: Bencher<'_, '_>) {
 fn dyn_4d_col_major(bencher: Bencher<'_, '_>) {
     let shape = ShapeDyn::new(&SHAPE_4D);
     bench_with(bencher, || shape.clone(), StridedLayoutDyn::col_major);
+}
+
+#[divan::bench]
+fn fixed_4d_affine_plan_unordered(bencher: Bencher<'_, '_>) {
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([4, 8, 16, 32]),
+        StridesN::new([-16, 1, -128, 1024]),
+    ) else {
+        unreachable!()
+    };
+
+    bench_with(bencher, || &layout, AffineTraversal::unordered_plan);
+}
+
+#[divan::bench]
+fn fixed_4d_affine_plan_ordered(bencher: Bencher<'_, '_>) {
+    let layout = fixed_layout_4d();
+
+    bench_with(bencher, || &layout, AffineTraversal::ordered_plan);
 }

@@ -1,5 +1,5 @@
 use divan::Bencher;
-use nd_core::{ArrayBase, StridedPlan};
+use nd_core::ArrayBase;
 use nd_layout::{ShapeN, StridedLayout, StridesN};
 use ndarray::{ArrayView2, ShapeBuilder};
 
@@ -140,28 +140,4 @@ fn reversed_dense_iter_sum(bencher: Bencher<'_, '_>) {
     assert_eq!(array.iter().sum::<u64>(), data.iter().sum::<u64>());
 
     bench_with(bencher, || &array, |array| array.iter().sum::<u64>());
-}
-
-#[divan::bench]
-fn strided_plan_unordered_4d(bencher: Bencher<'_, '_>) {
-    let Some(layout) = StridedLayout::try_new(
-        ShapeN::new([4, 8, 16, 32]),
-        StridesN::new([-16, 1, -128, 1024]),
-    ) else {
-        unreachable!()
-    };
-
-    bench_with(bencher, || &layout, StridedPlan::unordered);
-}
-
-#[divan::bench]
-fn strided_plan_ordered_4d(bencher: Bencher<'_, '_>) {
-    let Some(layout) = StridedLayout::try_new(
-        ShapeN::new([4, 8, 16, 32]),
-        StridesN::new([4096, 512, 32, 1]),
-    ) else {
-        unreachable!()
-    };
-
-    bench_with(bencher, || &layout, StridedPlan::ordered);
 }

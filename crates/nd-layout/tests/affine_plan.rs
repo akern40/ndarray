@@ -1,11 +1,12 @@
 use hegel::{TestCase, generators as gs};
-use nd_core::{PlanAxis, StridedPlan};
 use nd_layout::{
-    Layout, Order, ShapeDyn, ShapeN, StridedLayout, StridedLayoutDyn, StridedLayoutN, StridesDyn,
+    AffineAxis, AffinePlan, AffineTraversal, Layout, Order, ShapeN, StridedLayout, StridedLayoutN,
     StridesN,
 };
+#[cfg(feature = "alloc")]
+use nd_layout::{ShapeDyn, StridedLayoutDyn, StridesDyn};
 
-fn assert_minimally_coalesced(plan: &StridedPlan) {
+fn assert_minimally_coalesced(plan: &AffinePlan) {
     let axes = plan.axes();
     for pair in axes.windows(2) {
         let [prev, next] = *pair else { unreachable!() };
@@ -24,10 +25,10 @@ fn empty_layout_produces_empty_plans() {
         unreachable!()
     };
 
-    let Some(unordered) = StridedPlan::unordered(&layout) else {
+    let Some(unordered) = layout.unordered_plan() else {
         unreachable!()
     };
-    let Some(ordered) = StridedPlan::ordered(&layout) else {
+    let Some(ordered) = layout.ordered_plan() else {
         unreachable!()
     };
 
@@ -50,14 +51,14 @@ fn rank_zero_and_all_unit_layouts_yield_single_zero_offset() {
     };
 
     for plan in [
-        StridedPlan::unordered(&rank0),
-        StridedPlan::ordered(&rank0),
-        StridedPlan::unordered(&units),
-        StridedPlan::ordered(&units),
+        rank0.unordered_plan(),
+        rank0.ordered_plan(),
+        units.unordered_plan(),
+        units.ordered_plan(),
     ] {
         let Some(plan) = plan else { unreachable!() };
         assert_eq!(plan.base_offset(), 0);
-        assert_eq!(plan.axes(), &[PlanAxis::new(1, 1)]);
+        assert_eq!(plan.axes(), &[AffineAxis::new(1, 1)]);
         assert_eq!(plan.offsets().collect::<Vec<_>>(), vec![0]);
     }
 }
@@ -71,19 +72,19 @@ fn contiguous_row_and_col_major_coalesce_to_single_unit_axis() {
         unreachable!()
     };
 
-    let Some(row_unordered) = StridedPlan::unordered(&row) else {
+    let Some(row_unordered) = row.unordered_plan() else {
         unreachable!()
     };
-    let Some(row_ordered) = StridedPlan::ordered(&row) else {
+    let Some(row_ordered) = row.ordered_plan() else {
         unreachable!()
     };
-    let Some(col_unordered) = StridedPlan::unordered(&col) else {
+    let Some(col_unordered) = col.unordered_plan() else {
         unreachable!()
     };
 
-    assert_eq!(row_unordered.axes(), &[PlanAxis::new(60, 1)]);
-    assert_eq!(row_ordered.axes(), &[PlanAxis::new(60, 1)]);
-    assert_eq!(col_unordered.axes(), &[PlanAxis::new(60, 1)]);
+    assert_eq!(row_unordered.axes(), &[AffineAxis::new(60, 1)]);
+    assert_eq!(row_ordered.axes(), &[AffineAxis::new(60, 1)]);
+    assert_eq!(col_unordered.axes(), &[AffineAxis::new(60, 1)]);
 }
 
 #[test]
@@ -92,22 +93,22 @@ fn negative_strides_flip_in_unordered_and_stay_negative_in_ordered() {
         unreachable!()
     };
 
-    let Some(unordered) = StridedPlan::unordered(&layout) else {
+    let Some(unordered) = layout.unordered_plan() else {
         unreachable!()
     };
-    let Some(ordered) = StridedPlan::ordered(&layout) else {
+    let Some(ordered) = layout.ordered_plan() else {
         unreachable!()
     };
 
     assert_eq!(unordered.base_offset(), -5);
-    assert_eq!(unordered.axes(), &[PlanAxis::new(6, 1)]);
+    assert_eq!(unordered.axes(), &[AffineAxis::new(6, 1)]);
     assert_eq!(
         unordered.offsets().collect::<Vec<_>>(),
         vec![-5, -4, -3, -2, -1, 0]
     );
 
     assert_eq!(ordered.base_offset(), 0);
-    assert_eq!(ordered.axes(), &[PlanAxis::new(6, -1)]);
+    assert_eq!(ordered.axes(), &[AffineAxis::new(6, -1)]);
     assert_eq!(
         ordered.offsets().collect::<Vec<_>>(),
         vec![0, -1, -2, -3, -4, -5]
@@ -121,20 +122,36 @@ fn zero_strides_stay_outermost_in_unordered_and_coalesce_together() {
         unreachable!()
     };
 
-    let Some(unordered) = StridedPlan::unordered(&layout) else {
+    let Some(unordered) = layout.unordered_plan() else {
         unreachable!()
     };
-    let Some(ordered) = StridedPlan::ordered(&layout) else {
+    let Some(ordered) = layout.ordered_plan() else {
         unreachable!()
     };
 
     assert_eq!(
         unordered.axes(),
-        &[PlanAxis::new(4, 1), PlanAxis::new(6, 0)]
+        &[AffineAxis::new(4, 1), AffineAxis::new(6, 0)]
     );
-    assert_eq!(ordered.axes(), &[PlanAxis::new(4, 1), PlanAxis::new(6, 0)]);
+    assert_eq!(
+        ordered.axes(),
+        &[AffineAxis::new(4, 1), AffineAxis::new(6, 0)]
+    );
 }
 
+#[test]
+fn try_from_axes_supports_custom_affine_plans() {
+    let Some(plan) = AffinePlan::try_from_axes(10, &[AffineAxis::new(2, 1), AffineAxis::new(3, 4)])
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        plan.offsets().collect::<Vec<_>>(),
+        vec![10, 11, 14, 15, 18, 19]
+    );
+}
+
+#[cfg(feature = "alloc")]
 #[test]
 fn high_rank_dynamic_layout_uses_heap_fallback_correctly() {
     let dims = vec![2; 14];
@@ -149,10 +166,10 @@ fn high_rank_dynamic_layout_uses_heap_fallback_correctly() {
         unreachable!()
     };
 
-    let Some(ordered) = StridedPlan::ordered(&layout) else {
+    let Some(ordered) = layout.ordered_plan() else {
         unreachable!()
     };
-    let Some(unordered) = StridedPlan::unordered(&layout) else {
+    let Some(unordered) = layout.unordered_plan() else {
         unreachable!()
     };
 
@@ -164,17 +181,17 @@ fn high_rank_dynamic_layout_uses_heap_fallback_correctly() {
     assert_eq!(unordered.offsets().collect::<Vec<_>>(), expected);
 }
 
-fn check_layout_plans<L: nd_layout::Strided>(layout: &L) {
+fn check_layout_plans<L: AffineTraversal>(layout: &L) {
     let expected: Vec<_> = layout.offsets().collect();
 
-    let Some(ordered) = StridedPlan::ordered(layout) else {
+    let Some(ordered) = layout.ordered_plan() else {
         unreachable!()
     };
     assert_minimally_coalesced(&ordered);
     let ordered_offsets: Vec<_> = ordered.offsets().collect();
     assert_eq!(ordered_offsets, expected);
 
-    let Some(unordered) = StridedPlan::unordered(layout) else {
+    let Some(unordered) = layout.unordered_plan() else {
         unreachable!()
     };
     assert_minimally_coalesced(&unordered);
@@ -195,7 +212,7 @@ fn check_layout_plans<L: nd_layout::Strided>(layout: &L) {
 }
 
 #[hegel::test]
-fn strided_plan_matches_layout_offsets_3d(tc: TestCase) {
+fn affine_plan_matches_layout_offsets_3d(tc: TestCase) {
     let d0: usize = tc.draw(gs::integers().min_value(0).max_value(5));
     let d1: usize = tc.draw(gs::integers().min_value(0).max_value(5));
     let d2: usize = tc.draw(gs::integers().min_value(0).max_value(5));
@@ -211,8 +228,9 @@ fn strided_plan_matches_layout_offsets_3d(tc: TestCase) {
     check_layout_plans(&layout);
 }
 
+#[cfg(feature = "alloc")]
 #[hegel::test]
-fn strided_plan_matches_layout_offsets_dyn(tc: TestCase) {
+fn affine_plan_matches_layout_offsets_dyn(tc: TestCase) {
     let ndim: usize = tc.draw(gs::integers().min_value(0).max_value(5));
     let dims: Vec<usize> = tc.draw(
         gs::vecs(gs::integers().min_value(0).max_value(4))

@@ -3,6 +3,7 @@
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
+mod affine_plan;
 mod axis;
 mod axis_values;
 #[cfg(feature = "alloc")]
@@ -20,6 +21,7 @@ mod strides;
 #[cfg(feature = "alloc")]
 mod strides_dyn;
 
+pub use affine_plan::{AffineAxis, AffinePlan, AffinePlanOffsets, AffineTraversal};
 pub use axis::{
     AxisSelection, Broadcast, IndexAxis, InsertAxis, InvertAxis, MergeAxes, ReorderAxes, Reshape,
     SelectAxis, SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis,

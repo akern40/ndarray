@@ -1,16 +1,19 @@
+#[cfg(feature = "alloc")]
 use alloc::vec;
+#[cfg(feature = "alloc")]
 use alloc::vec::Vec;
-use nd_layout::{Ranked, Shape, Strided, Strides};
+
+use crate::{Layout, Ranked, Shape, Strided, Strides};
 
 const INLINE_CAP: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PlanAxis {
+pub struct AffineAxis {
     len: usize,
     stride: isize,
 }
 
-impl PlanAxis {
+impl AffineAxis {
     #[must_use]
     pub const fn new(len: usize, stride: isize) -> Self {
         Self { len, stride }
@@ -35,53 +38,70 @@ impl PlanAxis {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PlanAxes {
     Inline {
-        buf: [PlanAxis; INLINE_CAP],
+        buf: [AffineAxis; INLINE_CAP],
         len: usize,
     },
-    Heap(Vec<PlanAxis>),
+    #[cfg(feature = "alloc")]
+    Heap(Vec<AffineAxis>),
 }
 
 impl PlanAxes {
     fn new(capacity: usize) -> Self {
-        if capacity <= INLINE_CAP {
-            Self::Inline {
-                buf: [PlanAxis::new(0, 0); INLINE_CAP],
-                len: 0,
-            }
-        } else {
-            Self::Heap(Vec::with_capacity(capacity))
+        #[cfg(feature = "alloc")]
+        if capacity > INLINE_CAP {
+            return Self::Heap(Vec::with_capacity(capacity));
+        }
+        let _ = capacity;
+        Self::Inline {
+            buf: [AffineAxis::new(0, 0); INLINE_CAP],
+            len: 0,
         }
     }
 
-    fn push(&mut self, axis: PlanAxis) {
+    fn push(&mut self, axis: AffineAxis) -> bool {
         match self {
             Self::Inline { buf, len } => {
                 if let Some(slot) = buf.get_mut(*len) {
                     *slot = axis;
                     *len += 1;
+                    true
                 } else {
-                    let mut heap = Vec::with_capacity(INLINE_CAP + 1);
-                    if let Some(prefix) = buf.get(..*len) {
-                        heap.extend_from_slice(prefix);
+                    #[cfg(feature = "alloc")]
+                    {
+                        let mut heap = Vec::with_capacity(INLINE_CAP + 1);
+                        if let Some(prefix) = buf.get(..*len) {
+                            heap.extend_from_slice(prefix);
+                        }
+                        heap.push(axis);
+                        *self = Self::Heap(heap);
+                        true
                     }
-                    heap.push(axis);
-                    *self = Self::Heap(heap);
+                    #[cfg(not(feature = "alloc"))]
+                    {
+                        false
+                    }
                 }
             }
-            Self::Heap(vec) => vec.push(axis),
+            #[cfg(feature = "alloc")]
+            Self::Heap(vec) => {
+                vec.push(axis);
+                true
+            }
         }
     }
 
-    fn as_slice(&self) -> &[PlanAxis] {
+    fn as_slice(&self) -> &[AffineAxis] {
         match self {
             Self::Inline { buf, len } => buf.get(..*len).unwrap_or(&[]),
+            #[cfg(feature = "alloc")]
             Self::Heap(vec) => vec.as_slice(),
         }
     }
 
-    fn as_mut_slice(&mut self) -> &mut [PlanAxis] {
+    fn as_mut_slice(&mut self) -> &mut [AffineAxis] {
         match self {
             Self::Inline { buf, len } => buf.get_mut(..*len).unwrap_or(&mut []),
+            #[cfg(feature = "alloc")]
             Self::Heap(vec) => vec.as_mut_slice(),
         }
     }
@@ -93,6 +113,7 @@ impl PlanAxes {
                     *len = new_len;
                 }
             }
+            #[cfg(feature = "alloc")]
             Self::Heap(vec) => vec.truncate(new_len),
         }
     }
@@ -100,6 +121,7 @@ impl PlanAxes {
     fn len(&self) -> usize {
         match self {
             Self::Inline { len, .. } => *len,
+            #[cfg(feature = "alloc")]
             Self::Heap(vec) => vec.len(),
         }
     }
@@ -110,22 +132,42 @@ impl PlanAxes {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StridedPlan {
+pub struct AffinePlan {
     base_offset: isize,
     axes: PlanAxes,
 }
 
-impl StridedPlan {
+impl AffinePlan {
     #[must_use]
-    pub fn empty() -> Self {
+    pub const fn empty() -> Self {
         Self {
             base_offset: 0,
-            axes: PlanAxes::new(0),
+            axes: PlanAxes::Inline {
+                buf: [AffineAxis::new(0, 0); INLINE_CAP],
+                len: 0,
+            },
         }
     }
 
     #[must_use]
-    pub fn unordered<L: Strided>(layout: &L) -> Option<Self> {
+    pub fn try_from_axes(base_offset: isize, axes: &[AffineAxis]) -> Option<Self> {
+        if axes.is_empty() || axes.iter().any(|axis| axis.is_empty()) {
+            return Some(Self::empty());
+        }
+        let mut stored = PlanAxes::new(axes.len());
+        for &axis in axes {
+            if !stored.push(axis) {
+                return None;
+            }
+        }
+        Some(Self {
+            base_offset,
+            axes: stored,
+        })
+    }
+
+    #[must_use]
+    pub fn unordered_strided<L: Strided>(layout: &L) -> Option<Self> {
         let shape = layout.shape();
         let strides = layout.strides();
         let ndim = shape.ndim();
@@ -150,14 +192,18 @@ impl StridedPlan {
                 let shift = steps.checked_mul(stride)?;
                 base_offset = base_offset.checked_add(shift)?;
                 let pos_stride = stride.checked_neg()?;
-                axes.push(PlanAxis::new(len, pos_stride));
-            } else {
-                axes.push(PlanAxis::new(len, stride));
+                if !axes.push(AffineAxis::new(len, pos_stride)) {
+                    return None;
+                }
+            } else if !axes.push(AffineAxis::new(len, stride)) {
+                return None;
             }
         }
 
         if axes.is_empty() {
-            axes.push(PlanAxis::new(1, 1));
+            if !axes.push(AffineAxis::new(1, 1)) {
+                return None;
+            }
             return Some(Self { base_offset, axes });
         }
 
@@ -169,7 +215,7 @@ impl StridedPlan {
     }
 
     #[must_use]
-    pub fn ordered<L: Strided>(layout: &L) -> Option<Self> {
+    pub fn ordered_strided<L: Strided>(layout: &L) -> Option<Self> {
         let shape = layout.shape();
         let strides = layout.strides();
         let ndim = shape.ndim();
@@ -188,11 +234,15 @@ impl StridedPlan {
             if len == 1 {
                 continue;
             }
-            axes.push(PlanAxis::new(len, stride));
+            if !axes.push(AffineAxis::new(len, stride)) {
+                return None;
+            }
         }
 
         if axes.is_empty() {
-            axes.push(PlanAxis::new(1, 1));
+            if !axes.push(AffineAxis::new(1, 1)) {
+                return None;
+            }
             return Some(Self {
                 base_offset: 0,
                 axes,
@@ -223,12 +273,12 @@ impl StridedPlan {
     }
 
     #[must_use]
-    pub fn inner(&self) -> Option<PlanAxis> {
+    pub fn inner(&self) -> Option<AffineAxis> {
         self.axes.as_slice().first().copied()
     }
 
     #[must_use]
-    pub fn outer(&self) -> &[PlanAxis] {
+    pub fn outer(&self) -> &[AffineAxis] {
         match self.axes.as_slice().split_first() {
             Some((_, rest)) => rest,
             None => &[],
@@ -236,13 +286,28 @@ impl StridedPlan {
     }
 
     #[must_use]
-    pub fn axes(&self) -> &[PlanAxis] {
+    pub fn axes(&self) -> &[AffineAxis] {
         self.axes.as_slice()
     }
 
     #[must_use]
-    pub fn offsets(&self) -> StridedPlanOffsets<'_> {
-        StridedPlanOffsets::new(self)
+    pub fn offsets(&self) -> AffinePlanOffsets<'_> {
+        AffinePlanOffsets::new(self)
+    }
+}
+
+pub trait AffineTraversal: Layout {
+    fn unordered_plan(&self) -> Option<AffinePlan>;
+    fn ordered_plan(&self) -> Option<AffinePlan>;
+}
+
+impl<L: Strided> AffineTraversal for L {
+    fn unordered_plan(&self) -> Option<AffinePlan> {
+        AffinePlan::unordered_strided(self)
+    }
+
+    fn ordered_plan(&self) -> Option<AffinePlan> {
+        AffinePlan::ordered_strided(self)
     }
 }
 
@@ -267,7 +332,7 @@ fn coalesce_axes(axes: &mut PlanAxes) {
             && let Some(combined_len) = prev.len.checked_mul(next.len)
         {
             if let Some(slot) = slice.get_mut(write) {
-                *slot = PlanAxis::new(combined_len, prev.stride);
+                *slot = AffineAxis::new(combined_len, prev.stride);
             }
         } else {
             write += 1;
@@ -285,6 +350,7 @@ enum OuterCoords {
         buf: [usize; INLINE_CAP],
         len: usize,
     },
+    #[cfg(feature = "alloc")]
     Heap(Vec<usize>),
 }
 
@@ -296,13 +362,24 @@ impl OuterCoords {
                 len,
             }
         } else {
-            Self::Heap(vec![0; len])
+            #[cfg(feature = "alloc")]
+            {
+                Self::Heap(vec![0; len])
+            }
+            #[cfg(not(feature = "alloc"))]
+            {
+                Self::Inline {
+                    buf: [0; INLINE_CAP],
+                    len: INLINE_CAP,
+                }
+            }
         }
     }
 
     fn as_slice(&self) -> &[usize] {
         match self {
             Self::Inline { buf, len } => buf.get(..*len).unwrap_or(&[]),
+            #[cfg(feature = "alloc")]
             Self::Heap(vec) => vec.as_slice(),
         }
     }
@@ -310,22 +387,23 @@ impl OuterCoords {
     fn as_mut_slice(&mut self) -> &mut [usize] {
         match self {
             Self::Inline { buf, len } => buf.get_mut(..*len).unwrap_or(&mut []),
+            #[cfg(feature = "alloc")]
             Self::Heap(vec) => vec.as_mut_slice(),
         }
     }
 }
 
 #[derive(Clone, Debug)]
-pub struct StridedPlanOffsets<'a> {
-    plan: &'a StridedPlan,
+pub struct AffinePlanOffsets<'a> {
+    plan: &'a AffinePlan,
     outer_coords: OuterCoords,
     outer_offset: isize,
     inner_idx: usize,
     done: bool,
 }
 
-impl<'a> StridedPlanOffsets<'a> {
-    fn new(plan: &'a StridedPlan) -> Self {
+impl<'a> AffinePlanOffsets<'a> {
+    fn new(plan: &'a AffinePlan) -> Self {
         let done = plan.is_empty();
         Self {
             plan,
@@ -369,7 +447,7 @@ impl<'a> StridedPlanOffsets<'a> {
     }
 }
 
-impl Iterator for StridedPlanOffsets<'_> {
+impl Iterator for AffinePlanOffsets<'_> {
     type Item = isize;
 
     fn next(&mut self) -> Option<Self::Item> {
