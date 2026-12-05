@@ -1,7 +1,7 @@
 use hegel::{TestCase, generators as gs};
 use nd_core::ArrayBase;
-use nd_layout::ShapeN;
-use nd_strided::{StridedLayout, StridesN};
+use nd_layout::{ShapeDyn, ShapeN};
+use nd_strided::{StridedLayout, StridesDyn, StridesN};
 
 #[test]
 fn contiguous_iter_yields_memory_order() {
@@ -164,4 +164,160 @@ fn iter_preserves_position_multiset(tc: TestCase) {
     });
     folded.sort_unstable();
     assert_eq!(folded, expected);
+}
+
+#[test]
+fn pointer_traversal_and_collect_work_on_mut_slice_and_rank_zero() {
+    let mut data: Vec<u64> = (0..10).collect();
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([4, 1])) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayBase::try_compose(data.as_mut_slice(), layout, 0) else {
+        unreachable!()
+    };
+
+    assert_eq!(array.reduce(0, |acc, &x| acc + x), 18);
+    assert_eq!(
+        array.fold(Vec::new(), |mut acc, &x| {
+            acc.push(x);
+            acc
+        }),
+        vec![0, 1, 2, 4, 5, 6]
+    );
+    assert_eq!(array.collect::<Vec<_>>(), vec![0, 1, 2, 4, 5, 6]);
+    assert_eq!(
+        array.map(|&x| x * 2 + 1).collect::<Vec<_>>(),
+        vec![1, 3, 5, 9, 11, 13]
+    );
+
+    let rank0_data = [42_u64];
+    let Some(rank0_layout) = StridedLayout::try_new(ShapeN::<0>::new([]), StridesN::<0>::new([]))
+    else {
+        unreachable!()
+    };
+    let Some(rank0_array) = ArrayBase::try_compose(rank0_data.as_slice(), rank0_layout, 0) else {
+        unreachable!()
+    };
+    assert_eq!(rank0_array.reduce(0, |acc, &x| acc + x), 42);
+    assert_eq!(rank0_array.collect::<Vec<_>>(), vec![42]);
+    assert_eq!(rank0_array.map(|&x| x + 1).collect::<Vec<_>>(), vec![43]);
+}
+
+#[test]
+fn pointer_traversal_handles_empty_and_reversed_layouts() {
+    let data = [10_u64, 20, 30, 40, 50, 60];
+    let Some(empty_layout) = StridedLayout::try_new(ShapeN::new([0, 3]), StridesN::new([3, 1]))
+    else {
+        unreachable!()
+    };
+    let Some(empty_array) = ArrayBase::try_compose(data.as_slice(), empty_layout, data.len())
+    else {
+        unreachable!()
+    };
+    let mut visited = 0_usize;
+    empty_array.for_each(|_| {
+        visited += 1;
+    });
+    assert_eq!(visited, 0);
+    assert_eq!(empty_array.reduce(7, |acc, &x| acc + x), 7);
+    assert_eq!(empty_array.fold(7, |acc, &x| acc + x), 7);
+    assert_eq!(empty_array.collect::<Vec<_>>(), Vec::<u64>::new());
+    assert_eq!(
+        empty_array.map(|&x| x * 2).collect::<Vec<_>>(),
+        Vec::<u64>::new()
+    );
+
+    let Some(rev_layout) = StridedLayout::try_new(ShapeN::new([6]), StridesN::new([-1])) else {
+        unreachable!()
+    };
+    let Some(rev_array) = ArrayBase::try_compose(data.as_slice(), rev_layout, 5) else {
+        unreachable!()
+    };
+    assert_eq!(rev_array.reduce(0, |acc, &x| acc + x), 210);
+    assert_eq!(
+        rev_array.fold(Vec::new(), |mut acc, &x| {
+            acc.push(x);
+            acc
+        }),
+        vec![60, 50, 40, 30, 20, 10]
+    );
+    assert_eq!(rev_array.collect::<Vec<_>>(), vec![60, 50, 40, 30, 20, 10]);
+    assert_eq!(
+        rev_array.map(|&x| x / 10).collect::<Vec<_>>(),
+        vec![6, 5, 4, 3, 2, 1]
+    );
+}
+
+#[hegel::test]
+fn pointer_traversal_matches_offset_iter_3d(tc: TestCase) {
+    let shape: [usize; 3] = tc.draw(gs::arrays(
+        gs::integers::<usize>().min_value(0).max_value(3),
+    ));
+    let strides: [isize; 3] = tc.draw(gs::arrays(
+        gs::integers::<isize>().min_value(-3).max_value(3),
+    ));
+    let Some(layout) = StridedLayout::try_new(ShapeN::new(shape), StridesN::new(strides)) else {
+        unreachable!()
+    };
+    let (origin, data_len) = match nd_layout::Layout::offset_bounds(&layout) {
+        Some((min, max)) => (
+            usize::try_from(-min.min(0)).unwrap_or(0),
+            usize::try_from(max - min.min(0) + 1).unwrap_or(1),
+        ),
+        None => (0, 0),
+    };
+    let data: Vec<u64> = (0..data_len as u64).collect();
+    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, origin) else {
+        unreachable!()
+    };
+
+    let expected_ordered: Vec<u64> = array.iter().copied().collect();
+    let expected_sum: u64 = expected_ordered.iter().copied().sum();
+    let mut expected_sorted = expected_ordered.clone();
+    expected_sorted.sort_unstable();
+
+    let mut for_each_values = Vec::new();
+    array.for_each(|&x| for_each_values.push(x));
+    for_each_values.sort_unstable();
+    assert_eq!(for_each_values, expected_sorted);
+
+    assert_eq!(array.reduce(0_u64, |acc, &x| acc + x), expected_sum);
+
+    let folded = array.fold(Vec::new(), |mut acc, &x| {
+        acc.push(x);
+        acc
+    });
+    assert_eq!(folded, expected_ordered);
+
+    assert_eq!(array.collect::<Vec<_>>(), expected_ordered);
+
+    let mapped = array
+        .map(|&x| x.wrapping_mul(3).wrapping_add(1))
+        .collect::<Vec<_>>();
+    let expected_mapped: Vec<u64> = expected_ordered
+        .iter()
+        .map(|&x| x.wrapping_mul(3).wrapping_add(1))
+        .collect();
+    assert_eq!(mapped, expected_mapped);
+}
+
+#[test]
+fn pointer_traversal_handles_dynamic_rank_above_twelve() {
+    let shape = ShapeDyn::new(&[2; 14]);
+    let strides = StridesDyn::new(&[0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1]);
+    let Some(layout) = StridedLayout::try_new(shape, strides) else {
+        unreachable!()
+    };
+    let data: Vec<u64> = (1..=8).collect();
+    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+
+    let expected: Vec<u64> = array.iter().copied().collect();
+    assert_eq!(expected.len(), 1 << 14);
+    assert_eq!(
+        array.reduce(0_u64, |acc, &x| acc + x),
+        expected.iter().copied().sum::<u64>()
+    );
+    assert_eq!(array.collect::<Vec<_>>(), expected);
 }

@@ -83,6 +83,12 @@ impl<T> MutAccess for &mut [T] {
     }
 }
 
+impl<T> ContiguousMemory for &mut [T] {
+    fn as_slice(&self) -> &[Self::Elem] {
+        self
+    }
+}
+
 impl<T> Storage for Vec<T> {
     type Elem = T;
     type Position = usize;
