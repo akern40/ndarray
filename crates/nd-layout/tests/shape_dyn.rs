@@ -1,7 +1,10 @@
 #![cfg(feature = "alloc")]
 
 use hegel::{TestCase, generators as gs};
-use nd_layout::{DynRank, Rank, Ranked, Shape, ShapeDyn, ShapeN};
+use nd_layout::{
+    BroadcastShape, DynRank, InsertShapeAxis, Rank, Ranked, RemoveShapeAxis, ReorderShape,
+    ResizeAxis, SelectAxis, Shape, ShapeDyn, ShapeN,
+};
 
 #[test]
 fn dyn_shape_has_dynamic_rank() {
@@ -98,4 +101,87 @@ fn from_shape_and_try_into_fixed_round_trip(tc: TestCase) {
     assert_eq!(ShapeN::<3>::try_from_shape(&dyn_from_shape), Some(fixed));
     assert_eq!(dyn_from_shape.try_into_fixed::<2>(), None);
     assert_eq!(dyn_from_shape.try_into_fixed::<4>(), None);
+}
+
+#[hegel::test]
+fn dyn_shape_ops_match_fixed_rank(tc: TestCase) {
+    let lengths: [usize; 3] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(5)));
+    let axis = tc.draw(gs::integers::<usize>().max_value(2));
+    let insert_axis = tc.draw(gs::integers::<usize>().max_value(3));
+    let new_len = tc.draw(gs::integers::<usize>().max_value(5));
+
+    let fixed = ShapeN::new(lengths);
+    let dyn_shape = fixed.into_dyn();
+
+    assert_eq!(
+        dyn_shape
+            .clone()
+            .resize_axis(axis, new_len)
+            .and_then(|s| s.try_into_fixed::<3>()),
+        fixed.resize_axis(axis, new_len)
+    );
+    assert_eq!(
+        dyn_shape
+            .clone()
+            .axis(axis)
+            .and_then(|sel| sel.resize(new_len))
+            .and_then(|s| s.try_into_fixed::<3>()),
+        fixed.resize_axis(axis, new_len)
+    );
+    assert_eq!(
+        dyn_shape.clone().reverse_axes().try_into_fixed::<3>(),
+        Some(fixed.reverse_axes())
+    );
+    assert_eq!(
+        dyn_shape
+            .clone()
+            .swap_axes(0, axis)
+            .and_then(|s| s.try_into_fixed::<3>()),
+        fixed.swap_axes(0, axis)
+    );
+    assert_eq!(
+        dyn_shape
+            .clone()
+            .permute_axes(&[2, 0, 1])
+            .and_then(|s| s.try_into_fixed::<3>()),
+        fixed.permute_axes(&[2, 0, 1])
+    );
+    assert_eq!(
+        dyn_shape
+            .clone()
+            .remove_axis(axis)
+            .and_then(|s| s.try_into_fixed::<2>()),
+        fixed.remove_axis(axis)
+    );
+    assert_eq!(
+        dyn_shape
+            .insert_axis(insert_axis, new_len)
+            .and_then(|s| s.try_into_fixed::<4>()),
+        fixed.insert_axis(insert_axis, new_len)
+    );
+}
+
+#[hegel::test]
+fn dyn_broadcast_shape_right_aligns_mixed_ranks(tc: TestCase) {
+    let a: [usize; 2] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(4)));
+    let b: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(4)));
+    let fixed_a = ShapeN::new(a);
+    let fixed_b = ShapeN::new(b);
+    let dyn_a = fixed_a.into_dyn();
+    let dyn_b = fixed_b.into_dyn();
+
+    let res_dd = dyn_a.broadcast_with(&dyn_b);
+    let res_fd = fixed_a.broadcast_with(&dyn_b);
+    let res_df = dyn_a.broadcast_with(&fixed_b);
+    let res_rev = dyn_b.broadcast_with(&dyn_a);
+
+    assert_eq!(res_dd, res_fd);
+    assert_eq!(res_dd, res_df);
+    assert_eq!(res_dd, res_rev);
+
+    let padded_a = ShapeN::new([1, 1, a[0], a[1]]);
+    assert_eq!(
+        res_dd.and_then(|s| s.try_into_fixed::<4>()),
+        padded_a.broadcast_with(&fixed_b)
+    );
 }

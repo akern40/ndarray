@@ -1,5 +1,8 @@
 use hegel::{TestCase, generators as gs};
-use nd_layout::{ConstRank, Ranked, Shape, ShapeN};
+use nd_layout::{
+    BroadcastShape, ConstRank, InsertShapeAxis, Ranked, RemoveShapeAxis, ReorderShape, ResizeAxis,
+    SelectAxis, Shape, ShapeN,
+};
 
 #[hegel::test]
 fn axis_len_matches_backing_array(tc: TestCase) {
@@ -113,4 +116,119 @@ fn try_from_shape_converts_matching_rank_and_rejects_mismatch(tc: TestCase) {
         ShapeN::<0>::try_from_shape(&CustomShape([])),
         Some(ShapeN::new([]))
     );
+}
+
+#[hegel::test]
+fn resize_and_reorder_shape_preserve_rank_and_values(tc: TestCase) {
+    let lengths: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>()));
+    let axis = tc.draw(gs::integers::<usize>().max_value(3));
+    let other_axis = tc.draw(gs::integers::<usize>().max_value(3));
+    let new_len = tc.draw(gs::integers::<usize>());
+    let shape = ShapeN::new(lengths);
+
+    let Some(resized) = shape.resize_axis(axis, new_len) else {
+        unreachable!()
+    };
+    assert_eq!(
+        shape.axis(axis).and_then(|sel| sel.resize(new_len)),
+        Some(resized)
+    );
+    for (i, &len) in lengths.iter().enumerate() {
+        let expected = if i == axis { new_len } else { len };
+        assert_eq!(resized.axis_len(i), Some(expected));
+    }
+    assert_eq!(shape.resize_axis(4, new_len), None);
+
+    let reversed = shape.reverse_axes();
+    assert_eq!(reversed.reverse_axes(), shape);
+    for i in 0..4 {
+        assert_eq!(reversed.axis_len(i), Some(lengths[3 - i]));
+    }
+
+    let Some(swapped) = shape.swap_axes(axis, other_axis) else {
+        unreachable!()
+    };
+    assert_eq!(swapped.swap_axes(axis, other_axis), Some(shape));
+    assert_eq!(shape.swap_axes(0, 4), None);
+
+    let order = [2, 0, 3, 1];
+    let Some(permuted) = shape.permute_axes(&order) else {
+        unreachable!()
+    };
+    assert_eq!(
+        permuted.as_array(),
+        &[lengths[2], lengths[0], lengths[3], lengths[1]]
+    );
+    assert_eq!(shape.permute_axes(&[0, 1, 1, 2]), None);
+    assert_eq!(shape.permute_axes(&[0, 1, 2]), None);
+}
+
+#[hegel::test]
+fn insert_and_remove_shape_axis_round_trip(tc: TestCase) {
+    let lengths: [usize; 3] = tc.draw(gs::arrays(gs::integers::<usize>()));
+    let axis = tc.draw(gs::integers::<usize>().max_value(3));
+    let inserted_len = tc.draw(gs::integers::<usize>());
+    let shape = ShapeN::new(lengths);
+
+    let Some(inserted) = shape.insert_axis(axis, inserted_len) else {
+        unreachable!()
+    };
+    assert_eq!(inserted.axis_len(axis), Some(inserted_len));
+    assert_eq!(inserted.remove_axis(axis), Some(shape));
+    assert_eq!(
+        inserted
+            .axis(axis)
+            .and_then(nd_layout::AxisSelection::remove),
+        Some(shape)
+    );
+    assert_eq!(shape.insert_axis(4, inserted_len), None);
+    assert_eq!(inserted.remove_axis(4), None);
+}
+
+#[hegel::test]
+fn broadcast_shape_is_commutative_and_matches_rules(tc: TestCase) {
+    let a: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(4)));
+    let b: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(4)));
+    let lhs = ShapeN::new(a);
+    let rhs = ShapeN::new(b);
+
+    let mut expected = [0; 4];
+    let mut compatible = true;
+    for i in 0..4 {
+        if a[i] == b[i] {
+            expected[i] = a[i];
+        } else if a[i] == 1 {
+            expected[i] = b[i];
+        } else if b[i] == 1 {
+            expected[i] = a[i];
+        } else {
+            compatible = false;
+            break;
+        }
+    }
+
+    let result = lhs.broadcast_with(&rhs);
+    assert_eq!(result, rhs.broadcast_with(&lhs));
+    if compatible {
+        assert_eq!(result, Some(ShapeN::new(expected)));
+    } else {
+        assert_eq!(result, None);
+    }
+}
+
+#[test]
+fn shape_rank_0_and_rank_12_ceiling() {
+    let r0 = ShapeN::<0>::new([]);
+    let Some(r1) = r0.insert_axis(0, 7) else {
+        unreachable!()
+    };
+    assert_eq!(r1, ShapeN::new([7]));
+    assert_eq!(r1.remove_axis(0), Some(r0));
+
+    let r11 = ShapeN::new([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    let Some(r12) = r11.insert_axis(11, 12) else {
+        unreachable!()
+    };
+    assert_eq!(r12.as_array(), &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    assert_eq!(r12.remove_axis(11), Some(r11));
 }

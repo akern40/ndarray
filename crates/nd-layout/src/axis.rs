@@ -1,4 +1,4 @@
-use crate::{Layout, Ranked, Shape};
+use crate::{Layout, Ranked, RemoveShapeAxis, ResizeAxis, Shape};
 
 pub trait ReorderAxes: Layout {
     type Reordered: Layout<NDim = Self::NDim>;
@@ -195,5 +195,17 @@ impl<T: IndexAxis> AxisSelection<T> {
 impl<T: MergeAxes> AxisSelection<T> {
     pub fn merge_into(self, into: usize) -> Option<T::Merged> {
         self.target.merge_axes(self.axis, into)
+    }
+}
+
+impl<T: ResizeAxis> AxisSelection<T> {
+    pub fn resize(self, len: usize) -> Option<T::Resized> {
+        self.target.resize_axis(self.axis, len)
+    }
+}
+
+impl<T: RemoveShapeAxis> AxisSelection<T> {
+    pub fn remove(self) -> Option<T::Removed> {
+        self.target.remove_axis(self.axis)
     }
 }
