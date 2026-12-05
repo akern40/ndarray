@@ -1,4 +1,4 @@
-use crate::{IndexSpace, Ranked, Strides};
+use crate::{IndexSpace, Strides};
 
 pub trait Layout: IndexSpace {
     type Offsets<'a>: Iterator<Item = isize>
@@ -26,7 +26,7 @@ pub trait Layout: IndexSpace {
 }
 
 pub trait Strided: Layout {
-    type Strides: Strides<NDim = <Self::Shape as Ranked>::NDim>;
+    type Strides: Strides<NDim = Self::NDim>;
 
     #[must_use]
     fn strides(&self) -> &Self::Strides;

@@ -596,7 +596,7 @@ impl Layout for StridedLayoutDyn {
 
 impl<Sh, St> Strided for StridedLayout<Sh, St>
 where
-    Self: Layout<Shape = Sh>,
+    Self: Layout<Shape = Sh, NDim = Sh::NDim>,
     Sh: IndexSpace + Shape,
     St: Strides<NDim = Sh::NDim>,
 {

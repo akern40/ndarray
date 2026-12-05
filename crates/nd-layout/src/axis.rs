@@ -1,7 +1,7 @@
-use crate::Layout;
+use crate::{Layout, Ranked};
 
-pub trait ReorderAxes: Layout + Ranked {
-    type Reordered: Layout + Ranked<NDim = Self::NDim>;
+pub trait ReorderAxes: Layout {
+    type Reordered: Layout<NDim = Self::NDim>;
 
     #[must_use]
     fn reverse_axes(self) -> Self::Reordered;
@@ -13,8 +13,8 @@ pub trait ReorderAxes: Layout + Ranked {
     fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered>;
 }
 
-pub trait InvertAxis: Layout + Ranked {
-    type Inverted: Layout + Ranked<NDim = Self::NDim>;
+pub trait InvertAxis: Layout {
+    type Inverted: Layout<NDim = Self::NDim>;
 
     #[must_use]
     fn invert_axis(self, axis: usize) -> Option<(Self::Inverted, isize)>;
@@ -58,22 +58,22 @@ impl<L> SplitLayouts<L> {
     }
 }
 
-pub trait SliceAxis<S>: Layout + Ranked {
-    type Sliced: Layout + Ranked<NDim = Self::NDim>;
+pub trait SliceAxis<S>: Layout {
+    type Sliced: Layout<NDim = Self::NDim>;
 
     #[must_use]
     fn slice_axis(self, axis: usize, slice: S) -> Option<(Self::Sliced, isize)>;
 }
 
-pub trait SplitAt: Layout + Ranked {
-    type Part: Layout + Ranked<NDim = Self::NDim>;
+pub trait SplitAt: Layout {
+    type Part: Layout<NDim = Self::NDim>;
 
     #[must_use]
     fn split_at(self, axis: usize, index: usize) -> Option<SplitLayouts<Self::Part>>;
 }
 
-pub trait StepAxis: Layout + Ranked {
-    type Stepped: Layout + Ranked<NDim = Self::NDim>;
+pub trait StepAxis: Layout {
+    type Stepped: Layout<NDim = Self::NDim>;
 
     #[must_use]
     fn step_axis(self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)>;
