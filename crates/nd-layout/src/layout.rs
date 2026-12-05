@@ -1,4 +1,4 @@
-use crate::IndexSpace;
+use crate::{IndexSpace, Ranked, Strides};
 
 pub trait Layout: IndexSpace {
     type Offsets<'a>: Iterator<Item = isize>
@@ -25,34 +25,9 @@ pub trait Layout: IndexSpace {
     fn offsets(&self) -> Self::Offsets<'_>;
 }
 
-#[derive(Debug)]
-pub struct LogicalOffsets<'a, L: Layout> {
-    layout: &'a L,
-    indices: L::Indices<'a>,
-}
+pub trait Strided: Layout {
+    type Strides: Strides<NDim = <Self::Shape as Ranked>::NDim>;
 
-impl<'a, L: Layout> LogicalOffsets<'a, L> {
     #[must_use]
-    pub fn new(layout: &'a L) -> Self {
-        Self {
-            layout,
-            indices: layout.indices(),
-        }
-    }
-}
-
-impl<L: Layout> Iterator for LogicalOffsets<'_, L> {
-    type Item = isize;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let index = self.indices.next()?;
-        let Some(offset) = self.layout.offset(&index) else {
-            unreachable!()
-        };
-        Some(offset)
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.indices.size_hint()
-    }
+    fn strides(&self) -> &Self::Strides;
 }

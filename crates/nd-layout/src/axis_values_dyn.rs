@@ -1,7 +1,8 @@
 use alloc::boxed::Box;
+use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::{AxisValuesN, DynRank, Ranked};
+use crate::{AxisValuesN, DynRank, Ranked, ReorderAxes};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AxisValuesDyn<T> {
@@ -17,6 +18,12 @@ impl<T> AxisValuesDyn<T> {
     #[must_use]
     pub fn into_boxed_slice(self) -> Box<[T]> {
         self.values
+    }
+
+    pub(crate) fn with_value(mut self, axis: usize, value: T) -> Option<Self> {
+        let slot = self.values.get_mut(axis)?;
+        *slot = value;
+        Some(self)
     }
 }
 
@@ -74,5 +81,62 @@ impl<T> Ranked for AxisValuesDyn<T> {
 
     fn ndim(&self) -> usize {
         self.values.len()
+    }
+}
+
+impl<T: Clone> ReorderAxes for AxisValuesDyn<T> {
+    type Reversed = Self;
+    type Swapped = Self;
+    type Permuted = Self;
+
+    fn reverse_axes(mut self) -> Self::Reversed {
+        self.values.reverse();
+        self
+    }
+
+    fn swap_axes(mut self, first: usize, second: usize) -> Option<Self::Swapped> {
+        let ndim = self.values.len();
+        if first >= ndim || second >= ndim {
+            return None;
+        }
+        self.values.swap(first, second);
+        Some(self)
+    }
+
+    fn permute_axes(self, order: &[usize]) -> Option<Self::Permuted> {
+        let ndim = self.values.len();
+        if order.len() != ndim {
+            return None;
+        }
+        if ndim <= usize::BITS as usize {
+            let mut seen = 0_usize;
+            for &source in order {
+                if source >= ndim {
+                    return None;
+                }
+                let bit = 1_usize << source;
+                if (seen & bit) != 0 {
+                    return None;
+                }
+                seen |= bit;
+            }
+        } else {
+            let mut seen = vec![false; ndim];
+            for &source in order {
+                let slot = seen.get_mut(source)?;
+                if *slot {
+                    return None;
+                }
+                *slot = true;
+            }
+        }
+
+        let mut permuted = Vec::with_capacity(ndim);
+        for &source in order {
+            permuted.push(self.values.get(source)?.clone());
+        }
+        Some(Self {
+            values: permuted.into_boxed_slice(),
+        })
     }
 }

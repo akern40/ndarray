@@ -1,7 +1,7 @@
 use core::fmt;
 use core::slice;
 
-use nd_layout::{IndexSpace, Layout, MemoryRuns, Shape, StridedLayout, StridedOffsets};
+use nd_layout::{IndexSpace, Layout, MemoryRuns, Shape, StridedLayoutN, StridedOffsets};
 
 pub struct StridedIter<'a, T, const N: usize> {
     inner: StridedIterInner<'a, T, N>,
@@ -28,7 +28,7 @@ struct PositionalIter<'a, T, const N: usize> {
 }
 
 impl<'a, T, const N: usize> StridedIter<'a, T, N> {
-    pub(crate) fn new(data: &'a [T], layout: &StridedLayout<N>, zero_position: usize) -> Self {
+    pub(crate) fn new(data: &'a [T], layout: &StridedLayoutN<N>, zero_position: usize) -> Self {
         let Some(element_len) = layout.shape().size() else {
             unreachable!()
         };

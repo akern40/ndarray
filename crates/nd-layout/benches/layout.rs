@@ -1,3 +1,193 @@
+use divan::Bencher;
+use nd_layout::{
+    AxisSlice, InvertAxis, Layout, ReorderAxes, ShapeN, SliceAxis, StridedLayout, StridesN,
+};
+#[cfg(feature = "alloc")]
+use nd_layout::{ShapeDyn, StridesDyn};
+
+const SHAPE_4D: [usize; 4] = [8, 16, 32, 64];
+const STRIDES_4D: [isize; 4] = [32_768, 2048, 64, 1];
+const PERM_4D: [usize; 4] = [2, 0, 3, 1];
+const INDEX_4D: [usize; 4] = [5, 11, 23, 41];
+
+fn fixed_layout_4d() -> StridedLayout<ShapeN<4>, StridesN<4>> {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new(SHAPE_4D), StridesN::new(STRIDES_4D))
+    else {
+        unreachable!()
+    };
+    layout
+}
+
+#[cfg(feature = "alloc")]
+fn dyn_layout_4d() -> StridedLayout<ShapeDyn, StridesDyn> {
+    let Some(layout) =
+        StridedLayout::try_new(ShapeDyn::new(&SHAPE_4D), StridesDyn::new(&STRIDES_4D))
+    else {
+        unreachable!()
+    };
+    layout
+}
+
 fn main() {
     divan::main();
+}
+
+#[divan::bench]
+fn fixed_4d_try_new(bencher: Bencher<'_, '_>) {
+    let shape = divan::black_box(ShapeN::new(SHAPE_4D));
+    let strides = divan::black_box(StridesN::new(STRIDES_4D));
+    bencher.bench_local(|| divan::black_box(StridedLayout::try_new(shape, strides)));
+}
+
+#[divan::bench]
+fn fixed_4d_offset(bencher: Bencher<'_, '_>) {
+    let layout = divan::black_box(fixed_layout_4d());
+    let index = divan::black_box(INDEX_4D);
+    bencher.bench_local(|| divan::black_box(layout.offset(&index)));
+}
+
+#[divan::bench]
+fn fixed_4d_offset_unchecked(bencher: Bencher<'_, '_>) {
+    let layout = divan::black_box(fixed_layout_4d());
+    let index = divan::black_box(INDEX_4D);
+    bencher.bench_local(|| divan::black_box(layout.offset_unchecked(&index)));
+}
+
+#[divan::bench]
+fn fixed_4d_is_unique(bencher: Bencher<'_, '_>) {
+    let layout = divan::black_box(fixed_layout_4d());
+    bencher.bench_local(|| divan::black_box(layout.is_unique()));
+}
+
+#[divan::bench]
+fn fixed_4d_is_unique_transposed(bencher: Bencher<'_, '_>) {
+    let layout = divan::black_box(fixed_layout_4d().reverse_axes());
+    bencher.bench_local(|| divan::black_box(layout.is_unique()));
+}
+
+#[divan::bench]
+fn fixed_4d_reverse_axes(bencher: Bencher<'_, '_>) {
+    let layout = divan::black_box(fixed_layout_4d());
+    bencher.bench_local(|| divan::black_box(layout.reverse_axes()));
+}
+
+#[divan::bench]
+fn fixed_4d_swap_axes(bencher: Bencher<'_, '_>) {
+    let layout = divan::black_box(fixed_layout_4d());
+    bencher.bench_local(|| divan::black_box(layout.swap_axes(1, 3)));
+}
+
+#[divan::bench]
+fn fixed_4d_permute_axes(bencher: Bencher<'_, '_>) {
+    let layout = divan::black_box(fixed_layout_4d());
+    let order = divan::black_box(PERM_4D);
+    bencher.bench_local(|| divan::black_box(layout.permute_axes(&order)));
+}
+
+#[divan::bench]
+fn fixed_4d_invert_axis(bencher: Bencher<'_, '_>) {
+    let layout = divan::black_box(fixed_layout_4d());
+    bencher.bench_local(|| divan::black_box(layout.invert_axis(2)));
+}
+
+#[divan::bench]
+fn fixed_4d_slice_axis_positive(bencher: Bencher<'_, '_>) {
+    let layout = divan::black_box(fixed_layout_4d());
+    let Some(slice) = AxisSlice::new(4, Some(28), 2) else {
+        unreachable!()
+    };
+    let slice = divan::black_box(slice);
+    bencher.bench_local(|| divan::black_box(layout.slice_axis(2, slice)));
+}
+
+#[divan::bench]
+fn fixed_4d_slice_axis_negative(bencher: Bencher<'_, '_>) {
+    let layout = divan::black_box(fixed_layout_4d());
+    let Some(slice) = AxisSlice::new(4, Some(28), -2) else {
+        unreachable!()
+    };
+    let slice = divan::black_box(slice);
+    bencher.bench_local(|| divan::black_box(layout.slice_axis(2, slice)));
+}
+
+#[divan::bench]
+fn fixed_4d_split_at(bencher: Bencher<'_, '_>) {
+    let layout = divan::black_box(fixed_layout_4d());
+    bencher.bench_local(|| divan::black_box(layout.split_at(2, 16)));
+}
+
+#[divan::bench]
+fn fixed_4d_offsets_fold(bencher: Bencher<'_, '_>) {
+    let Some(layout) =
+        StridedLayout::try_new(ShapeN::new([8, 8, 8, 8]), StridesN::new([512, 64, 8, 1]))
+    else {
+        unreachable!()
+    };
+    let layout = divan::black_box(layout);
+    bencher.bench_local(|| divan::black_box(layout.offsets().fold(0_isize, isize::wrapping_add)));
+}
+
+#[divan::bench]
+fn fixed_4d_offsets_fold_strided(bencher: Bencher<'_, '_>) {
+    let Some(layout) =
+        StridedLayout::try_new(ShapeN::new([8, 8, 8, 8]), StridesN::new([1, 8, 64, 512]))
+    else {
+        unreachable!()
+    };
+    let layout = divan::black_box(layout);
+    bencher.bench_local(|| divan::black_box(layout.offsets().fold(0_isize, isize::wrapping_add)));
+}
+
+#[cfg(feature = "alloc")]
+#[divan::bench]
+fn dyn_4d_offset(bencher: Bencher<'_, '_>) {
+    let layout = divan::black_box(dyn_layout_4d());
+    let index = divan::black_box(INDEX_4D);
+    bencher.bench_local(|| divan::black_box(layout.offset(&index)));
+}
+
+#[cfg(feature = "alloc")]
+#[divan::bench]
+fn dyn_4d_is_unique(bencher: Bencher<'_, '_>) {
+    let layout = divan::black_box(dyn_layout_4d());
+    bencher.bench_local(|| divan::black_box(layout.is_unique()));
+}
+
+#[cfg(feature = "alloc")]
+#[divan::bench]
+fn dyn_4d_permute_axes(bencher: Bencher<'_, '_>) {
+    let layout = dyn_layout_4d();
+    let order = divan::black_box(PERM_4D);
+    bencher.bench_local(|| divan::black_box(layout.clone().permute_axes(&order)));
+}
+
+#[cfg(feature = "alloc")]
+#[divan::bench]
+fn dyn_4d_invert_axis(bencher: Bencher<'_, '_>) {
+    let layout = dyn_layout_4d();
+    bencher.bench_local(|| divan::black_box(layout.clone().invert_axis(2)));
+}
+
+#[cfg(feature = "alloc")]
+#[divan::bench]
+fn dyn_4d_slice_axis(bencher: Bencher<'_, '_>) {
+    let layout = dyn_layout_4d();
+    let Some(slice) = AxisSlice::new(4, Some(28), -2) else {
+        unreachable!()
+    };
+    let slice = divan::black_box(slice);
+    bencher.bench_local(|| divan::black_box(layout.clone().slice_axis(2, slice)));
+}
+
+#[cfg(feature = "alloc")]
+#[divan::bench]
+fn dyn_4d_offsets_fold(bencher: Bencher<'_, '_>) {
+    let Some(layout) = StridedLayout::try_new(
+        ShapeDyn::new(&[8, 8, 8, 8]),
+        StridesDyn::new(&[512, 64, 8, 1]),
+    ) else {
+        unreachable!()
+    };
+    let layout = divan::black_box(layout);
+    bencher.bench_local(|| divan::black_box(layout.offsets().fold(0_isize, isize::wrapping_add)));
 }

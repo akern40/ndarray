@@ -25,6 +25,13 @@ pub trait Shape: Ranked {
     fn iter(&self) -> Self::Iter<'_>;
 }
 
+pub trait WithAxisLen: Shape {
+    type Updated: Shape<NDim = Self::NDim>;
+
+    #[must_use]
+    fn with_axis_len(self, axis: usize, len: usize) -> Option<Self::Updated>;
+}
+
 pub type ShapeN<const N: usize> = AxisValuesN<usize, N>;
 
 impl<const N: usize> Shape for AxisValuesN<usize, N> {
@@ -39,5 +46,13 @@ impl<const N: usize> Shape for AxisValuesN<usize, N> {
 
     fn iter(&self) -> Self::Iter<'_> {
         self.as_slice().iter().copied()
+    }
+}
+
+impl<const N: usize> WithAxisLen for AxisValuesN<usize, N> {
+    type Updated = Self;
+
+    fn with_axis_len(self, axis: usize, len: usize) -> Option<Self::Updated> {
+        self.with_value(axis, len)
     }
 }

@@ -1,5 +1,5 @@
 use hegel::{TestCase, generators as gs};
-use nd_layout::{IndexSpace, Layout, MemoryRuns, ShapeN, StridedLayout};
+use nd_layout::{IndexSpace, Layout, MemoryRuns, RowMajorIndices, ShapeN, StridedLayout, StridesN};
 
 fn run_positions<const N: usize>(runs: MemoryRuns<N>) -> Vec<isize> {
     let mut positions = Vec::new();
@@ -14,7 +14,7 @@ fn run_positions<const N: usize>(runs: MemoryRuns<N>) -> Vec<isize> {
 
 #[test]
 fn contiguous_layout_has_one_memory_run() {
-    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), [3, 1]) else {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([3, 1])) else {
         unreachable!()
     };
     let Some(runs) = layout.memory_runs() else {
@@ -26,7 +26,7 @@ fn contiguous_layout_has_one_memory_run() {
 
 #[test]
 fn row_strided_layout_has_one_run_per_row() {
-    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), [4, 1]) else {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([4, 1])) else {
         unreachable!()
     };
     let Some(runs) = layout.memory_runs() else {
@@ -38,7 +38,7 @@ fn row_strided_layout_has_one_run_per_row() {
 
 #[test]
 fn reversed_dense_layout_uses_positive_memory_order() {
-    let Some(layout) = StridedLayout::try_new(ShapeN::new([6]), [-1]) else {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([6]), StridesN::new([-1])) else {
         unreachable!()
     };
     let Some(runs) = layout.memory_runs() else {
@@ -50,7 +50,7 @@ fn reversed_dense_layout_uses_positive_memory_order() {
 
 #[test]
 fn spaced_layout_has_no_memory_runs() {
-    let Some(layout) = StridedLayout::try_new(ShapeN::new([3]), [2]) else {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([3]), StridesN::new([2])) else {
         unreachable!()
     };
     assert!(layout.memory_runs().is_none());
@@ -58,7 +58,7 @@ fn spaced_layout_has_no_memory_runs() {
 
 #[test]
 fn broadcast_layout_has_no_memory_runs() {
-    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), [0, 1]) else {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([0, 1])) else {
         unreachable!()
     };
     assert!(layout.memory_runs().is_none());
@@ -72,14 +72,13 @@ fn memory_runs_preserve_offset_multiset(tc: TestCase) {
     let strides: [isize; 2] = tc.draw(gs::arrays(
         gs::integers::<isize>().min_value(-3).max_value(3),
     ));
-    let Some(layout) = StridedLayout::try_new(ShapeN::new(shape), strides) else {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new(shape), StridesN::new(strides)) else {
         unreachable!()
     };
 
     if let Some(runs) = layout.memory_runs() {
         let mut actual = run_positions(runs);
-        let mut expected = layout
-            .indices()
+        let mut expected = RowMajorIndices::new(layout.shape())
             .map(|index| layout.offset_unchecked(&index))
             .collect::<Vec<_>>();
         actual.sort_unstable();
@@ -96,14 +95,13 @@ fn memory_runs_preserve_offset_multiset_3d(tc: TestCase) {
     let strides: [isize; 3] = tc.draw(gs::arrays(
         gs::integers::<isize>().min_value(-2).max_value(2),
     ));
-    let Some(layout) = StridedLayout::try_new(ShapeN::new(shape), strides) else {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new(shape), StridesN::new(strides)) else {
         unreachable!()
     };
 
     if let Some(runs) = layout.memory_runs() {
         let mut actual = run_positions(runs);
-        let mut expected = layout
-            .indices()
+        let mut expected = RowMajorIndices::new(layout.shape())
             .map(|index| layout.offset_unchecked(&index))
             .collect::<Vec<_>>();
         actual.sort_unstable();

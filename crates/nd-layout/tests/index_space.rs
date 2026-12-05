@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
 use hegel::{TestCase, generators as gs};
-use nd_layout::{IndexSpace, Ranked, Shape, ShapeN};
+#[cfg(feature = "alloc")]
+use nd_layout::ShapeDyn;
+use nd_layout::{IndexSpace, Ranked, RowMajorIndices, Shape, ShapeN};
 
 fn small_lengths(tc: &TestCase) -> [usize; 3] {
     tc.draw(gs::arrays(gs::integers::<usize>().max_value(3)))
@@ -18,12 +20,20 @@ fn contains_matches_pointwise_bounds(tc: TestCase) {
         .all(|(position, len)| *position < *len);
 
     assert_eq!(shape.contains(&index), expected);
+
+    #[cfg(feature = "alloc")]
+    {
+        let dyn_shape = ShapeDyn::new(&lengths);
+        assert_eq!(dyn_shape.contains(&index), expected);
+        assert!(!dyn_shape.contains(&[0, 0]));
+        assert!(!dyn_shape.contains(&[0, 0, 0, 0]));
+    }
 }
 
 #[hegel::test]
 fn indices_are_unique_valid_and_count_matches_size(tc: TestCase) {
     let shape = ShapeN::new(small_lengths(&tc));
-    let indices: Vec<[usize; 3]> = shape.indices().collect();
+    let indices: Vec<[usize; 3]> = RowMajorIndices::new(&shape).collect();
     let unique: HashSet<[usize; 3]> = indices.iter().copied().collect();
 
     assert_eq!(unique.len(), indices.len());
@@ -46,21 +56,21 @@ fn indices_use_row_major_logical_order(tc: TestCase) {
         }
     }
 
-    let actual: Vec<[usize; 3]> = shape.indices().collect();
+    let actual: Vec<[usize; 3]> = RowMajorIndices::new(&shape).collect();
     assert_eq!(actual, expected);
 }
 
 #[test]
 fn zero_length_axis_produces_no_indices() {
     for shape in [ShapeN::new([0, 2]), ShapeN::new([2, 0])] {
-        assert_eq!(shape.indices().count(), 0);
+        assert_eq!(RowMajorIndices::new(&shape).count(), 0);
     }
 }
 
 #[test]
 fn rank_zero_shape_produces_one_empty_index() {
     let shape = ShapeN::<0>::new([]);
-    let indices: Vec<[usize; 0]> = shape.indices().collect();
+    let indices: Vec<[usize; 0]> = RowMajorIndices::new(&shape).collect();
 
     assert!(shape.contains(&[]));
     assert_eq!(indices.len(), 1);

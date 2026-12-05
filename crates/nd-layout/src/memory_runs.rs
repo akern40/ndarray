@@ -1,4 +1,4 @@
-use crate::{IndexSpace, Shape, StridedLayout};
+use crate::{IndexSpace, Shape, Strided, StridedLayoutN};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MemoryRun {
@@ -135,14 +135,14 @@ fn coalesce_axes<const N: usize>(
 }
 
 impl<const N: usize> MemoryRuns<N> {
-    pub(crate) fn new(layout: &StridedLayout<N>) -> Option<Self> {
+    pub(crate) fn new(layout: &StridedLayoutN<N>) -> Option<Self> {
         let element_len = layout.shape().size()?;
         if element_len == 0 {
             return None;
         }
 
         let (axes, count, base_offset) =
-            memory_order_axes(layout.shape().as_array(), layout.strides())?;
+            memory_order_axes(layout.shape().as_array(), layout.strides().as_array())?;
         if count == 0 {
             return Some(Self {
                 axes,

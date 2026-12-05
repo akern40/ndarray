@@ -1,8 +1,13 @@
 use std::collections::HashSet;
 
 use hegel::{TestCase, generators as gs};
-use nd_layout::StridedLayout;
-use nd_layout::{AxisOps, AxisSelection, IndexSpace, Layout, Shape, ShapeN, StridesN};
+use nd_layout::{
+    AxisSelection, AxisSlice, IndexSpace, InvertAxis, Layout, ReorderAxes, RowMajorIndices,
+    SelectAxis, Shape, ShapeN, SliceAxis, Strided, StridedLayout, StridesN, WithAxisLen,
+    WithAxisStride,
+};
+#[cfg(feature = "alloc")]
+use nd_layout::{ShapeDyn, StridesDyn};
 
 fn small_shape(tc: &TestCase) -> ShapeN<2> {
     ShapeN::new(tc.draw(gs::arrays(gs::integers::<usize>().max_value(3))))
@@ -25,7 +30,7 @@ fn offset_matches_affine_formula(tc: TestCase) {
     tc.assume(shape.iter().all(|len| len > 0));
     let strides = small_strides(&tc);
     let index: [usize; 2] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(2)));
-    let layout = StridedLayout::try_new(shape, strides);
+    let layout = StridedLayout::try_new(shape, StridesN::new(strides));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
@@ -44,7 +49,7 @@ fn invalid_indices_have_no_offset(tc: TestCase) {
     let shape = small_shape(&tc);
     let strides = small_strides(&tc);
     let index: [usize; 2] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(5)));
-    let layout = StridedLayout::try_new(shape, strides);
+    let layout = StridedLayout::try_new(shape, StridesN::new(strides));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
@@ -57,7 +62,7 @@ fn invalid_indices_have_no_offset(tc: TestCase) {
 fn reverse_axes_preserves_layout_algebra(tc: TestCase) {
     let shape = small_shape(&tc);
     let strides = small_strides(&tc);
-    let layout = StridedLayout::try_new(shape, strides);
+    let layout = StridedLayout::try_new(shape, StridesN::new(strides));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
@@ -66,12 +71,12 @@ fn reverse_axes_preserves_layout_algebra(tc: TestCase) {
             reversed_layout.shape().as_array(),
             &reversed(shape.into_array())
         );
-        assert_eq!(reversed_layout.strides(), &reversed(strides));
+        assert_eq!(reversed_layout.strides().as_array(), &reversed(strides));
         assert_eq!(reversed_layout.offset_bounds(), layout.offset_bounds());
         assert_eq!(reversed_layout.is_unique(), layout.is_unique());
         assert_eq!(reversed_layout.reverse_axes(), layout);
 
-        for index in reversed_layout.indices() {
+        for index in RowMajorIndices::new(reversed_layout.shape()) {
             let original_index = reversed(index);
             assert_eq!(
                 reversed_layout.offset(&index),
@@ -82,15 +87,87 @@ fn reverse_axes_preserves_layout_algebra(tc: TestCase) {
 }
 
 #[hegel::test]
+fn swap_axes_preserves_layout_algebra(tc: TestCase) {
+    let shape = ShapeN::new(tc.draw(gs::arrays::<_, _, 3>(gs::integers::<usize>().max_value(3))));
+    let strides = StridesN::new(tc.draw(gs::arrays::<_, _, 3>(
+        gs::integers::<isize>().min_value(-3).max_value(3),
+    )));
+    let first = tc.draw(gs::integers::<usize>().max_value(2));
+    let second = tc.draw(gs::integers::<usize>().max_value(2));
+    let Some(layout) = StridedLayout::try_new(shape, strides) else {
+        unreachable!()
+    };
+
+    let Some(swapped) = layout.swap_axes(first, second) else {
+        unreachable!()
+    };
+    assert_eq!(swapped.offset_bounds(), layout.offset_bounds());
+    assert_eq!(swapped.is_unique(), layout.is_unique());
+    assert_eq!(swapped.swap_axes(first, second), Some(layout));
+
+    for index in RowMajorIndices::new(swapped.shape()) {
+        let mut original_index = index;
+        original_index.swap(first, second);
+        assert_eq!(swapped.offset(&index), layout.offset(&original_index));
+    }
+}
+
+#[hegel::test]
+fn permute_axes_preserves_layout_algebra(tc: TestCase) {
+    let permutations: [[usize; 3]; 6] = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    let shape = ShapeN::new(tc.draw(gs::arrays::<_, _, 3>(gs::integers::<usize>().max_value(3))));
+    let strides = StridesN::new(tc.draw(gs::arrays::<_, _, 3>(
+        gs::integers::<isize>().min_value(-3).max_value(3),
+    )));
+    let perm_index = tc.draw(gs::integers::<usize>().max_value(5));
+    let Some(&order) = permutations.get(perm_index) else {
+        unreachable!()
+    };
+    let Some(layout) = StridedLayout::try_new(shape, strides) else {
+        unreachable!()
+    };
+
+    let Some(permuted) = layout.permute_axes(&order) else {
+        unreachable!()
+    };
+    assert_eq!(permuted.offset_bounds(), layout.offset_bounds());
+    assert_eq!(permuted.is_unique(), layout.is_unique());
+
+    for index in RowMajorIndices::new(permuted.shape()) {
+        let mut original_index = [0_usize; 3];
+        for (new_axis, &old_axis) in order.iter().enumerate() {
+            let Some(&coord) = index.get(new_axis) else {
+                unreachable!()
+            };
+            if let Some(slot) = original_index.get_mut(old_axis) {
+                *slot = coord;
+            }
+        }
+        assert_eq!(permuted.offset(&index), layout.offset(&original_index));
+    }
+
+    if order == [2, 1, 0] {
+        assert_eq!(permuted, layout.reverse_axes());
+    }
+}
+
+#[hegel::test]
 fn offsets_match_checked_index_offsets(tc: TestCase) {
     let shape = small_shape(&tc);
     let strides = small_strides(&tc);
-    let layout = StridedLayout::try_new(shape, strides);
+    let layout = StridedLayout::try_new(shape, StridesN::new(strides));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
         let mut expected = Vec::new();
-        for index in layout.indices() {
+        for index in RowMajorIndices::new(layout.shape()) {
             let Some(offset) = layout.offset(&index) else {
                 unreachable!()
             };
@@ -113,12 +190,12 @@ fn offset_bounds_match_enumerated_offsets(tc: TestCase) {
     let shape = small_shape(&tc);
     tc.assume(shape.iter().all(|len| len > 0));
     let strides = small_strides(&tc);
-    let layout = StridedLayout::try_new(shape, strides);
+    let layout = StridedLayout::try_new(shape, StridesN::new(strides));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
         let mut enumerated_bounds: Option<(isize, isize)> = None;
-        for index in layout.indices() {
+        for index in RowMajorIndices::new(layout.shape()) {
             let offset = layout.offset(&index);
             assert!(offset.is_some());
             if let Some(offset) = offset {
@@ -131,7 +208,7 @@ fn offset_bounds_match_enumerated_offsets(tc: TestCase) {
 
         assert_eq!(layout.offset_bounds(), enumerated_bounds);
         if let Some((min, max)) = layout.offset_bounds() {
-            for index in layout.indices() {
+            for index in RowMajorIndices::new(layout.shape()) {
                 let offset = layout.offset(&index);
                 assert!(offset.is_some());
                 if let Some(offset) = offset {
@@ -146,14 +223,13 @@ fn offset_bounds_match_enumerated_offsets(tc: TestCase) {
 fn reported_uniqueness_implies_no_aliasing(tc: TestCase) {
     let shape = small_shape(&tc);
     let strides = small_strides(&tc);
-    let layout = StridedLayout::try_new(shape, strides);
+    let layout = StridedLayout::try_new(shape, StridesN::new(strides));
 
     assert!(layout.is_some());
     if let Some(layout) = layout
         && layout.is_unique()
     {
-        let offsets: Vec<isize> = layout
-            .indices()
+        let offsets: Vec<isize> = RowMajorIndices::new(layout.shape())
             .filter_map(|index| layout.offset(&index))
             .collect();
         let unique: HashSet<isize> = offsets.iter().copied().collect();
@@ -173,7 +249,7 @@ fn uniqueness_accepts_strictly_separated_strides() {
     ];
 
     for (shape, strides) in cases {
-        let layout = StridedLayout::try_new(ShapeN::new(shape), strides);
+        let layout = StridedLayout::try_new(ShapeN::new(shape), StridesN::new(strides));
         assert!(layout.is_some());
         if let Some(layout) = layout {
             assert!(layout.is_unique());
@@ -191,7 +267,7 @@ fn uniqueness_rejects_overlapping_strides() {
     ];
 
     for (shape, strides) in cases {
-        let layout = StridedLayout::try_new(ShapeN::new(shape), strides);
+        let layout = StridedLayout::try_new(ShapeN::new(shape), StridesN::new(strides));
         assert!(layout.is_some());
         if let Some(layout) = layout {
             assert!(!layout.is_unique());
@@ -201,13 +277,12 @@ fn uniqueness_rejects_overlapping_strides() {
 
 #[test]
 fn uniqueness_can_be_conservative() {
-    let layout = StridedLayout::try_new(ShapeN::new([2, 3]), [3, 2]);
+    let layout = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([3, 2]));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
         assert!(!layout.is_unique());
-        let offsets: Vec<isize> = layout
-            .indices()
+        let offsets: Vec<isize> = RowMajorIndices::new(layout.shape())
             .filter_map(|index| layout.offset(&index))
             .collect();
         let unique: HashSet<isize> = offsets.iter().copied().collect();
@@ -217,7 +292,7 @@ fn uniqueness_can_be_conservative() {
 
 #[test]
 fn uniqueness_handles_boundary_stride_magnitudes() {
-    let layout = StridedLayout::try_new(ShapeN::new([2, 2]), [isize::MIN, 1]);
+    let layout = StridedLayout::try_new(ShapeN::new([2, 2]), StridesN::new([isize::MIN, 1]));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
@@ -227,12 +302,13 @@ fn uniqueness_handles_boundary_stride_magnitudes() {
 
 #[test]
 fn empty_layout_has_no_bounds_or_indices() {
-    let layout = StridedLayout::try_new(ShapeN::new([0, 3]), [isize::MIN, isize::MAX]);
+    let layout =
+        StridedLayout::try_new(ShapeN::new([0, 3]), StridesN::new([isize::MIN, isize::MAX]));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
         assert_eq!(layout.offset_bounds(), None);
-        assert_eq!(layout.indices().count(), 0);
+        assert_eq!(RowMajorIndices::new(layout.shape()).count(), 0);
         assert_eq!(layout.offset(&[0, 0]), None);
         assert!(layout.is_unique());
     }
@@ -240,7 +316,7 @@ fn empty_layout_has_no_bounds_or_indices() {
 
 #[test]
 fn rank_zero_layout_has_zero_offset() {
-    let layout = StridedLayout::try_new(ShapeN::<0>::new([]), []);
+    let layout = StridedLayout::try_new(ShapeN::<0>::new([]), StridesN::<0>::new([]));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
@@ -253,7 +329,7 @@ fn rank_zero_layout_has_zero_offset() {
 
 #[test]
 fn negative_strides_have_signed_bounds() {
-    let layout = StridedLayout::try_new(ShapeN::new([3, 2]), [-2, 1]);
+    let layout = StridedLayout::try_new(ShapeN::new([3, 2]), StridesN::new([-2, 1]));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
@@ -265,23 +341,25 @@ fn negative_strides_have_signed_bounds() {
 #[test]
 fn construction_rejects_offset_overflow() {
     assert_eq!(
-        StridedLayout::try_new(ShapeN::new([3]), [isize::MAX]).map(|_| ()),
+        StridedLayout::try_new(ShapeN::new([3]), StridesN::new([isize::MAX])).map(|_| ()),
         None
     );
     assert_eq!(
-        StridedLayout::try_new(ShapeN::new([2, 2]), [isize::MAX, isize::MAX]).map(|_| ()),
+        StridedLayout::try_new(ShapeN::new([2, 2]), StridesN::new([isize::MAX, isize::MAX]))
+            .map(|_| ()),
         None
     );
     assert_eq!(
-        StridedLayout::try_new(ShapeN::new([2, 2]), [isize::MIN, isize::MIN]).map(|_| ()),
+        StridedLayout::try_new(ShapeN::new([2, 2]), StridesN::new([isize::MIN, isize::MIN]))
+            .map(|_| ()),
         None
     );
 }
 
 #[test]
 fn construction_accepts_boundary_strides() {
-    let positive = StridedLayout::try_new(ShapeN::new([2]), [isize::MAX]);
-    let negative = StridedLayout::try_new(ShapeN::new([2]), [isize::MIN]);
+    let positive = StridedLayout::try_new(ShapeN::new([2]), StridesN::new([isize::MAX]));
+    let negative = StridedLayout::try_new(ShapeN::new([2]), StridesN::new([isize::MIN]));
 
     assert!(positive.is_some());
     assert!(negative.is_some());
@@ -297,13 +375,13 @@ fn construction_accepts_boundary_strides() {
 fn forward_contiguous_len_means_offsets_are_ordinals(tc: TestCase) {
     let shape = small_shape(&tc);
     let strides = small_strides(&tc);
-    let layout = StridedLayout::try_new(shape, strides);
+    let layout = StridedLayout::try_new(shape, StridesN::new(strides));
 
     assert!(layout.is_some());
     if let Some(layout) = layout
         && let Some(len) = layout.forward_contiguous_len()
     {
-        assert_eq!(len, layout.indices().count());
+        assert_eq!(len, RowMajorIndices::new(layout.shape()).count());
         let expected: Vec<isize> = (0..len).map(usize::cast_signed).collect();
         assert_eq!(layout.offsets().collect::<Vec<_>>(), expected);
     }
@@ -321,7 +399,8 @@ fn forward_contiguous_len_handles_inert_unit_axes() {
     ];
 
     for (shape, strides, expected) in cases {
-        let Some(layout) = StridedLayout::try_new(ShapeN::new(shape), strides) else {
+        let Some(layout) = StridedLayout::try_new(ShapeN::new(shape), StridesN::new(strides))
+        else {
             unreachable!()
         };
         assert_eq!(layout.forward_contiguous_len(), expected);
@@ -330,13 +409,13 @@ fn forward_contiguous_len_handles_inert_unit_axes() {
 
 #[test]
 fn forward_contiguous_len_handles_empty_and_rank_zero_layouts() {
-    let empty = StridedLayout::try_new(ShapeN::new([0, 3]), [5, 7]);
+    let empty = StridedLayout::try_new(ShapeN::new([0, 3]), StridesN::new([5, 7]));
     assert!(empty.is_some());
     if let Some(empty) = empty {
         assert_eq!(empty.forward_contiguous_len(), Some(0));
     }
 
-    let rank_zero = StridedLayout::try_new(ShapeN::<0>::new([]), []);
+    let rank_zero = StridedLayout::try_new(ShapeN::<0>::new([]), StridesN::<0>::new([]));
     assert!(rank_zero.is_some());
     if let Some(rank_zero) = rank_zero {
         assert_eq!(rank_zero.forward_contiguous_len(), Some(1));
@@ -354,7 +433,8 @@ fn offsets_fold_after_partial_iteration() {
     ];
 
     for (shape, strides) in cases {
-        let Some(layout) = StridedLayout::try_new(ShapeN::new(shape), strides) else {
+        let Some(layout) = StridedLayout::try_new(ShapeN::new(shape), StridesN::new(strides))
+        else {
             unreachable!()
         };
         let all: Vec<isize> = layout.offsets().collect();
@@ -375,7 +455,7 @@ fn offsets_fold_after_partial_iteration() {
 
 #[test]
 fn rank_zero_offsets_iterate_once() {
-    let layout = StridedLayout::try_new(ShapeN::<0>::new([]), []);
+    let layout = StridedLayout::try_new(ShapeN::<0>::new([]), StridesN::<0>::new([]));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
@@ -386,22 +466,22 @@ fn rank_zero_offsets_iterate_once() {
 
 #[test]
 fn reverse_axes_reverses_empty_layout_geometry() {
-    let layout = StridedLayout::try_new(ShapeN::new([0, 3]), [5, 7]);
+    let layout = StridedLayout::try_new(ShapeN::new([0, 3]), StridesN::new([5, 7]));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
         let reversed_layout = layout.reverse_axes();
         assert_eq!(reversed_layout.shape().as_array(), &[3, 0]);
-        assert_eq!(reversed_layout.strides(), &[7, 5]);
+        assert_eq!(reversed_layout.strides().as_array(), &[7, 5]);
         assert_eq!(reversed_layout.offset_bounds(), None);
-        assert_eq!(reversed_layout.indices().count(), 0);
+        assert_eq!(RowMajorIndices::new(reversed_layout.shape()).count(), 0);
         assert_eq!(reversed_layout.reverse_axes(), layout);
     }
 }
 
 #[test]
 fn reverse_axes_is_identity_for_rank_zero() {
-    let layout = StridedLayout::try_new(ShapeN::<0>::new([]), []);
+    let layout = StridedLayout::try_new(ShapeN::<0>::new([]), StridesN::<0>::new([]));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
@@ -415,7 +495,7 @@ fn invert_axis_preserves_absolute_positions(tc: TestCase) {
     tc.assume(shape.iter().all(|len| len > 0));
     let strides = small_strides(&tc);
     let axis = tc.draw(gs::integers::<usize>().max_value(1));
-    let layout = StridedLayout::try_new(shape, strides);
+    let layout = StridedLayout::try_new(shape, StridesN::new(strides));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
@@ -426,10 +506,15 @@ fn invert_axis_preserves_absolute_positions(tc: TestCase) {
             assert_eq!(inverted.shape().as_array(), shape.as_array());
             assert_eq!(inverted.is_unique(), layout.is_unique());
 
-            let axis_len = shape.as_array()[axis];
-            for index in inverted.indices() {
+            let Some(axis_len) = shape.axis_len(axis) else {
+                unreachable!()
+            };
+            let mut enumerated_bounds: Option<(isize, isize)> = None;
+            for index in RowMajorIndices::new(inverted.shape()) {
                 let mut original_index = index;
-                original_index[axis] = axis_len - 1 - index[axis];
+                if let Some(coord) = original_index.get_mut(axis) {
+                    *coord = axis_len - 1 - *coord;
+                }
 
                 let inverted_offset = inverted.offset(&index);
                 let original_offset = layout.offset(&original_index);
@@ -439,8 +524,15 @@ fn invert_axis_preserves_absolute_positions(tc: TestCase) {
                     (inverted_offset, original_offset)
                 {
                     assert_eq!(translation + inverted_offset, original_offset);
+                    enumerated_bounds = match enumerated_bounds {
+                        Some((min, max)) => {
+                            Some((min.min(inverted_offset), max.max(inverted_offset)))
+                        }
+                        None => Some((inverted_offset, inverted_offset)),
+                    };
                 }
             }
+            assert_eq!(inverted.offset_bounds(), enumerated_bounds);
 
             let twice = inverted.axis(axis).and_then(AxisSelection::invert);
             assert!(twice.is_some());
@@ -458,7 +550,7 @@ fn reverse_and_invert_obey_permutation_algebra(tc: TestCase) {
     tc.assume(shape.iter().all(|len| len > 0));
     let strides = small_strides(&tc);
     let axis = tc.draw(gs::integers::<usize>().max_value(1));
-    let layout = StridedLayout::try_new(shape, strides);
+    let layout = StridedLayout::try_new(shape, StridesN::new(strides));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
@@ -476,9 +568,237 @@ fn reverse_and_invert_obey_permutation_algebra(tc: TestCase) {
     }
 }
 
+#[hegel::test]
+fn slice_axis_preserves_absolute_positions_and_bounds(tc: TestCase) {
+    let shape = ShapeN::new(tc.draw(gs::arrays::<_, _, 2>(
+        gs::integers::<usize>().min_value(1).max_value(5),
+    )));
+    let strides = StridesN::new(tc.draw(gs::arrays::<_, _, 2>(
+        gs::integers::<isize>().min_value(-4).max_value(4),
+    )));
+    let axis = tc.draw(gs::integers::<usize>().max_value(1));
+    let Some(axis_len) = shape.axis_len(axis) else {
+        unreachable!()
+    };
+    let start = tc.draw(gs::integers::<usize>().max_value(axis_len));
+    let end = tc.draw(gs::integers::<usize>().min_value(start).max_value(axis_len));
+    let step = tc.draw(gs::integers::<isize>().min_value(-3).max_value(3));
+    tc.assume(step != 0);
+
+    let Some(layout) = StridedLayout::try_new(shape, strides) else {
+        unreachable!()
+    };
+    let Some(slice) = AxisSlice::new(start, Some(end), step) else {
+        unreachable!()
+    };
+    let Some((sliced, translation)) = layout.axis(axis).and_then(|sel| sel.slice(slice)) else {
+        unreachable!()
+    };
+
+    let mut enumerated_bounds: Option<(isize, isize)> = None;
+    for index in RowMajorIndices::new(sliced.shape()) {
+        let Some(&coord) = index.get(axis) else {
+            unreachable!()
+        };
+        let mut original_index = index;
+        let orig_coord = if step > 0 {
+            start + coord * step.unsigned_abs()
+        } else {
+            end - 1 - coord * step.unsigned_abs()
+        };
+        if let Some(slot) = original_index.get_mut(axis) {
+            *slot = orig_coord;
+        }
+
+        let Some(sliced_offset) = sliced.offset(&index) else {
+            unreachable!()
+        };
+        let Some(original_offset) = layout.offset(&original_index) else {
+            unreachable!()
+        };
+        assert_eq!(translation + sliced_offset, original_offset);
+
+        enumerated_bounds = match enumerated_bounds {
+            Some((min, max)) => Some((min.min(sliced_offset), max.max(sliced_offset))),
+            None => Some((sliced_offset, sliced_offset)),
+        };
+    }
+    assert_eq!(sliced.offset_bounds(), enumerated_bounds);
+}
+
+#[hegel::test]
+fn slice_full_negative_step_matches_invert_axis(tc: TestCase) {
+    let shape = small_shape(&tc);
+    let strides = small_strides(&tc);
+    let axis = tc.draw(gs::integers::<usize>().max_value(1));
+    let Some(layout) = StridedLayout::try_new(shape, StridesN::new(strides)) else {
+        unreachable!()
+    };
+    let Some(slice) = AxisSlice::full().step_by(-1) else {
+        unreachable!()
+    };
+
+    assert_eq!(layout.slice_axis(axis, slice), layout.invert_axis(axis));
+}
+
+#[hegel::test]
+fn split_at_partitions_axis_with_exact_bounds(tc: TestCase) {
+    let shape = ShapeN::new(tc.draw(gs::arrays::<_, _, 2>(
+        gs::integers::<usize>().min_value(1).max_value(5),
+    )));
+    let strides = StridesN::new(tc.draw(gs::arrays::<_, _, 2>(
+        gs::integers::<isize>().min_value(-4).max_value(4),
+    )));
+    let axis = tc.draw(gs::integers::<usize>().max_value(1));
+    let Some(axis_len) = shape.axis_len(axis) else {
+        unreachable!()
+    };
+    let split = tc.draw(gs::integers::<usize>().max_value(axis_len));
+    let Some(layout) = StridedLayout::try_new(shape, strides) else {
+        unreachable!()
+    };
+
+    let Some(split_layouts) = layout.axis(axis).and_then(|sel| sel.split_at(split)) else {
+        unreachable!()
+    };
+    let (left, right, right_translation) = split_layouts.into_parts();
+
+    assert_eq!(left.shape().axis_len(axis), Some(split));
+    assert_eq!(right.shape().axis_len(axis), Some(axis_len - split));
+
+    for index in RowMajorIndices::new(left.shape()) {
+        assert_eq!(left.offset(&index), layout.offset(&index));
+    }
+
+    for index in RowMajorIndices::new(right.shape()) {
+        let mut original_index = index;
+        if let Some(coord) = original_index.get_mut(axis) {
+            *coord += split;
+        }
+        let Some(right_offset) = right.offset(&index) else {
+            unreachable!()
+        };
+        assert_eq!(
+            Some(right_translation + right_offset),
+            layout.offset(&original_index)
+        );
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[hegel::test]
+fn dynamic_strided_layout_matches_fixed_rank(tc: TestCase) {
+    let shape = small_shape(&tc);
+    let strides = small_strides(&tc);
+    let Some(fixed) = StridedLayout::try_new(shape, StridesN::new(strides)) else {
+        unreachable!()
+    };
+    let Some(dynamic) =
+        StridedLayout::try_new(ShapeDyn::new(shape.as_slice()), StridesDyn::new(&strides))
+    else {
+        unreachable!()
+    };
+
+    assert_eq!(dynamic.offset_bounds(), fixed.offset_bounds());
+    assert_eq!(dynamic.is_unique(), fixed.is_unique());
+    assert_eq!(
+        dynamic.forward_contiguous_len(),
+        fixed.forward_contiguous_len()
+    );
+    assert_eq!(
+        dynamic.offsets().collect::<Vec<_>>(),
+        fixed.offsets().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        dynamic.offsets().fold(Vec::new(), |mut acc, off| {
+            acc.push(off);
+            acc
+        }),
+        fixed.offsets().collect::<Vec<_>>()
+    );
+
+    for index in RowMajorIndices::new(fixed.shape()) {
+        assert_eq!(dynamic.offset(&index), fixed.offset(&index));
+        assert_eq!(
+            dynamic.offset_unchecked(&index),
+            fixed.offset_unchecked(&index)
+        );
+    }
+
+    let reversed_dyn = dynamic.clone().reverse_axes();
+    let reversed_fixed = fixed.reverse_axes();
+    assert_eq!(
+        reversed_dyn.shape().as_slice(),
+        reversed_fixed.shape().as_slice()
+    );
+    assert_eq!(
+        reversed_dyn.strides().as_slice(),
+        reversed_fixed.strides().as_slice()
+    );
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn dynamic_strided_layout_rejects_mismatched_ranks() {
+    assert!(StridedLayout::try_new(ShapeDyn::new(&[2, 3]), StridesDyn::new(&[1])).is_none());
+}
+
+#[test]
+fn shape_and_strides_support_reordering_and_updates() {
+    let shape = ShapeN::new([2, 3, 4]);
+    assert_eq!(shape.reverse_axes().as_array(), &[4, 3, 2]);
+    assert_eq!(
+        shape.swap_axes(0, 2).map(|s| *s.as_array()),
+        Some([4, 3, 2])
+    );
+    assert_eq!(
+        shape.permute_axes(&[2, 0, 1]).map(|s| *s.as_array()),
+        Some([4, 2, 3])
+    );
+    assert_eq!(shape.permute_axes(&[0, 0, 1]), None);
+    assert_eq!(shape.permute_axes(&[0, 1]), None);
+    assert_eq!(shape.permute_axes(&[0, 1, 3]), None);
+    assert_eq!(shape.swap_axes(0, 3), None);
+    assert_eq!(
+        shape.with_axis_len(1, 9).map(|s| *s.as_array()),
+        Some([2, 9, 4])
+    );
+    assert_eq!(shape.with_axis_len(3, 9), None);
+
+    let strides = StridesN::new([12, 4, 1]);
+    assert_eq!(strides.reverse_axes().as_array(), &[1, 4, 12]);
+    assert_eq!(
+        strides.permute_axes(&[1, 2, 0]).map(|s| *s.as_array()),
+        Some([4, 1, 12])
+    );
+    assert_eq!(
+        strides.with_axis_stride(2, -1).map(|s| *s.as_array()),
+        Some([12, 4, -1])
+    );
+
+    #[cfg(feature = "alloc")]
+    {
+        let dyn_strides = StridesDyn::new(&[12, 4, 1]);
+        assert_eq!(dyn_strides.clone().reverse_axes().as_slice(), &[1, 4, 12]);
+        assert_eq!(
+            dyn_strides
+                .clone()
+                .permute_axes(&[1, 2, 0])
+                .map(|s| s.as_slice().to_vec()),
+            Some(vec![4, 1, 12])
+        );
+        assert_eq!(
+            dyn_strides
+                .with_axis_stride(2, -1)
+                .map(|s| s.as_slice().to_vec()),
+            Some(vec![12, 4, -1])
+        );
+    }
+}
+
 #[test]
 fn invert_axis_uses_fluent_axis_selection() {
-    let layout = StridedLayout::try_new(ShapeN::new([2, 3]), [3, 1]);
+    let layout = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([3, 1]));
     assert!(layout.is_some());
     if let Some(layout) = layout {
         let inverted = layout.axis(1).and_then(AxisSelection::invert);
@@ -486,7 +806,7 @@ fn invert_axis_uses_fluent_axis_selection() {
         if let Some(inverted) = inverted {
             let (inverted, translation) = inverted;
             assert_eq!(translation, 2);
-            assert_eq!(inverted.strides(), &[3, -1]);
+            assert_eq!(inverted.strides().as_array(), &[3, -1]);
             assert_eq!(inverted.offset_bounds(), Some((-2, 3)));
             assert_eq!(inverted.offset(&[0, 0]), Some(0));
             assert_eq!(inverted.offset(&[1, 2]), Some(1));
@@ -496,7 +816,7 @@ fn invert_axis_uses_fluent_axis_selection() {
 
 #[test]
 fn invalid_axes_cannot_be_selected() {
-    let layout = StridedLayout::try_new(ShapeN::new([2, 3]), [3, 1]);
+    let layout = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([3, 1]));
     assert!(layout.is_some());
     if let Some(layout) = layout {
         assert!(layout.axis(2).is_none());
@@ -505,7 +825,7 @@ fn invalid_axes_cannot_be_selected() {
 
 #[test]
 fn invert_axis_rejects_out_of_range_axes() {
-    let layout = StridedLayout::try_new(ShapeN::new([2, 3]), [3, 1]);
+    let layout = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([3, 1]));
     assert!(layout.is_some());
     if let Some(layout) = layout {
         assert!(layout.invert_axis(2).is_none());
@@ -514,7 +834,7 @@ fn invert_axis_rejects_out_of_range_axes() {
 
 #[test]
 fn invert_axis_is_identity_for_unit_axes() {
-    let layout = StridedLayout::try_new(ShapeN::new([1, 3]), [99, 1]);
+    let layout = StridedLayout::try_new(ShapeN::new([1, 3]), StridesN::new([99, 1]));
     assert!(layout.is_some());
     if let Some(layout) = layout {
         let inverted = layout.axis(0).and_then(AxisSelection::invert);
@@ -527,7 +847,8 @@ fn invert_axis_is_identity_for_unit_axes() {
 
 #[test]
 fn invert_axis_is_identity_for_empty_layouts() {
-    let layout = StridedLayout::try_new(ShapeN::new([0, 3]), [isize::MIN, isize::MAX]);
+    let layout =
+        StridedLayout::try_new(ShapeN::new([0, 3]), StridesN::new([isize::MIN, isize::MAX]));
     assert!(layout.is_some());
     if let Some(layout) = layout {
         let inverted = layout.axis(1).and_then(AxisSelection::invert);
@@ -539,11 +860,30 @@ fn invert_axis_is_identity_for_empty_layouts() {
 }
 
 #[test]
+fn axis_slice_rejects_invalid_inputs() {
+    assert_eq!(AxisSlice::new(0, None, 0), None);
+    assert_eq!(AxisSlice::new(3, Some(2), 1), None);
+    assert_eq!(AxisSlice::range(4, 2), None);
+    assert_eq!(AxisSlice::full().step_by(0), None);
+
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([3, 1])) else {
+        unreachable!()
+    };
+    let Some(oob_slice) = AxisSlice::range(0, 4) else {
+        unreachable!()
+    };
+    assert_eq!(layout.slice_axis(1, oob_slice), None);
+    assert_eq!(layout.slice_axis(2, AxisSlice::full()), None);
+    assert_eq!(layout.split_at(1, 4), None);
+    assert_eq!(layout.split_at(2, 0), None);
+}
+
+#[test]
 fn constructor_accepts_strided_metadata() {
     let layout = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([3, 1]));
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
-        assert_eq!(layout.strides(), &[3, 1]);
+        assert_eq!(layout.strides().as_array(), &[3, 1]);
     }
 }
