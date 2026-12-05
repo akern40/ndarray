@@ -1292,19 +1292,20 @@ impl<const N: usize> StridedLayoutN<N> {
 
         let mut shape = [0; M];
         let mut strides = [0; M];
-        for (dst_idx, (src_len, src_stride)) in self
-            .shape
-            .as_array()
-            .iter()
-            .zip(self.strides.as_array().iter())
-            .enumerate()
-            .filter(|&(i, _)| i != axis)
-            .map(|(_, pair)| pair)
-            .enumerate()
-        {
-            *shape.get_mut(dst_idx)? = *src_len;
-            *strides.get_mut(dst_idx)? = *src_stride;
-        }
+        let src_shape = self.shape.as_array();
+        let src_strides = self.strides.as_array();
+        shape
+            .get_mut(..axis)?
+            .copy_from_slice(src_shape.get(..axis)?);
+        strides
+            .get_mut(..axis)?
+            .copy_from_slice(src_strides.get(..axis)?);
+        shape
+            .get_mut(axis..)?
+            .copy_from_slice(src_shape.get(axis + 1..)?);
+        strides
+            .get_mut(axis..)?
+            .copy_from_slice(src_strides.get(axis + 1..)?);
 
         Some((
             StridedLayout {
@@ -1490,10 +1491,17 @@ impl InsertAxis for StridedLayoutDyn {
             return None;
         }
 
-        let mut shape = Vec::from(self.shape.into_boxed_slice());
-        let mut strides = Vec::from(self.strides.into_boxed_slice());
-        shape.insert(axis, 1);
-        strides.insert(axis, 0);
+        let src_shape = self.shape.as_slice();
+        let src_strides = self.strides.as_slice();
+        let new_ndim = src_shape.len() + 1;
+        let mut shape = Vec::with_capacity(new_ndim);
+        let mut strides = Vec::with_capacity(new_ndim);
+        shape.extend_from_slice(src_shape.get(..axis)?);
+        shape.push(1);
+        shape.extend_from_slice(src_shape.get(axis..)?);
+        strides.extend_from_slice(src_strides.get(..axis)?);
+        strides.push(0);
+        strides.extend_from_slice(src_strides.get(axis..)?);
 
         Some(Self {
             shape: ShapeDyn::from(shape),
