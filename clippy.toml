@@ -3,7 +3,9 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-print-in-tests = true
+allow-indexing-slicing-in-tests = true
 disallowed-methods = [
     { path = "codspeed_divan_compat::Bencher::bench", reason = "use with_inputs(...).bench_values/bench_refs so inputs are black-boxed per iteration" },
     { path = "codspeed_divan_compat::Bencher::bench_local", reason = "use with_inputs(...).bench_local_values/bench_local_refs so inputs are black-boxed per iteration" },
+    { path = "hegel::runner::Hegel::reproduce_failure", reason = "reproduce_failure is for local debugging only; replace with explicit_test_case before committing" },
 ]
