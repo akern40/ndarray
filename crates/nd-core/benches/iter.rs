@@ -19,14 +19,26 @@ fn main() {
     divan::main();
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "centralized helper that black-boxes benchmark inputs"
+)]
+fn bench_with<I, O, G, B>(bencher: Bencher<'_, '_>, mut gen_input: G, routine: B)
+where
+    G: FnMut() -> I,
+    B: FnMut(I) -> O,
+{
+    bencher
+        .with_inputs(|| divan::black_box(gen_input()))
+        .bench_local_values(routine);
+}
+
 #[divan::bench]
 fn raw_slice_iter_sum(bencher: Bencher<'_, '_>) {
     let data = contiguous_data();
     let slice = data.as_slice();
 
-    bencher
-        .with_inputs(|| slice)
-        .bench_local_values(|data| data.iter().sum::<u64>());
+    bench_with(bencher, || slice, |data| data.iter().sum::<u64>());
 }
 
 #[divan::bench]
@@ -36,9 +48,7 @@ fn ndarray_contiguous_iter_sum(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
 
-    bencher
-        .with_inputs(|| view)
-        .bench_local_values(|view| view.iter().sum::<u64>());
+    bench_with(bencher, || view, |view| view.iter().sum::<u64>());
 }
 
 #[divan::bench]
@@ -55,9 +65,7 @@ fn contiguous_iter_sum(bencher: Bencher<'_, '_>) {
     };
     assert_eq!(array.iter().sum::<u64>(), data.iter().sum::<u64>());
 
-    bencher
-        .with_inputs(|| &array)
-        .bench_local_values(|array| array.iter().sum::<u64>());
+    bench_with(bencher, || &array, |array| array.iter().sum::<u64>());
 }
 
 #[divan::bench]
@@ -65,17 +73,21 @@ fn raw_row_strided_iter_sum(bencher: Bencher<'_, '_>) {
     let data = row_strided_data();
     let slice = data.as_slice();
 
-    bencher.with_inputs(|| slice).bench_local_values(|data| {
-        let (rows, _) = data.as_chunks::<ROW_STRIDE>();
-        rows.iter()
-            .flat_map(|row| {
-                let Some(head) = row.first_chunk::<COLS>() else {
-                    unreachable!()
-                };
-                head.iter()
-            })
-            .sum::<u64>()
-    });
+    bench_with(
+        bencher,
+        || slice,
+        |data| {
+            let (rows, _) = data.as_chunks::<ROW_STRIDE>();
+            rows.iter()
+                .flat_map(|row| {
+                    let Some(head) = row.first_chunk::<COLS>() else {
+                        unreachable!()
+                    };
+                    head.iter()
+                })
+                .sum::<u64>()
+        },
+    );
 }
 
 #[divan::bench]
@@ -85,9 +97,7 @@ fn ndarray_row_strided_iter_sum(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
 
-    bencher
-        .with_inputs(|| view)
-        .bench_local_values(|view| view.iter().sum::<u64>());
+    bench_with(bencher, || view, |view| view.iter().sum::<u64>());
 }
 
 #[divan::bench]
@@ -111,9 +121,7 @@ fn row_strided_iter_sum(bencher: Bencher<'_, '_>) {
         .sum::<u64>();
     assert_eq!(array.iter().sum::<u64>(), expected);
 
-    bencher
-        .with_inputs(|| &array)
-        .bench_local_values(|array| array.iter().sum::<u64>());
+    bench_with(bencher, || &array, |array| array.iter().sum::<u64>());
 }
 
 #[divan::bench]
@@ -131,7 +139,5 @@ fn reversed_dense_iter_sum(bencher: Bencher<'_, '_>) {
     };
     assert_eq!(array.iter().sum::<u64>(), data.iter().sum::<u64>());
 
-    bencher
-        .with_inputs(|| &array)
-        .bench_local_values(|array| array.iter().sum::<u64>());
+    bench_with(bencher, || &array, |array| array.iter().sum::<u64>());
 }
