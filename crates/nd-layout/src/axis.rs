@@ -1,4 +1,4 @@
-use crate::{Layout, Ranked};
+use crate::{Layout, Ranked, Shape};
 
 pub trait ReorderAxes: Layout {
     type Reordered: Layout<NDim = Self::NDim>;
@@ -87,6 +87,41 @@ pub trait SplitAxis: Layout {
     fn split_axis(self, axis: usize) -> Option<(Self::Origins, Self::Body)>;
 }
 
+pub trait IndexAxis: Layout {
+    type Indexed: Layout;
+
+    #[must_use]
+    fn index_axis(self, axis: usize, index: usize) -> Option<(Self::Indexed, isize)>;
+}
+
+pub trait InsertAxis: Layout {
+    type Inserted: Layout;
+
+    #[must_use]
+    fn insert_axis(self, axis: usize) -> Option<Self::Inserted>;
+}
+
+pub trait MergeAxes: Layout {
+    type Merged: Layout;
+
+    #[must_use]
+    fn merge_axes(self, take: usize, into: usize) -> Option<Self::Merged>;
+}
+
+pub trait Broadcast<S: Shape>: Layout {
+    type Broadcasted: Layout<NDim = S::NDim>;
+
+    #[must_use]
+    fn broadcast(self, target: S) -> Option<Self::Broadcasted>;
+}
+
+pub trait Reshape<S: Shape>: Layout {
+    type Reshaped: Layout<NDim = S::NDim>;
+
+    #[must_use]
+    fn reshape(self, target: S) -> Option<Self::Reshaped>;
+}
+
 pub trait SelectAxis: Ranked {
     fn axis(self, index: usize) -> Option<AxisSelection<Self>>
     where
@@ -148,5 +183,11 @@ impl<T: StepAxis> AxisSelection<T> {
 impl<T: SplitAxis> AxisSelection<T> {
     pub fn split(self) -> Option<(T::Origins, T::Body)> {
         self.target.split_axis(self.axis)
+    }
+}
+
+impl<T: IndexAxis> AxisSelection<T> {
+    pub fn index(self, index: usize) -> Option<(T::Indexed, isize)> {
+        self.target.index_axis(self.axis, index)
     }
 }
