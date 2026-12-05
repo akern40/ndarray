@@ -1,5 +1,5 @@
 use hegel::{TestCase, generators as gs};
-use nd_layout::{Ranked, Shape, ShapeN};
+use nd_layout::{ConstRank, Ranked, Shape, ShapeN};
 
 #[hegel::test]
 fn axis_len_matches_backing_array(tc: TestCase) {
@@ -72,4 +72,45 @@ fn zero_length_axis_makes_size_zero_regardless_of_order() {
     let shape = ShapeN::new([2, usize::MAX, 0]);
 
     assert_eq!(shape.size(), Some(0));
+}
+
+struct CustomShape<const N: usize>([usize; N]);
+
+impl<const N: usize> Ranked for CustomShape<N> {
+    type NDim = ConstRank<N>;
+
+    fn ndim(&self) -> usize {
+        N
+    }
+}
+
+impl<const N: usize> Shape for CustomShape<N> {
+    type Iter<'a>
+        = core::iter::Copied<core::slice::Iter<'a, usize>>
+    where
+        Self: 'a;
+
+    fn axis_len(&self, axis: usize) -> Option<usize> {
+        self.0.get(axis).copied()
+    }
+
+    fn iter(&self) -> Self::Iter<'_> {
+        self.0.iter().copied()
+    }
+}
+
+#[hegel::test]
+fn try_from_shape_converts_matching_rank_and_rejects_mismatch(tc: TestCase) {
+    let lengths: [usize; 3] = tc.draw(gs::arrays(gs::integers::<usize>()));
+    let custom = CustomShape(lengths);
+    let fixed = ShapeN::new(lengths);
+
+    assert_eq!(ShapeN::<3>::try_from_shape(&custom), Some(fixed));
+    assert_eq!(ShapeN::<3>::try_from_shape(&fixed), Some(fixed));
+    assert_eq!(ShapeN::<2>::try_from_shape(&custom), None);
+    assert_eq!(ShapeN::<4>::try_from_shape(&custom), None);
+    assert_eq!(
+        ShapeN::<0>::try_from_shape(&CustomShape([])),
+        Some(ShapeN::new([]))
+    );
 }

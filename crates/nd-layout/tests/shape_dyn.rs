@@ -84,3 +84,18 @@ fn dyn_rank_zero_shape_has_one_element() {
     assert_eq!(shape.size(), Some(1));
     assert_eq!(shape.iter().count(), 0);
 }
+
+#[hegel::test]
+fn from_shape_and_try_into_fixed_round_trip(tc: TestCase) {
+    let lengths: [usize; 3] = tc.draw(gs::arrays(gs::integers::<usize>()));
+    let fixed = ShapeN::new(lengths);
+    let dyn_from_shape = ShapeDyn::from_shape(&fixed);
+    let dyn_into = fixed.into_dyn();
+
+    assert_eq!(dyn_from_shape, dyn_into);
+    assert_eq!(ShapeDyn::from_shape(&dyn_from_shape), dyn_from_shape);
+    assert_eq!(dyn_from_shape.try_into_fixed::<3>(), Some(fixed));
+    assert_eq!(ShapeN::<3>::try_from_shape(&dyn_from_shape), Some(fixed));
+    assert_eq!(dyn_from_shape.try_into_fixed::<2>(), None);
+    assert_eq!(dyn_from_shape.try_into_fixed::<4>(), None);
+}
