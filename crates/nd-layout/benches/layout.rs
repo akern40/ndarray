@@ -2,10 +2,10 @@ use divan::Bencher;
 use nd_layout::{
     Broadcast, BroadcastShape, IndexAxis, InsertAxis, InsertShapeAxis, InvertAxis, Layout,
     MergeAxes, RemoveShapeAxis, ReorderAxes, ReorderShape, Reshape, ResizeAxis, ShapeN, SliceAxis,
-    SplitAt, StepAxis, StridedLayout, StridesN,
+    SplitAt, StepAxis, StridedLayout, StridedLayoutN, StridesN,
 };
 #[cfg(feature = "alloc")]
-use nd_layout::{ShapeDyn, StridesDyn};
+use nd_layout::{ShapeDyn, StridedLayoutDyn, StridesDyn};
 
 const SHAPE_4D: [usize; 4] = [8, 16, 32, 64];
 const STRIDES_4D: [isize; 4] = [32_768, 2048, 64, 1];
@@ -469,4 +469,36 @@ fn shape_dyn_2d_4d_broadcast_with(bencher: Bencher<'_, '_>) {
         || (&lhs, &rhs),
         |(lhs, rhs)| lhs.broadcast_with(rhs),
     );
+}
+
+#[divan::bench]
+fn fixed_4d_row_major(bencher: Bencher<'_, '_>) {
+    bencher
+        .with_inputs(|| SHAPE_4D)
+        .bench_local_values(StridedLayoutN::row_major);
+}
+
+#[divan::bench]
+fn fixed_4d_col_major(bencher: Bencher<'_, '_>) {
+    bencher
+        .with_inputs(|| SHAPE_4D)
+        .bench_local_values(StridedLayoutN::col_major);
+}
+
+#[cfg(feature = "alloc")]
+#[divan::bench]
+fn dyn_4d_row_major(bencher: Bencher<'_, '_>) {
+    let shape = ShapeDyn::new(&SHAPE_4D);
+    bencher
+        .with_inputs(|| shape.clone())
+        .bench_local_values(StridedLayoutDyn::row_major);
+}
+
+#[cfg(feature = "alloc")]
+#[divan::bench]
+fn dyn_4d_col_major(bencher: Bencher<'_, '_>) {
+    let shape = ShapeDyn::new(&SHAPE_4D);
+    bencher
+        .with_inputs(|| shape.clone())
+        .bench_local_values(StridedLayoutDyn::col_major);
 }

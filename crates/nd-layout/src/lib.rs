@@ -10,6 +10,7 @@ mod axis_values_dyn;
 mod index_space;
 mod layout;
 mod memory_runs;
+mod order;
 mod rank;
 mod shape;
 #[cfg(feature = "alloc")]
@@ -29,6 +30,7 @@ pub use axis_values_dyn::AxisValuesDyn;
 pub use index_space::{IndexSpace, RowMajorIndices};
 pub use layout::{Layout, Strided};
 pub use memory_runs::{MemoryRun, MemoryRuns};
+pub use order::Order;
 pub use rank::{ConstRank, DynRank, Rank, Ranked};
 pub use shape::{
     BroadcastShape, InsertShapeAxis, RemoveShapeAxis, ReorderShape, ResizeAxis, Shape, ShapeN,

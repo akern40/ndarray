@@ -6,7 +6,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::{
-    Broadcast, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout, MemoryRuns, MergeAxes,
+    Broadcast, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout, MemoryRuns, MergeAxes, Order,
     Ranked, ReorderAxes, Reshape, Shape, ShapeN, SliceAxis, SplitAt, SplitAxis, SplitLayouts,
     StepAxis, Strided, Strides, StridesN,
 };
@@ -50,9 +50,119 @@ where
 
 impl<const N: usize> StridedLayoutN<N> {
     #[must_use]
+    pub fn row_major<S: Into<ShapeN<N>>>(shape: S) -> Option<Self> {
+        Self::contiguous(shape, Order::RowMajor)
+    }
+
+    #[must_use]
+    pub fn col_major<S: Into<ShapeN<N>>>(shape: S) -> Option<Self> {
+        Self::contiguous(shape, Order::ColMajor)
+    }
+
+    #[must_use]
+    pub fn contiguous<S: Into<ShapeN<N>>>(shape: S, order: Order) -> Option<Self> {
+        let shape = shape.into();
+        let mut strides = [0_isize; N];
+        let offset_bounds = fill_contiguous_layout(shape.as_slice(), &mut strides, order)?.into();
+        Some(Self {
+            shape,
+            strides: StridesN::new(strides),
+            offset_bounds,
+        })
+    }
+
+    #[must_use]
     pub fn memory_runs(&self) -> Option<MemoryRuns<N>> {
         MemoryRuns::new(self)
     }
+}
+
+#[cfg(feature = "alloc")]
+impl StridedLayoutDyn {
+    #[must_use]
+    pub fn row_major<S: Into<ShapeDyn>>(shape: S) -> Option<Self> {
+        Self::contiguous(shape, Order::RowMajor)
+    }
+
+    #[must_use]
+    pub fn col_major<S: Into<ShapeDyn>>(shape: S) -> Option<Self> {
+        Self::contiguous(shape, Order::ColMajor)
+    }
+
+    #[must_use]
+    pub fn contiguous<S: Into<ShapeDyn>>(shape: S, order: Order) -> Option<Self> {
+        let shape = shape.into();
+        let mut strides = vec![0_isize; shape.ndim()];
+        let offset_bounds = fill_contiguous_layout(shape.as_slice(), &mut strides, order)?.into();
+        Some(Self {
+            shape,
+            strides: StridesDyn::from(strides),
+            offset_bounds,
+        })
+    }
+}
+
+enum ContiguousBounds {
+    Empty,
+    NonEmpty(isize),
+}
+
+impl From<ContiguousBounds> for Option<(isize, isize)> {
+    fn from(bounds: ContiguousBounds) -> Self {
+        match bounds {
+            ContiguousBounds::Empty => None,
+            ContiguousBounds::NonEmpty(max) => Some((0, max)),
+        }
+    }
+}
+
+fn fill_contiguous_layout(
+    shape: &[usize],
+    strides: &mut [isize],
+    order: Order,
+) -> Option<ContiguousBounds> {
+    let mut stride = 1_isize;
+    let mut max_offset = 0_isize;
+    let mut has_zero = false;
+    match order {
+        Order::RowMajor => {
+            let mut iter = shape.iter().rev().zip(strides.iter_mut().rev()).peekable();
+            while let Some((&len, dst)) = iter.next() {
+                *dst = stride;
+                if len == 0 {
+                    has_zero = true;
+                } else if !has_zero {
+                    let span = isize::try_from(len - 1).ok()?.checked_mul(stride)?;
+                    max_offset = max_offset.checked_add(span)?;
+                }
+                if iter.peek().is_some() {
+                    let len = isize::try_from(len).ok()?;
+                    stride = stride.checked_mul(len)?;
+                }
+            }
+        }
+        Order::ColMajor => {
+            let mut iter = shape.iter().zip(strides.iter_mut()).peekable();
+            while let Some((&len, dst)) = iter.next() {
+                *dst = stride;
+                if len == 0 {
+                    has_zero = true;
+                } else if !has_zero {
+                    let span = isize::try_from(len - 1).ok()?.checked_mul(stride)?;
+                    max_offset = max_offset.checked_add(span)?;
+                }
+                if iter.peek().is_some() {
+                    let len = isize::try_from(len).ok()?;
+                    stride = stride.checked_mul(len)?;
+                }
+            }
+        }
+    }
+    Some(if has_zero {
+        ContiguousBounds::Empty
+    } else {
+        ContiguousBounds::NonEmpty(max_offset)
+    })
 }
 
 #[derive(Debug, Clone)]
