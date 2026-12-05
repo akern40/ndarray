@@ -473,32 +473,24 @@ fn shape_dyn_2d_4d_broadcast_with(bencher: Bencher<'_, '_>) {
 
 #[divan::bench]
 fn fixed_4d_row_major(bencher: Bencher<'_, '_>) {
-    bencher
-        .with_inputs(|| SHAPE_4D)
-        .bench_local_values(StridedLayoutN::row_major);
+    bench_with(bencher, || SHAPE_4D, StridedLayoutN::row_major);
 }
 
 #[divan::bench]
 fn fixed_4d_col_major(bencher: Bencher<'_, '_>) {
-    bencher
-        .with_inputs(|| SHAPE_4D)
-        .bench_local_values(StridedLayoutN::col_major);
+    bench_with(bencher, || SHAPE_4D, StridedLayoutN::col_major);
 }
 
 #[cfg(feature = "alloc")]
 #[divan::bench]
 fn dyn_4d_row_major(bencher: Bencher<'_, '_>) {
     let shape = ShapeDyn::new(&SHAPE_4D);
-    bencher
-        .with_inputs(|| shape.clone())
-        .bench_local_values(StridedLayoutDyn::row_major);
+    bench_with(bencher, || shape.clone(), StridedLayoutDyn::row_major);
 }
 
 #[cfg(feature = "alloc")]
 #[divan::bench]
 fn dyn_4d_col_major(bencher: Bencher<'_, '_>) {
     let shape = ShapeDyn::new(&SHAPE_4D);
-    bencher
-        .with_inputs(|| shape.clone())
-        .bench_local_values(StridedLayoutDyn::col_major);
+    bench_with(bencher, || shape.clone(), StridedLayoutDyn::col_major);
 }
