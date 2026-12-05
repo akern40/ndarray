@@ -61,11 +61,6 @@ impl<S: RefAccess, L: Layout> ArrayBase<S, L> {
     pub fn iter(&self) -> OffsetIter<'_, S, L> {
         OffsetIter::new(self)
     }
-
-    #[must_use]
-    pub fn positional_iter(&self) -> OffsetIter<'_, S, L> {
-        OffsetIter::new(self)
-    }
 }
 
 impl<'a, S: RefAccess, L: Layout> IntoIterator for &'a ArrayBase<S, L> {

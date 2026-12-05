@@ -5,11 +5,53 @@ use hegel::{TestCase, generators as gs};
 use nd_layout::ShapeDyn;
 use nd_layout::{
     AxisSelection, Broadcast, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout, MergeAxes,
-    ReorderAxes, Reshape, RowMajorIndices, SelectAxis, Shape, ShapeN, SliceAxis, SplitAt, StepAxis,
+    ReorderAxes, Reshape, SelectAxis, Shape, ShapeN, SliceAxis, SplitAt, StepAxis,
 };
 #[cfg(feature = "alloc")]
 use nd_strided::StridesDyn;
 use nd_strided::{Strided, StridedLayout, Strides, StridesN};
+
+struct RowMajorIndices<'a, const N: usize> {
+    shape: &'a ShapeN<N>,
+    next: Option<[usize; N]>,
+}
+
+impl<'a, const N: usize> RowMajorIndices<'a, N> {
+    fn new(shape: &'a ShapeN<N>) -> Self {
+        let next = shape
+            .as_array()
+            .iter()
+            .all(|len| *len > 0)
+            .then_some([0; N]);
+        Self { shape, next }
+    }
+}
+
+impl<const N: usize> Iterator for RowMajorIndices<'_, N> {
+    type Item = [usize; N];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let current = self.next?;
+        let mut following = current;
+        let mut advanced = false;
+        for (value, len) in following
+            .iter_mut()
+            .rev()
+            .zip(self.shape.as_array().iter().rev())
+        {
+            if let Some(incremented) = value.checked_add(1)
+                && incremented < *len
+            {
+                *value = incremented;
+                advanced = true;
+                break;
+            }
+            *value = 0;
+        }
+        self.next = advanced.then_some(following);
+        Some(current)
+    }
+}
 
 fn small_shape(tc: &TestCase) -> ShapeN<2> {
     ShapeN::new(tc.draw(gs::arrays(gs::integers::<usize>().max_value(3))))

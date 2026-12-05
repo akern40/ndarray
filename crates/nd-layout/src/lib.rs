@@ -24,7 +24,7 @@ pub use axis::{
 pub use axis_values::AxisValuesN;
 #[cfg(feature = "alloc")]
 pub use axis_values_dyn::AxisValuesDyn;
-pub use index_space::{IndexSpace, RowMajorIndices};
+pub use index_space::IndexSpace;
 pub use layout::Layout;
 pub use order::Order;
 pub use rank::{ConstRank, DynRank, Rank, Ranked};

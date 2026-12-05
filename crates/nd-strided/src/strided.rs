@@ -16,7 +16,7 @@ use nd_layout::{
 #[cfg(feature = "alloc")]
 use crate::StridesDyn;
 use crate::strides::fill_contiguous_strides;
-use crate::{MemoryRuns, Strides, StridesN};
+use crate::{Strides, StridesN};
 
 pub trait Strided: Layout {
     type Strides: Strides<NDim = Self::NDim>;
@@ -107,11 +107,6 @@ impl<const N: usize> StridedLayoutN<N> {
             strides: StridesN::new(strides),
             offset_bounds,
         })
-    }
-
-    #[must_use]
-    pub fn memory_runs(&self) -> Option<MemoryRuns<N>> {
-        MemoryRuns::new(self)
     }
 }
 
