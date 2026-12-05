@@ -16,6 +16,8 @@ Use progressive disclosure. Do not read every file by default.
 |---|---|
 | `design-overview.md` | starting any design or implementation task |
 | `layout.md` | changing ranks, shapes, index spaces, layouts, or axis transformations |
+| `rank-changing-layouts.md` | designing or implementing rank-changing layout transforms, fixed-rank caps, or rank-0 boundaries |
+| `feature-flags.md` | adding Cargo features, crate boundaries, or `no_std`/`alloc` gating |
 | `storage-composition.md` | changing storage traits, positions, access, validation, or `ArrayBase` composition |
 | `iteration-plans.md` | changing element traversal, traversal plans, producers, or iteration semantics |
 | `ndarray-iteration-survey.md` | comparing against upstream ndarray's iteration surface |
