@@ -2,9 +2,8 @@ use std::collections::HashSet;
 
 use hegel::{TestCase, generators as gs};
 use nd_layout::{
-    AxisSelection, AxisSlice, IndexSpace, InvertAxis, Layout, ReorderAxes, RowMajorIndices,
-    SelectAxis, Shape, ShapeN, SliceAxis, Strided, StridedLayout, StridesN, WithAxisLen,
-    WithAxisStride,
+    AxisSelection, IndexSpace, InvertAxis, Layout, ReorderAxes, RowMajorIndices, SelectAxis, Shape,
+    ShapeN, SliceAxis, SplitAt, StepAxis, Strided, StridedLayout, StridesN,
 };
 #[cfg(feature = "alloc")]
 use nd_layout::{ShapeDyn, StridesDyn};
@@ -569,7 +568,7 @@ fn reverse_and_invert_obey_permutation_algebra(tc: TestCase) {
 }
 
 #[hegel::test]
-fn slice_axis_preserves_absolute_positions_and_bounds(tc: TestCase) {
+fn slice_and_step_axis_preserve_absolute_positions_and_bounds(tc: TestCase) {
     let shape = ShapeN::new(tc.draw(gs::arrays::<_, _, 2>(
         gs::integers::<usize>().min_value(1).max_value(5),
     )));
@@ -588,15 +587,17 @@ fn slice_axis_preserves_absolute_positions_and_bounds(tc: TestCase) {
     let Some(layout) = StridedLayout::try_new(shape, strides) else {
         unreachable!()
     };
-    let Some(slice) = AxisSlice::new(start, Some(end), step) else {
+    let Some((sliced, slice_translation)) = layout.axis(axis).and_then(|sel| sel.slice(start..end))
+    else {
         unreachable!()
     };
-    let Some((sliced, translation)) = layout.axis(axis).and_then(|sel| sel.slice(slice)) else {
+    let Some((stepped, step_translation)) = sliced.axis(axis).and_then(|sel| sel.step(step)) else {
         unreachable!()
     };
+    let total_translation = slice_translation + step_translation;
 
     let mut enumerated_bounds: Option<(isize, isize)> = None;
-    for index in RowMajorIndices::new(sliced.shape()) {
+    for index in RowMajorIndices::new(stepped.shape()) {
         let Some(&coord) = index.get(axis) else {
             unreachable!()
         };
@@ -610,35 +611,97 @@ fn slice_axis_preserves_absolute_positions_and_bounds(tc: TestCase) {
             *slot = orig_coord;
         }
 
-        let Some(sliced_offset) = sliced.offset(&index) else {
+        let Some(stepped_offset) = stepped.offset(&index) else {
             unreachable!()
         };
         let Some(original_offset) = layout.offset(&original_index) else {
             unreachable!()
         };
-        assert_eq!(translation + sliced_offset, original_offset);
+        assert_eq!(total_translation + stepped_offset, original_offset);
 
         enumerated_bounds = match enumerated_bounds {
-            Some((min, max)) => Some((min.min(sliced_offset), max.max(sliced_offset))),
-            None => Some((sliced_offset, sliced_offset)),
+            Some((min, max)) => Some((min.min(stepped_offset), max.max(stepped_offset))),
+            None => Some((stepped_offset, stepped_offset)),
         };
     }
-    assert_eq!(sliced.offset_bounds(), enumerated_bounds);
+    assert_eq!(stepped.offset_bounds(), enumerated_bounds);
 }
 
 #[hegel::test]
-fn slice_full_negative_step_matches_invert_axis(tc: TestCase) {
+fn signed_range_slice_matches_unsigned_slice(tc: TestCase) {
+    let shape = ShapeN::new(tc.draw(gs::arrays::<_, _, 2>(
+        gs::integers::<usize>().min_value(1).max_value(5),
+    )));
+    let strides = StridesN::new(tc.draw(gs::arrays::<_, _, 2>(
+        gs::integers::<isize>().min_value(-4).max_value(4),
+    )));
+    let axis = tc.draw(gs::integers::<usize>().max_value(1));
+    let Some(axis_len) = shape.axis_len(axis) else {
+        unreachable!()
+    };
+    let start = tc.draw(gs::integers::<usize>().max_value(axis_len));
+    let end = tc.draw(gs::integers::<usize>().min_value(start).max_value(axis_len));
+
+    let Some(layout) = StridedLayout::try_new(shape, strides) else {
+        unreachable!()
+    };
+    let len_isize = axis_len.cast_signed();
+    let neg_start = start.cast_signed() - len_isize;
+    let neg_end = end.cast_signed() - len_isize;
+
+    if start < axis_len && end < axis_len {
+        assert_eq!(
+            layout.slice_axis(axis, neg_start..neg_end),
+            layout.slice_axis(axis, start..end)
+        );
+    }
+    if start < axis_len {
+        assert_eq!(
+            layout.slice_axis(axis, neg_start..),
+            layout.slice_axis(axis, start..)
+        );
+    }
+    if end < axis_len {
+        assert_eq!(
+            layout.slice_axis(axis, ..neg_end),
+            layout.slice_axis(axis, ..end)
+        );
+    }
+    assert_eq!(layout.slice_axis(axis, ..), Some((layout, 0)));
+    if end > start {
+        assert_eq!(
+            layout.slice_axis(axis, start..=(end - 1)),
+            layout.slice_axis(axis, start..end)
+        );
+        if start < axis_len {
+            assert_eq!(
+                layout.slice_axis(axis, neg_start..=(neg_end - 1)),
+                layout.slice_axis(axis, start..end)
+            );
+        }
+    }
+    if end > 0 {
+        assert_eq!(
+            layout.slice_axis(axis, ..=(end - 1)),
+            layout.slice_axis(axis, ..end)
+        );
+        assert_eq!(
+            layout.slice_axis(axis, ..=(neg_end - 1)),
+            layout.slice_axis(axis, ..end)
+        );
+    }
+}
+
+#[hegel::test]
+fn step_negative_one_matches_invert_axis(tc: TestCase) {
     let shape = small_shape(&tc);
     let strides = small_strides(&tc);
     let axis = tc.draw(gs::integers::<usize>().max_value(1));
     let Some(layout) = StridedLayout::try_new(shape, StridesN::new(strides)) else {
         unreachable!()
     };
-    let Some(slice) = AxisSlice::full().step_by(-1) else {
-        unreachable!()
-    };
 
-    assert_eq!(layout.slice_axis(axis, slice), layout.invert_axis(axis));
+    assert_eq!(layout.step_axis(axis, -1), layout.invert_axis(axis));
 }
 
 #[hegel::test]
@@ -743,56 +806,30 @@ fn dynamic_strided_layout_rejects_mismatched_ranks() {
     assert!(StridedLayout::try_new(ShapeDyn::new(&[2, 3]), StridesDyn::new(&[1])).is_none());
 }
 
-#[test]
-fn shape_and_strides_support_reordering_and_updates() {
-    let shape = ShapeN::new([2, 3, 4]);
-    assert_eq!(shape.reverse_axes().as_array(), &[4, 3, 2]);
-    assert_eq!(
-        shape.swap_axes(0, 2).map(|s| *s.as_array()),
-        Some([4, 3, 2])
-    );
-    assert_eq!(
-        shape.permute_axes(&[2, 0, 1]).map(|s| *s.as_array()),
-        Some([4, 2, 3])
-    );
-    assert_eq!(shape.permute_axes(&[0, 0, 1]), None);
-    assert_eq!(shape.permute_axes(&[0, 1]), None);
-    assert_eq!(shape.permute_axes(&[0, 1, 3]), None);
-    assert_eq!(shape.swap_axes(0, 3), None);
-    assert_eq!(
-        shape.with_axis_len(1, 9).map(|s| *s.as_array()),
-        Some([2, 9, 4])
-    );
-    assert_eq!(shape.with_axis_len(3, 9), None);
+fn reordered_bounds<L: ReorderAxes>(layout: L) -> Option<(isize, isize)> {
+    layout.reverse_axes().offset_bounds()
+}
 
-    let strides = StridesN::new([12, 4, 1]);
-    assert_eq!(strides.reverse_axes().as_array(), &[1, 4, 12]);
-    assert_eq!(
-        strides.permute_axes(&[1, 2, 0]).map(|s| *s.as_array()),
-        Some([4, 1, 12])
-    );
-    assert_eq!(
-        strides.with_axis_stride(2, -1).map(|s| *s.as_array()),
-        Some([12, 4, -1])
-    );
+#[test]
+fn reorder_axes_preserves_layout_trait_without_extra_bounds() {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3, 4]), StridesN::new([12, 4, 1]))
+    else {
+        unreachable!()
+    };
+    assert_eq!(reordered_bounds(layout), Some((0, 23)));
+    assert_eq!(layout.permute_axes(&[0, 0, 1]), None);
+    assert_eq!(layout.permute_axes(&[0, 1]), None);
+    assert_eq!(layout.permute_axes(&[0, 1, 3]), None);
+    assert_eq!(layout.swap_axes(0, 3), None);
 
     #[cfg(feature = "alloc")]
     {
-        let dyn_strides = StridesDyn::new(&[12, 4, 1]);
-        assert_eq!(dyn_strides.clone().reverse_axes().as_slice(), &[1, 4, 12]);
-        assert_eq!(
-            dyn_strides
-                .clone()
-                .permute_axes(&[1, 2, 0])
-                .map(|s| s.as_slice().to_vec()),
-            Some(vec![4, 1, 12])
-        );
-        assert_eq!(
-            dyn_strides
-                .with_axis_stride(2, -1)
-                .map(|s| s.as_slice().to_vec()),
-            Some(vec![12, 4, -1])
-        );
+        let Some(dyn_layout) =
+            StridedLayout::try_new(ShapeDyn::new(&[2, 3, 4]), StridesDyn::new(&[12, 4, 1]))
+        else {
+            unreachable!()
+        };
+        assert_eq!(reordered_bounds(dyn_layout), Some((0, 23)));
     }
 }
 
@@ -860,20 +897,23 @@ fn invert_axis_is_identity_for_empty_layouts() {
 }
 
 #[test]
-fn axis_slice_rejects_invalid_inputs() {
-    assert_eq!(AxisSlice::new(0, None, 0), None);
-    assert_eq!(AxisSlice::new(3, Some(2), 1), None);
-    assert_eq!(AxisSlice::range(4, 2), None);
-    assert_eq!(AxisSlice::full().step_by(0), None);
-
+fn slice_step_and_split_reject_invalid_inputs() {
     let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([3, 1])) else {
         unreachable!()
     };
-    let Some(oob_slice) = AxisSlice::range(0, 4) else {
-        unreachable!()
+    let reversed_range = core::ops::Range {
+        start: 3_usize,
+        end: 2_usize,
     };
-    assert_eq!(layout.slice_axis(1, oob_slice), None);
-    assert_eq!(layout.slice_axis(2, AxisSlice::full()), None);
+    let reversed_inclusive = core::ops::RangeInclusive::new(2_usize, 1_usize);
+    assert_eq!(layout.slice_axis(1, 0_usize..4), None);
+    assert_eq!(layout.slice_axis(1, reversed_range), None);
+    assert_eq!(layout.slice_axis(1, reversed_inclusive), None);
+    assert_eq!(layout.slice_axis(1, ..=-4_isize), None);
+    assert_eq!(layout.slice_axis(1, -4_isize..), None);
+    assert_eq!(layout.slice_axis(2, ..), None);
+    assert_eq!(layout.step_axis(1, 0), None);
+    assert_eq!(layout.step_axis(2, 1), None);
     assert_eq!(layout.split_at(1, 4), None);
     assert_eq!(layout.split_at(2, 0), None);
 }

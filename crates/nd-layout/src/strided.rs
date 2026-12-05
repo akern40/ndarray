@@ -1,11 +1,13 @@
+use core::ops::{Range, RangeFrom, RangeFull, RangeInclusive, RangeTo, RangeToInclusive};
+
 #[cfg(feature = "alloc")]
 use alloc::vec;
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 
 use crate::{
-    AxisSlice, IndexSpace, InvertAxis, Layout, MemoryRuns, Ranked, ReorderAxes, Shape, ShapeN,
-    SliceAxis, SplitAxis, SplitLayouts, Strided, Strides, StridesN, WithAxisLen, WithAxisStride,
+    IndexSpace, InvertAxis, Layout, MemoryRuns, Ranked, ReorderAxes, Shape, ShapeN, SliceAxis,
+    SplitAt, SplitAxis, SplitLayouts, StepAxis, Strided, Strides, StridesN,
 };
 #[cfg(feature = "alloc")]
 use crate::{ShapeDyn, StridesDyn};
@@ -605,43 +607,194 @@ where
     }
 }
 
-impl<Sh, St> ReorderAxes for StridedLayout<Sh, St>
-where
-    Sh: Shape + ReorderAxes,
-    Sh::Reversed: Shape<NDim = Sh::NDim>,
-    Sh::Swapped: Shape<NDim = Sh::NDim>,
-    Sh::Permuted: Shape<NDim = Sh::NDim>,
-    St: Strides<NDim = Sh::NDim> + ReorderAxes,
-    St::Reversed: Strides<NDim = Sh::NDim>,
-    St::Swapped: Strides<NDim = Sh::NDim>,
-    St::Permuted: Strides<NDim = Sh::NDim>,
-{
-    type Reversed = StridedLayout<Sh::Reversed, St::Reversed>;
-    type Swapped = StridedLayout<Sh::Swapped, St::Swapped>;
-    type Permuted = StridedLayout<Sh::Permuted, St::Permuted>;
+fn normalize_signed_bound(bound: isize, axis_len: usize) -> Option<usize> {
+    if bound >= 0 {
+        let pos = bound.cast_unsigned();
+        (pos <= axis_len).then_some(pos)
+    } else {
+        axis_len.checked_sub(bound.unsigned_abs())
+    }
+}
 
-    fn reverse_axes(self) -> Self::Reversed {
-        StridedLayout {
+fn normalize_signed_inclusive_end(bound: isize, axis_len: usize) -> Option<usize> {
+    let pos = normalize_signed_bound(bound, axis_len)?;
+    let end = pos.checked_add(1)?;
+    (end <= axis_len).then_some(end)
+}
+
+type OffsetBounds = Option<(isize, isize)>;
+
+fn compute_invert(
+    offset_bounds: OffsetBounds,
+    len: usize,
+    stride: isize,
+) -> Option<(isize, OffsetBounds, isize)> {
+    if len <= 1 || offset_bounds.is_none() {
+        return Some((stride, offset_bounds, 0));
+    }
+    let steps = len.checked_sub(1)?;
+    let steps = isize::try_from(steps).ok()?;
+    let translation = steps.checked_mul(stride)?;
+    let inverted_stride = stride.checked_neg()?;
+    let (min, max) = offset_bounds?;
+    let next_bounds = Some((min.checked_sub(translation)?, max.checked_sub(translation)?));
+    Some((inverted_stride, next_bounds, translation))
+}
+
+fn compute_slice_range(
+    offset_bounds: OffsetBounds,
+    axis_len: usize,
+    stride: isize,
+    start: usize,
+    end: usize,
+) -> Option<(usize, OffsetBounds, isize)> {
+    if end > axis_len || start > end {
+        return None;
+    }
+    let new_len = end - start;
+    if new_len == 0 || offset_bounds.is_none() {
+        return Some((new_len, None, 0));
+    }
+    let translation = isize::try_from(start).ok()?.checked_mul(stride)?;
+    let bounds = update_bounds_for_axis(offset_bounds?, axis_len, stride, new_len, stride)?;
+    Some((new_len, Some(bounds), translation))
+}
+
+fn compute_step(
+    offset_bounds: OffsetBounds,
+    axis_len: usize,
+    old_stride: isize,
+    step: isize,
+) -> Option<(usize, isize, OffsetBounds, isize)> {
+    if step == 0 {
+        return None;
+    }
+    let abs_step = step.unsigned_abs();
+    let new_len = if axis_len == 0 {
+        0
+    } else if abs_step == 1 {
+        axis_len
+    } else {
+        axis_len.div_ceil(abs_step)
+    };
+
+    if new_len == 0 || offset_bounds.is_none() {
+        return Some((new_len, old_stride, None, 0));
+    }
+
+    let first = if step > 0 { 0 } else { axis_len - 1 };
+    let translation = isize::try_from(first).ok()?.checked_mul(old_stride)?;
+    let new_stride = if new_len <= 1 {
+        old_stride
+    } else {
+        old_stride.checked_mul(step)?
+    };
+    let bounds = update_bounds_for_axis(offset_bounds?, axis_len, old_stride, new_len, new_stride)?;
+    Some((new_len, new_stride, Some(bounds), translation))
+}
+
+fn compute_split_at(
+    offset_bounds: OffsetBounds,
+    axis_len: usize,
+    stride: isize,
+    index: usize,
+) -> Option<(OffsetBounds, OffsetBounds, isize)> {
+    if index > axis_len {
+        return None;
+    }
+    let left_len = index;
+    let right_len = axis_len - index;
+    let Some((mut base_min, mut base_max)) = offset_bounds else {
+        return Some((None, None, 0));
+    };
+
+    let old_steps = axis_len.checked_sub(1)?;
+    if old_steps > 0 && stride != 0 {
+        let old_span = isize::try_from(old_steps).ok()?.checked_mul(stride)?;
+        if stride > 0 {
+            base_max = base_max.checked_sub(old_span)?;
+        } else {
+            base_min = base_min.checked_sub(old_span)?;
+        }
+    }
+
+    let left_bounds = if left_len == 0 {
+        None
+    } else {
+        Some(add_axis_bounds((base_min, base_max), left_len, stride)?)
+    };
+    let (right_bounds, right_translation) = if right_len == 0 {
+        (None, 0)
+    } else {
+        let translation = isize::try_from(index).ok()?.checked_mul(stride)?;
+        let bounds = add_axis_bounds((base_min, base_max), right_len, stride)?;
+        (Some(bounds), translation)
+    };
+    Some((left_bounds, right_bounds, right_translation))
+}
+
+impl<const N: usize> StridedLayoutN<N> {
+    fn slice_axis_bounds(self, axis: usize, start: usize, end: usize) -> Option<(Self, isize)> {
+        let axis_len = self.shape.axis_len(axis)?;
+        let stride = self.strides.axis_stride(axis)?;
+        let (new_len, offset_bounds, translation) =
+            compute_slice_range(self.offset_bounds, axis_len, stride, start, end)?;
+        let shape = self.shape.with_value(axis, new_len)?;
+        Some((
+            Self {
+                shape,
+                strides: self.strides,
+                offset_bounds,
+            },
+            translation,
+        ))
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl StridedLayoutDyn {
+    fn slice_axis_bounds(self, axis: usize, start: usize, end: usize) -> Option<(Self, isize)> {
+        let axis_len = self.shape.axis_len(axis)?;
+        let stride = self.strides.axis_stride(axis)?;
+        let (new_len, offset_bounds, translation) =
+            compute_slice_range(self.offset_bounds, axis_len, stride, start, end)?;
+        let shape = self.shape.with_value(axis, new_len)?;
+        Some((
+            Self {
+                shape,
+                strides: self.strides,
+                offset_bounds,
+            },
+            translation,
+        ))
+    }
+}
+
+impl<const N: usize> ReorderAxes for StridedLayoutN<N> {
+    type Reordered = Self;
+
+    fn reverse_axes(self) -> Self::Reordered {
+        Self {
             shape: self.shape.reverse_axes(),
             strides: self.strides.reverse_axes(),
             offset_bounds: self.offset_bounds,
         }
     }
 
-    fn swap_axes(self, first: usize, second: usize) -> Option<Self::Swapped> {
+    fn swap_axes(self, first: usize, second: usize) -> Option<Self::Reordered> {
         let shape = self.shape.swap_axes(first, second)?;
         let strides = self.strides.swap_axes(first, second)?;
-        Some(StridedLayout {
+        Some(Self {
             shape,
             strides,
             offset_bounds: self.offset_bounds,
         })
     }
 
-    fn permute_axes(self, order: &[usize]) -> Option<Self::Permuted> {
+    fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered> {
         let shape = self.shape.permute_axes(order)?;
         let strides = self.strides.permute_axes(order)?;
-        Some(StridedLayout {
+        Some(Self {
             shape,
             strides,
             offset_bounds: self.offset_bounds,
@@ -649,41 +802,50 @@ where
     }
 }
 
-impl<Sh, St> InvertAxis for StridedLayout<Sh, St>
-where
-    Self: Layout,
-    Sh: Shape,
-    St: Strides<NDim = Sh::NDim> + WithAxisStride,
-    StridedLayout<Sh, St::Updated>: Layout,
-{
-    type Inverted = StridedLayout<Sh, St::Updated>;
+#[cfg(feature = "alloc")]
+impl ReorderAxes for StridedLayoutDyn {
+    type Reordered = Self;
+
+    fn reverse_axes(self) -> Self::Reordered {
+        Self {
+            shape: self.shape.reverse_axes(),
+            strides: self.strides.reverse_axes(),
+            offset_bounds: self.offset_bounds,
+        }
+    }
+
+    fn swap_axes(self, first: usize, second: usize) -> Option<Self::Reordered> {
+        let shape = self.shape.swap_axes(first, second)?;
+        let strides = self.strides.swap_axes(first, second)?;
+        Some(Self {
+            shape,
+            strides,
+            offset_bounds: self.offset_bounds,
+        })
+    }
+
+    fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered> {
+        let shape = self.shape.permute_axes(order)?;
+        let strides = self.strides.permute_axes(order)?;
+        Some(Self {
+            shape,
+            strides,
+            offset_bounds: self.offset_bounds,
+        })
+    }
+}
+
+impl<const N: usize> InvertAxis for StridedLayoutN<N> {
+    type Inverted = Self;
 
     fn invert_axis(self, axis: usize) -> Option<(Self::Inverted, isize)> {
         let len = self.shape.axis_len(axis)?;
         let stride = self.strides.axis_stride(axis)?;
-
-        if len <= 1 || self.offset_bounds.is_none() {
-            let strides = self.strides.with_axis_stride(axis, stride)?;
-            return Some((
-                StridedLayout {
-                    shape: self.shape,
-                    strides,
-                    offset_bounds: self.offset_bounds,
-                },
-                0,
-            ));
-        }
-
-        let steps = len.checked_sub(1)?;
-        let steps = isize::try_from(steps).ok()?;
-        let translation = steps.checked_mul(stride)?;
-        let inverted_stride = stride.checked_neg()?;
-        let (min, max) = self.offset_bounds?;
-        let offset_bounds = Some((min.checked_sub(translation)?, max.checked_sub(translation)?));
-        let strides = self.strides.with_axis_stride(axis, inverted_stride)?;
-
+        let (next_stride, offset_bounds, translation) =
+            compute_invert(self.offset_bounds, len, stride)?;
+        let strides = self.strides.with_value(axis, next_stride)?;
         Some((
-            StridedLayout {
+            Self {
                 shape: self.shape,
                 strides,
                 offset_bounds,
@@ -693,65 +855,39 @@ where
     }
 }
 
-impl<Sh, St> SliceAxis for StridedLayout<Sh, St>
-where
-    Self: Layout,
-    Sh: Shape + WithAxisLen + Clone,
-    St: Strides<NDim = Sh::NDim> + WithAxisStride + Clone,
-    StridedLayout<Sh::Updated, St::Updated>: Layout,
-{
-    type Sliced = StridedLayout<Sh::Updated, St::Updated>;
+#[cfg(feature = "alloc")]
+impl InvertAxis for StridedLayoutDyn {
+    type Inverted = Self;
 
-    fn slice_axis(self, axis: usize, slice: AxisSlice) -> Option<(Self::Sliced, isize)> {
+    fn invert_axis(self, axis: usize) -> Option<(Self::Inverted, isize)> {
+        let len = self.shape.axis_len(axis)?;
+        let stride = self.strides.axis_stride(axis)?;
+        let (next_stride, offset_bounds, translation) =
+            compute_invert(self.offset_bounds, len, stride)?;
+        let strides = self.strides.with_value(axis, next_stride)?;
+        Some((
+            Self {
+                shape: self.shape,
+                strides,
+                offset_bounds,
+            },
+            translation,
+        ))
+    }
+}
+
+impl<const N: usize> StepAxis for StridedLayoutN<N> {
+    type Stepped = Self;
+
+    fn step_axis(self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)> {
         let axis_len = self.shape.axis_len(axis)?;
         let old_stride = self.strides.axis_stride(axis)?;
-        let end = slice.end().unwrap_or(axis_len);
-        if end > axis_len || slice.start() > end {
-            return None;
-        }
-
-        let span = end.checked_sub(slice.start())?;
-        let step = slice.step();
-        let abs_step = step.unsigned_abs();
-        let new_len = if span == 0 {
-            0
-        } else if abs_step == 1 {
-            span
-        } else {
-            span.div_ceil(abs_step)
-        };
-
-        let result_empty = new_len == 0 || self.offset_bounds.is_none();
-        let (new_stride, translation, offset_bounds) = if result_empty {
-            (old_stride, 0, None)
-        } else {
-            let first = if step > 0 {
-                slice.start()
-            } else {
-                end.checked_sub(1)?
-            };
-            let first_isize = isize::try_from(first).ok()?;
-            let translation = first_isize.checked_mul(old_stride)?;
-            let new_stride = if new_len <= 1 {
-                old_stride
-            } else {
-                old_stride.checked_mul(step)?
-            };
-            let bounds = update_bounds_for_axis(
-                self.offset_bounds?,
-                axis_len,
-                old_stride,
-                new_len,
-                new_stride,
-            )?;
-            (new_stride, translation, Some(bounds))
-        };
-
-        let shape = self.shape.with_axis_len(axis, new_len)?;
-        let strides = self.strides.with_axis_stride(axis, new_stride)?;
-
+        let (new_len, new_stride, offset_bounds, translation) =
+            compute_step(self.offset_bounds, axis_len, old_stride, step)?;
+        let shape = self.shape.with_value(axis, new_len)?;
+        let strides = self.strides.with_value(axis, new_stride)?;
         Some((
-            StridedLayout {
+            Self {
                 shape,
                 strides,
                 offset_bounds,
@@ -759,65 +895,237 @@ where
             translation,
         ))
     }
+}
 
-    fn split_at(self, axis: usize, index: usize) -> Option<SplitLayouts<Self::Sliced>> {
+#[cfg(feature = "alloc")]
+impl StepAxis for StridedLayoutDyn {
+    type Stepped = Self;
+
+    fn step_axis(self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)> {
         let axis_len = self.shape.axis_len(axis)?;
-        if index > axis_len {
-            return None;
-        }
+        let old_stride = self.strides.axis_stride(axis)?;
+        let (new_len, new_stride, offset_bounds, translation) =
+            compute_step(self.offset_bounds, axis_len, old_stride, step)?;
+        let shape = self.shape.with_value(axis, new_len)?;
+        let strides = self.strides.with_value(axis, new_stride)?;
+        Some((
+            Self {
+                shape,
+                strides,
+                offset_bounds,
+            },
+            translation,
+        ))
+    }
+}
+
+impl<const N: usize> SplitAt for StridedLayoutN<N> {
+    type Part = Self;
+
+    fn split_at(self, axis: usize, index: usize) -> Option<SplitLayouts<Self::Part>> {
+        let axis_len = self.shape.axis_len(axis)?;
         let stride = self.strides.axis_stride(axis)?;
-        let left_len = index;
-        let right_len = axis_len - index;
-
         let (left_bounds, right_bounds, right_translation) =
-            if let Some((mut base_min, mut base_max)) = self.offset_bounds {
-                let old_steps = axis_len.checked_sub(1)?;
-                if old_steps > 0 && stride != 0 {
-                    let old_span = isize::try_from(old_steps).ok()?.checked_mul(stride)?;
-                    if stride > 0 {
-                        base_max = base_max.checked_sub(old_span)?;
-                    } else {
-                        base_min = base_min.checked_sub(old_span)?;
-                    }
-                }
-
-                let left_bounds = if left_len == 0 {
-                    None
-                } else {
-                    Some(add_axis_bounds((base_min, base_max), left_len, stride)?)
-                };
-                let (right_bounds, right_translation) = if right_len == 0 {
-                    (None, 0)
-                } else {
-                    let translation = isize::try_from(index).ok()?.checked_mul(stride)?;
-                    let bounds = add_axis_bounds((base_min, base_max), right_len, stride)?;
-                    (Some(bounds), translation)
-                };
-                (left_bounds, right_bounds, right_translation)
-            } else {
-                (None, None, 0)
-            };
-
-        let left_shape = self.shape.clone().with_axis_len(axis, left_len)?;
-        let left_strides = self.strides.clone().with_axis_stride(axis, stride)?;
-        let right_shape = self.shape.with_axis_len(axis, right_len)?;
-        let right_strides = self.strides.with_axis_stride(axis, stride)?;
-
+            compute_split_at(self.offset_bounds, axis_len, stride, index)?;
+        let left_shape = self.shape.with_value(axis, index)?;
+        let right_shape = self.shape.with_value(axis, axis_len - index)?;
         Some(SplitLayouts::new(
-            StridedLayout {
+            Self {
                 shape: left_shape,
-                strides: left_strides,
+                strides: self.strides,
                 offset_bounds: left_bounds,
             },
-            StridedLayout {
+            Self {
                 shape: right_shape,
-                strides: right_strides,
+                strides: self.strides,
                 offset_bounds: right_bounds,
             },
             right_translation,
         ))
     }
 }
+
+#[cfg(feature = "alloc")]
+impl SplitAt for StridedLayoutDyn {
+    type Part = Self;
+
+    fn split_at(self, axis: usize, index: usize) -> Option<SplitLayouts<Self::Part>> {
+        let axis_len = self.shape.axis_len(axis)?;
+        let stride = self.strides.axis_stride(axis)?;
+        let (left_bounds, right_bounds, right_translation) =
+            compute_split_at(self.offset_bounds, axis_len, stride, index)?;
+        let left_shape = self.shape.clone().with_value(axis, index)?;
+        let right_shape = self.shape.with_value(axis, axis_len - index)?;
+        Some(SplitLayouts::new(
+            Self {
+                shape: left_shape,
+                strides: self.strides.clone(),
+                offset_bounds: left_bounds,
+            },
+            Self {
+                shape: right_shape,
+                strides: self.strides,
+                offset_bounds: right_bounds,
+            },
+            right_translation,
+        ))
+    }
+}
+
+macro_rules! impl_strided_slice_axis {
+    ([$($generics:tt)*], $layout:ty) => {
+        impl<$($generics)*> SliceAxis<RangeFull> for $layout {
+            type Sliced = Self;
+
+            fn slice_axis(self, axis: usize, _slice: RangeFull) -> Option<(Self::Sliced, isize)> {
+                if axis >= self.ndim() {
+                    return None;
+                }
+                Some((self, 0))
+            }
+        }
+
+        impl<$($generics)*> SliceAxis<Range<usize>> for $layout {
+            type Sliced = Self;
+
+            fn slice_axis(self, axis: usize, slice: Range<usize>) -> Option<(Self::Sliced, isize)> {
+                self.slice_axis_bounds(axis, slice.start, slice.end)
+            }
+        }
+
+        impl<$($generics)*> SliceAxis<RangeFrom<usize>> for $layout {
+            type Sliced = Self;
+
+            fn slice_axis(
+                self,
+                axis: usize,
+                slice: RangeFrom<usize>,
+            ) -> Option<(Self::Sliced, isize)> {
+                let axis_len = self.shape.axis_len(axis)?;
+                self.slice_axis_bounds(axis, slice.start, axis_len)
+            }
+        }
+
+        impl<$($generics)*> SliceAxis<RangeTo<usize>> for $layout {
+            type Sliced = Self;
+
+            fn slice_axis(
+                self,
+                axis: usize,
+                slice: RangeTo<usize>,
+            ) -> Option<(Self::Sliced, isize)> {
+                self.slice_axis_bounds(axis, 0, slice.end)
+            }
+        }
+
+        impl<$($generics)*> SliceAxis<RangeInclusive<usize>> for $layout {
+            type Sliced = Self;
+
+            fn slice_axis(
+                self,
+                axis: usize,
+                slice: RangeInclusive<usize>,
+            ) -> Option<(Self::Sliced, isize)> {
+                let start = *slice.start();
+                let end_incl = *slice.end();
+                if start > end_incl {
+                    return None;
+                }
+                let end = end_incl.checked_add(1)?;
+                self.slice_axis_bounds(axis, start, end)
+            }
+        }
+
+        impl<$($generics)*> SliceAxis<RangeToInclusive<usize>> for $layout {
+            type Sliced = Self;
+
+            fn slice_axis(
+                self,
+                axis: usize,
+                slice: RangeToInclusive<usize>,
+            ) -> Option<(Self::Sliced, isize)> {
+                let end = slice.end.checked_add(1)?;
+                self.slice_axis_bounds(axis, 0, end)
+            }
+        }
+
+        impl<$($generics)*> SliceAxis<Range<isize>> for $layout {
+            type Sliced = Self;
+
+            fn slice_axis(self, axis: usize, slice: Range<isize>) -> Option<(Self::Sliced, isize)> {
+                let axis_len = self.shape.axis_len(axis)?;
+                let start = normalize_signed_bound(slice.start, axis_len)?;
+                let end = normalize_signed_bound(slice.end, axis_len)?;
+                self.slice_axis_bounds(axis, start, end)
+            }
+        }
+
+        impl<$($generics)*> SliceAxis<RangeFrom<isize>> for $layout {
+            type Sliced = Self;
+
+            fn slice_axis(
+                self,
+                axis: usize,
+                slice: RangeFrom<isize>,
+            ) -> Option<(Self::Sliced, isize)> {
+                let axis_len = self.shape.axis_len(axis)?;
+                let start = normalize_signed_bound(slice.start, axis_len)?;
+                self.slice_axis_bounds(axis, start, axis_len)
+            }
+        }
+
+        impl<$($generics)*> SliceAxis<RangeTo<isize>> for $layout {
+            type Sliced = Self;
+
+            fn slice_axis(
+                self,
+                axis: usize,
+                slice: RangeTo<isize>,
+            ) -> Option<(Self::Sliced, isize)> {
+                let axis_len = self.shape.axis_len(axis)?;
+                let end = normalize_signed_bound(slice.end, axis_len)?;
+                self.slice_axis_bounds(axis, 0, end)
+            }
+        }
+
+        impl<$($generics)*> SliceAxis<RangeInclusive<isize>> for $layout {
+            type Sliced = Self;
+
+            fn slice_axis(
+                self,
+                axis: usize,
+                slice: RangeInclusive<isize>,
+            ) -> Option<(Self::Sliced, isize)> {
+                let axis_len = self.shape.axis_len(axis)?;
+                let start = normalize_signed_bound(*slice.start(), axis_len)?;
+                let end = normalize_signed_inclusive_end(*slice.end(), axis_len)?;
+                if start >= end {
+                    return None;
+                }
+                self.slice_axis_bounds(axis, start, end)
+            }
+        }
+
+        impl<$($generics)*> SliceAxis<RangeToInclusive<isize>> for $layout {
+            type Sliced = Self;
+
+            fn slice_axis(
+                self,
+                axis: usize,
+                slice: RangeToInclusive<isize>,
+            ) -> Option<(Self::Sliced, isize)> {
+                let axis_len = self.shape.axis_len(axis)?;
+                let end = normalize_signed_inclusive_end(slice.end, axis_len)?;
+                self.slice_axis_bounds(axis, 0, end)
+            }
+        }
+    };
+}
+
+impl_strided_slice_axis!([const N: usize], StridedLayoutN<N>);
+
+#[cfg(feature = "alloc")]
+impl_strided_slice_axis!([], StridedLayoutDyn);
 
 impl<const N: usize> SplitAxis for StridedLayoutN<N> {
     type Origins = Self;

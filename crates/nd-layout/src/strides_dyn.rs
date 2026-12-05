@@ -1,4 +1,4 @@
-use crate::{AxisValuesDyn, Strides, WithAxisStride};
+use crate::{AxisValuesDyn, Strides};
 
 pub type StridesDyn = AxisValuesDyn<isize>;
 
@@ -14,13 +14,5 @@ impl Strides for AxisValuesDyn<isize> {
 
     fn iter(&self) -> Self::Iter<'_> {
         self.as_slice().iter().copied()
-    }
-}
-
-impl WithAxisStride for AxisValuesDyn<isize> {
-    type Updated = Self;
-
-    fn with_axis_stride(self, axis: usize, stride: isize) -> Option<Self::Updated> {
-        self.with_value(axis, stride)
     }
 }
