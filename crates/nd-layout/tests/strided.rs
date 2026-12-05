@@ -27,7 +27,7 @@ fn reversed<T, const N: usize>(mut values: [T; N]) -> [T; N] {
 #[hegel::test]
 fn offset_matches_affine_formula(tc: TestCase) {
     let shape = small_shape(&tc);
-    tc.assume(shape.iter().all(|len| len > 0));
+    tc.assume(shape.iter_lens().all(|len| len > 0));
     let strides = small_strides(&tc);
     let index: [usize; 2] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(2)));
     let layout = StridedLayout::try_new(shape, StridesN::new(strides));
@@ -188,7 +188,7 @@ fn offsets_match_checked_index_offsets(tc: TestCase) {
 #[hegel::test]
 fn offset_bounds_match_enumerated_offsets(tc: TestCase) {
     let shape = small_shape(&tc);
-    tc.assume(shape.iter().all(|len| len > 0));
+    tc.assume(shape.iter_lens().all(|len| len > 0));
     let strides = small_strides(&tc);
     let layout = StridedLayout::try_new(shape, StridesN::new(strides));
 
@@ -492,7 +492,7 @@ fn reverse_axes_is_identity_for_rank_zero() {
 #[hegel::test]
 fn invert_axis_preserves_absolute_positions(tc: TestCase) {
     let shape = small_shape(&tc);
-    tc.assume(shape.iter().all(|len| len > 0));
+    tc.assume(shape.iter_lens().all(|len| len > 0));
     let strides = small_strides(&tc);
     let axis = tc.draw(gs::integers::<usize>().max_value(1));
     let layout = StridedLayout::try_new(shape, StridesN::new(strides));
@@ -547,7 +547,7 @@ fn invert_axis_preserves_absolute_positions(tc: TestCase) {
 #[hegel::test]
 fn reverse_and_invert_obey_permutation_algebra(tc: TestCase) {
     let shape = small_shape(&tc);
-    tc.assume(shape.iter().all(|len| len > 0));
+    tc.assume(shape.iter_lens().all(|len| len > 0));
     let strides = small_strides(&tc);
     let axis = tc.draw(gs::integers::<usize>().max_value(1));
     let layout = StridedLayout::try_new(shape, StridesN::new(strides));

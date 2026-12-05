@@ -24,3 +24,11 @@ pub trait Ranked {
     #[must_use]
     fn ndim(&self) -> usize;
 }
+
+impl<T: Ranked + ?Sized> Ranked for &T {
+    type NDim = T::NDim;
+
+    fn ndim(&self) -> usize {
+        (**self).ndim()
+    }
+}

@@ -1,9 +1,10 @@
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::shape::broadcast_slices;
 use crate::{
-    AxisValuesDyn, BroadcastShape, InsertShapeAxis, Ranked, RemoveShapeAxis, ReorderShape,
+    AxisValuesDyn, BroadcastShape, DynRank, InsertShapeAxis, Ranked, RemoveShapeAxis, ReorderShape,
     ResizeAxis, Shape, ShapeN,
 };
 
@@ -13,7 +14,7 @@ impl ShapeDyn {
     #[must_use]
     pub fn from_shape<S: Shape + ?Sized>(shape: &S) -> Self {
         let mut values = Vec::with_capacity(shape.ndim());
-        values.extend(shape.iter());
+        values.extend(shape.iter_lens());
         Self::from(values)
     }
 
@@ -34,8 +35,54 @@ impl Shape for AxisValuesDyn<usize> {
         self.as_slice().get(axis).copied()
     }
 
-    fn iter(&self) -> Self::Iter<'_> {
+    fn iter_lens(&self) -> Self::Iter<'_> {
         self.as_slice().iter().copied()
+    }
+}
+
+impl Ranked for Vec<usize> {
+    type NDim = DynRank;
+
+    fn ndim(&self) -> usize {
+        self.len()
+    }
+}
+
+impl Shape for Vec<usize> {
+    type Iter<'a>
+        = core::iter::Copied<core::slice::Iter<'a, usize>>
+    where
+        Self: 'a;
+
+    fn axis_len(&self, axis: usize) -> Option<usize> {
+        self.get(axis).copied()
+    }
+
+    fn iter_lens(&self) -> Self::Iter<'_> {
+        self.as_slice().iter().copied()
+    }
+}
+
+impl Ranked for Box<[usize]> {
+    type NDim = DynRank;
+
+    fn ndim(&self) -> usize {
+        self.len()
+    }
+}
+
+impl Shape for Box<[usize]> {
+    type Iter<'a>
+        = core::iter::Copied<core::slice::Iter<'a, usize>>
+    where
+        Self: 'a;
+
+    fn axis_len(&self, axis: usize) -> Option<usize> {
+        self.get(axis).copied()
+    }
+
+    fn iter_lens(&self) -> Self::Iter<'_> {
+        self.iter().copied()
     }
 }
 

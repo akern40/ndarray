@@ -35,7 +35,7 @@ where
         if shape.ndim() != strides.ndim() {
             return None;
         }
-        let offset_bounds = if shape.iter().any(|len| len == 0) {
+        let offset_bounds = if shape.iter_lens().any(|len| len == 0) {
             None
         } else {
             Some(compute_offset_bounds(&shape, &strides)?)
@@ -294,7 +294,7 @@ fn compute_offset_bounds<Sh: Shape, St: Strides>(
 ) -> Option<(isize, isize)> {
     let mut min = 0_isize;
     let mut max = 0_isize;
-    for (len, stride) in shape.iter().zip(strides.iter()) {
+    for (len, stride) in shape.iter_lens().zip(strides.iter_strides()) {
         let steps = len.checked_sub(1)?;
         if steps == 0 || stride == 0 {
             continue;

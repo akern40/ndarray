@@ -1,6 +1,6 @@
 #[cfg(feature = "alloc")]
 use crate::ShapeDyn;
-use crate::{AxisValuesN, Ranked};
+use crate::{AxisValuesN, ConstRank, DynRank, Ranked};
 
 pub trait Shape: Ranked {
     type Iter<'a>: Iterator<Item = usize>
@@ -13,7 +13,7 @@ pub trait Shape: Ranked {
     #[must_use]
     fn size(&self) -> Option<usize> {
         let mut product = Some(1_usize);
-        for len in self.iter() {
+        for len in self.iter_lens() {
             if len == 0 {
                 return Some(0);
             }
@@ -24,7 +24,7 @@ pub trait Shape: Ranked {
         product
     }
 
-    fn iter(&self) -> Self::Iter<'_>;
+    fn iter_lens(&self) -> Self::Iter<'_>;
 }
 
 pub trait ResizeAxis: Shape {
@@ -109,7 +109,7 @@ impl<const N: usize> ShapeN<N> {
             return None;
         }
         let mut values = [0; N];
-        let mut iter = shape.iter();
+        let mut iter = shape.iter_lens();
         for slot in &mut values {
             *slot = iter.next()?;
         }
@@ -239,7 +239,72 @@ impl<const N: usize> Shape for AxisValuesN<usize, N> {
         self.as_slice().get(axis).copied()
     }
 
-    fn iter(&self) -> Self::Iter<'_> {
+    fn iter_lens(&self) -> Self::Iter<'_> {
         self.as_slice().iter().copied()
+    }
+}
+
+impl<const N: usize> Ranked for [usize; N] {
+    type NDim = ConstRank<N>;
+
+    fn ndim(&self) -> usize {
+        N
+    }
+}
+
+impl<const N: usize> Shape for [usize; N] {
+    type Iter<'a>
+        = core::iter::Copied<core::slice::Iter<'a, usize>>
+    where
+        Self: 'a;
+
+    fn axis_len(&self, axis: usize) -> Option<usize> {
+        self.get(axis).copied()
+    }
+
+    fn iter_lens(&self) -> Self::Iter<'_> {
+        self.as_slice().iter().copied()
+    }
+}
+
+impl Ranked for [usize] {
+    type NDim = DynRank;
+
+    fn ndim(&self) -> usize {
+        self.len()
+    }
+}
+
+impl Shape for [usize] {
+    type Iter<'a>
+        = core::iter::Copied<core::slice::Iter<'a, usize>>
+    where
+        Self: 'a;
+
+    fn axis_len(&self, axis: usize) -> Option<usize> {
+        self.get(axis).copied()
+    }
+
+    fn iter_lens(&self) -> Self::Iter<'_> {
+        self.iter().copied()
+    }
+}
+
+impl<S: Shape + ?Sized> Shape for &S {
+    type Iter<'a>
+        = S::Iter<'a>
+    where
+        Self: 'a;
+
+    fn axis_len(&self, axis: usize) -> Option<usize> {
+        (**self).axis_len(axis)
+    }
+
+    fn size(&self) -> Option<usize> {
+        (**self).size()
+    }
+
+    fn iter_lens(&self) -> Self::Iter<'_> {
+        (**self).iter_lens()
     }
 }

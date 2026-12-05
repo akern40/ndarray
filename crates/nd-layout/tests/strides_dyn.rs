@@ -31,7 +31,7 @@ fn dyn_axis_stride_matches_backing_slice(tc: TestCase) {
 fn dyn_iter_yields_axis_strides_in_order(tc: TestCase) {
     let strides = tc.draw(gs::vecs(gs::integers::<isize>()));
     let stride_values = StridesDyn::new(&strides);
-    let collected: Vec<isize> = stride_values.iter().collect();
+    let collected: Vec<isize> = stride_values.iter_strides().collect();
 
     assert_eq!(collected, strides);
     assert_eq!(stride_values.as_slice(), strides.as_slice());
@@ -69,5 +69,36 @@ fn dyn_rank_zero_strides_have_no_axes() {
 
     assert_eq!(strides.ndim(), 0);
     assert_eq!(strides.axis_stride(0), None);
-    assert_eq!(strides.iter().count(), 0);
+    assert_eq!(strides.iter_strides().count(), 0);
+}
+
+#[hegel::test]
+fn vec_and_boxed_slice_implement_dyn_strides(tc: TestCase) {
+    fn assert_dyn_rank<S: Strides<NDim = DynRank>>(_: &S) {}
+
+    let vec_strides = tc.draw(gs::vecs(gs::integers::<isize>()));
+    let boxed: Box<[isize]> = vec_strides.clone().into_boxed_slice();
+    let dyn_strides = StridesDyn::new(&vec_strides);
+    let vec_ref: &Vec<isize> = &vec_strides;
+    let dyn_ref: &StridesDyn = &dyn_strides;
+
+    assert_dyn_rank(&vec_strides);
+    assert_dyn_rank(&boxed);
+    assert_dyn_rank(&vec_ref);
+    assert_dyn_rank(&dyn_ref);
+
+    assert_eq!(vec_strides.ndim(), vec_strides.len());
+    assert_eq!(boxed.ndim(), vec_strides.len());
+
+    for (axis, &expected) in vec_strides.iter().enumerate() {
+        assert_eq!(vec_strides.axis_stride(axis), Some(expected));
+        assert_eq!(boxed.axis_stride(axis), Some(expected));
+        assert_eq!(vec_ref.axis_stride(axis), Some(expected));
+        assert_eq!(dyn_ref.axis_stride(axis), Some(expected));
+    }
+    assert_eq!(vec_strides.axis_stride(vec_strides.len()), None);
+    assert_eq!(boxed.axis_stride(vec_strides.len()), None);
+
+    assert_eq!(vec_strides.iter_strides().collect::<Vec<_>>(), vec_strides);
+    assert_eq!(boxed.iter_strides().collect::<Vec<_>>(), vec_strides);
 }
