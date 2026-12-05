@@ -145,33 +145,3 @@ impl Strides for AxisValuesDyn<isize> {
         self.as_slice().iter().copied()
     }
 }
-
-impl Strides for Vec<isize> {
-    type Iter<'a>
-        = core::iter::Copied<core::slice::Iter<'a, isize>>
-    where
-        Self: 'a;
-
-    fn axis_stride(&self, axis: usize) -> Option<isize> {
-        self.get(axis).copied()
-    }
-
-    fn iter_strides(&self) -> Self::Iter<'_> {
-        self.as_slice().iter().copied()
-    }
-}
-
-impl Strides for Box<[isize]> {
-    type Iter<'a>
-        = core::iter::Copied<core::slice::Iter<'a, isize>>
-    where
-        Self: 'a;
-
-    fn axis_stride(&self, axis: usize) -> Option<isize> {
-        self.get(axis).copied()
-    }
-
-    fn iter_strides(&self) -> Self::Iter<'_> {
-        self.iter().copied()
-    }
-}

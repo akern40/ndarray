@@ -1,7 +1,7 @@
 #![cfg(feature = "alloc")]
 
 use hegel::{TestCase, generators as gs};
-use nd_layout::{DynRank, Order, Rank, Ranked, ShapeDyn};
+use nd_layout::{DynRank, Order, Rank, Ranked, ShapeDyn, ShapeN};
 use nd_strided::{Strides, StridesDyn, StridesN};
 
 #[test]
@@ -74,54 +74,40 @@ fn dyn_rank_zero_strides_have_no_axes() {
 }
 
 #[hegel::test]
-fn vec_and_boxed_slice_implement_dyn_strides(tc: TestCase) {
+fn dyn_strides_ref_implements_dyn_strides(tc: TestCase) {
     fn assert_dyn_rank<S: Strides<NDim = DynRank>>(_: &S) {}
 
     let vec_strides = tc.draw(gs::vecs(gs::integers::<isize>()));
-    let boxed: Box<[isize]> = vec_strides.clone().into_boxed_slice();
     let dyn_strides = StridesDyn::new(&vec_strides);
-    let vec_ref: &Vec<isize> = &vec_strides;
     let dyn_ref: &StridesDyn = &dyn_strides;
 
-    assert_dyn_rank(&vec_strides);
-    assert_dyn_rank(&boxed);
-    assert_dyn_rank(&vec_ref);
+    assert_dyn_rank(&dyn_strides);
     assert_dyn_rank(&dyn_ref);
 
-    assert_eq!(vec_strides.ndim(), vec_strides.len());
-    assert_eq!(boxed.ndim(), vec_strides.len());
+    assert_eq!(dyn_ref.ndim(), vec_strides.len());
 
     for (axis, &expected) in vec_strides.iter().enumerate() {
-        assert_eq!(vec_strides.axis_stride(axis), Some(expected));
-        assert_eq!(boxed.axis_stride(axis), Some(expected));
-        assert_eq!(vec_ref.axis_stride(axis), Some(expected));
         assert_eq!(dyn_ref.axis_stride(axis), Some(expected));
     }
-    assert_eq!(vec_strides.axis_stride(vec_strides.len()), None);
-    assert_eq!(boxed.axis_stride(vec_strides.len()), None);
-
-    assert_eq!(vec_strides.iter_strides().collect::<Vec<_>>(), vec_strides);
-    assert_eq!(boxed.iter_strides().collect::<Vec<_>>(), vec_strides);
+    assert_eq!(dyn_ref.axis_stride(vec_strides.len()), None);
+    assert_eq!(dyn_ref.iter_strides().collect::<Vec<_>>(), vec_strides);
 }
 
 #[hegel::test]
 fn dyn_contiguous_strides_match_fixed_rank(tc: TestCase) {
     let lens: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(16)));
+    let fixed_shape = ShapeN::new(lens);
     let dyn_shape = ShapeDyn::new(&lens);
 
-    let Some(fixed_row) = StridesN::row_major(&lens) else {
+    let Some(fixed_row) = StridesN::row_major(&fixed_shape) else {
         unreachable!()
     };
-    let Some(fixed_col) = StridesN::col_major(&lens) else {
+    let Some(fixed_col) = StridesN::col_major(&fixed_shape) else {
         unreachable!()
     };
 
     assert_eq!(
-        StridesDyn::row_major(&lens),
-        Some(StridesDyn::from(fixed_row))
-    );
-    assert_eq!(
-        StridesDyn::row_major(lens.as_slice()),
+        StridesDyn::row_major(&fixed_shape),
         Some(StridesDyn::from(fixed_row))
     );
     assert_eq!(

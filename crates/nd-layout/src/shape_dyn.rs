@@ -1,4 +1,3 @@
-use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -37,36 +36,6 @@ impl Shape for AxisValuesDyn<usize> {
 
     fn iter_lens(&self) -> Self::Iter<'_> {
         self.as_slice().iter().copied()
-    }
-}
-
-impl Shape for Vec<usize> {
-    type Iter<'a>
-        = core::iter::Copied<core::slice::Iter<'a, usize>>
-    where
-        Self: 'a;
-
-    fn axis_len(&self, axis: usize) -> Option<usize> {
-        self.get(axis).copied()
-    }
-
-    fn iter_lens(&self) -> Self::Iter<'_> {
-        self.as_slice().iter().copied()
-    }
-}
-
-impl Shape for Box<[usize]> {
-    type Iter<'a>
-        = core::iter::Copied<core::slice::Iter<'a, usize>>
-    where
-        Self: 'a;
-
-    fn axis_len(&self, axis: usize) -> Option<usize> {
-        self.get(axis).copied()
-    }
-
-    fn iter_lens(&self) -> Self::Iter<'_> {
-        self.iter().copied()
     }
 }
 

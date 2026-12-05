@@ -187,37 +187,23 @@ fn dyn_broadcast_shape_right_aligns_mixed_ranks(tc: TestCase) {
 }
 
 #[hegel::test]
-fn vec_and_boxed_slice_implement_dyn_shape(tc: TestCase) {
+fn dyn_shape_ref_implements_dyn_shape(tc: TestCase) {
     fn assert_dyn_rank<S: Shape<NDim = DynRank>>(_: &S) {}
 
     let vec_shape = tc.draw(gs::vecs(gs::integers::<usize>().max_value(8)));
-    let boxed: Box<[usize]> = vec_shape.clone().into_boxed_slice();
     let dyn_shape = ShapeDyn::new(&vec_shape);
-    let vec_ref: &Vec<usize> = &vec_shape;
     let dyn_ref: &ShapeDyn = &dyn_shape;
 
-    assert_dyn_rank(&vec_shape);
-    assert_dyn_rank(&boxed);
-    assert_dyn_rank(&vec_ref);
+    assert_dyn_rank(&dyn_shape);
     assert_dyn_rank(&dyn_ref);
 
-    assert_eq!(vec_shape.ndim(), vec_shape.len());
-    assert_eq!(boxed.ndim(), vec_shape.len());
-    assert_eq!(vec_shape.size(), dyn_shape.size());
-    assert_eq!(boxed.size(), dyn_shape.size());
+    assert_eq!(dyn_ref.ndim(), vec_shape.len());
+    assert_eq!(dyn_ref.size(), dyn_shape.size());
 
     for (axis, &expected) in vec_shape.iter().enumerate() {
-        assert_eq!(vec_shape.axis_len(axis), Some(expected));
-        assert_eq!(boxed.axis_len(axis), Some(expected));
-        assert_eq!(vec_ref.axis_len(axis), Some(expected));
         assert_eq!(dyn_ref.axis_len(axis), Some(expected));
     }
-    assert_eq!(vec_shape.axis_len(vec_shape.len()), None);
-    assert_eq!(boxed.axis_len(vec_shape.len()), None);
-
-    assert_eq!(vec_shape.iter_lens().collect::<Vec<_>>(), vec_shape);
-    assert_eq!(boxed.iter_lens().collect::<Vec<_>>(), vec_shape);
-    assert_eq!(ShapeDyn::from_shape(&vec_shape), dyn_shape);
-    assert_eq!(ShapeDyn::from_shape(&boxed), dyn_shape);
-    assert_eq!(ShapeDyn::from_shape(vec_shape.as_slice()), dyn_shape);
+    assert_eq!(dyn_ref.axis_len(vec_shape.len()), None);
+    assert_eq!(dyn_ref.iter_lens().collect::<Vec<_>>(), vec_shape);
+    assert_eq!(ShapeDyn::from_shape(&dyn_ref), dyn_shape);
 }

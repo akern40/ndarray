@@ -1,7 +1,3 @@
-#[cfg(feature = "alloc")]
-use alloc::boxed::Box;
-#[cfg(feature = "alloc")]
-use alloc::vec::Vec;
 use core::fmt::Debug;
 
 pub trait Rank: Copy + Eq + Debug + Send + Sync {
@@ -34,39 +30,5 @@ impl<T: Ranked + ?Sized> Ranked for &T {
 
     fn ndim(&self) -> usize {
         (**self).ndim()
-    }
-}
-
-impl<T, const N: usize> Ranked for [T; N] {
-    type NDim = ConstRank<N>;
-
-    fn ndim(&self) -> usize {
-        N
-    }
-}
-
-impl<T> Ranked for [T] {
-    type NDim = DynRank;
-
-    fn ndim(&self) -> usize {
-        self.len()
-    }
-}
-
-#[cfg(feature = "alloc")]
-impl<T> Ranked for Vec<T> {
-    type NDim = DynRank;
-
-    fn ndim(&self) -> usize {
-        self.len()
-    }
-}
-
-#[cfg(feature = "alloc")]
-impl<T> Ranked for Box<[T]> {
-    type NDim = DynRank;
-
-    fn ndim(&self) -> usize {
-        self.len()
     }
 }

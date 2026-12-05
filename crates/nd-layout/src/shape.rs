@@ -244,36 +244,6 @@ impl<const N: usize> Shape for AxisValuesN<usize, N> {
     }
 }
 
-impl<const N: usize> Shape for [usize; N] {
-    type Iter<'a>
-        = core::iter::Copied<core::slice::Iter<'a, usize>>
-    where
-        Self: 'a;
-
-    fn axis_len(&self, axis: usize) -> Option<usize> {
-        self.get(axis).copied()
-    }
-
-    fn iter_lens(&self) -> Self::Iter<'_> {
-        self.as_slice().iter().copied()
-    }
-}
-
-impl Shape for [usize] {
-    type Iter<'a>
-        = core::iter::Copied<core::slice::Iter<'a, usize>>
-    where
-        Self: 'a;
-
-    fn axis_len(&self, axis: usize) -> Option<usize> {
-        self.get(axis).copied()
-    }
-
-    fn iter_lens(&self) -> Self::Iter<'_> {
-        self.iter().copied()
-    }
-}
-
 impl<S: Shape + ?Sized> Shape for &S {
     type Iter<'a>
         = S::Iter<'a>

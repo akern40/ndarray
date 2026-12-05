@@ -47,39 +47,22 @@ fn rank_zero_strides_have_no_axes() {
 }
 
 #[hegel::test]
-fn primitive_array_slice_and_ref_implement_strides(tc: TestCase) {
+fn strides_ref_implements_strides(tc: TestCase) {
     fn assert_const_rank<const N: usize, S: Strides<NDim = nd_layout::ConstRank<N>>>(_: &S) {}
-    fn assert_dyn_rank<S: Strides<NDim = nd_layout::DynRank> + ?Sized>(_: &S) {}
 
     let raw: [isize; 4] = tc.draw(gs::arrays(gs::integers::<isize>()));
     let strides = StridesN::new(raw);
-    let slice: &[isize] = &raw;
-    let array_ref: &[isize; 4] = &raw;
     let strides_ref: &StridesN<4> = &strides;
 
-    assert_const_rank::<4, _>(&raw);
-    assert_const_rank::<4, _>(&array_ref);
+    assert_const_rank::<4, _>(&strides);
     assert_const_rank::<4, _>(&strides_ref);
-    assert_dyn_rank(slice);
-    assert_dyn_rank(&slice);
 
-    assert_eq!(raw.ndim(), 4);
-    assert_eq!(slice.ndim(), 4);
-    assert_eq!(array_ref.ndim(), 4);
     assert_eq!(strides_ref.ndim(), 4);
 
     for (axis, &expected) in raw.iter().enumerate() {
-        assert_eq!(raw.axis_stride(axis), Some(expected));
-        assert_eq!(slice.axis_stride(axis), Some(expected));
-        assert_eq!(array_ref.axis_stride(axis), Some(expected));
         assert_eq!(strides_ref.axis_stride(axis), Some(expected));
     }
-    assert_eq!(raw.axis_stride(4), None);
-    assert_eq!(slice.axis_stride(4), None);
-
-    assert_eq!(raw.iter_strides().collect::<Vec<_>>(), raw);
-    assert_eq!(slice.iter_strides().collect::<Vec<_>>(), raw);
-    assert_eq!(array_ref.iter_strides().collect::<Vec<_>>(), raw);
+    assert_eq!(strides_ref.axis_stride(4), None);
     assert_eq!(strides_ref.iter_strides().collect::<Vec<_>>(), raw);
 }
 
@@ -87,19 +70,18 @@ fn primitive_array_slice_and_ref_implement_strides(tc: TestCase) {
 fn contiguous_strides_match_axis_products_and_reversal(tc: TestCase) {
     let lens: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(16)));
     let shape = ShapeN::new(lens);
-    let rev_lens = [lens[3], lens[2], lens[1], lens[0]];
+    let rev_shape = ShapeN::new([lens[3], lens[2], lens[1], lens[0]]);
 
-    let Some(row) = StridesN::row_major(&lens) else {
+    let Some(row) = StridesN::row_major(&shape) else {
         unreachable!()
     };
-    let Some(col) = StridesN::col_major(&lens) else {
+    let Some(col) = StridesN::col_major(&shape) else {
         unreachable!()
     };
-    assert_eq!(StridesN::row_major(&shape), Some(row));
-    assert_eq!(StridesN::contiguous(&lens, Order::RowMajor), Some(row));
-    assert_eq!(StridesN::contiguous(&lens, Order::ColMajor), Some(col));
+    assert_eq!(StridesN::contiguous(&shape, Order::RowMajor), Some(row));
+    assert_eq!(StridesN::contiguous(&shape, Order::ColMajor), Some(col));
 
-    let Some(rev_row) = StridesN::row_major(&rev_lens) else {
+    let Some(rev_row) = StridesN::row_major(&rev_shape) else {
         unreachable!()
     };
     assert_eq!(
@@ -118,22 +100,46 @@ fn contiguous_strides_match_axis_products_and_reversal(tc: TestCase) {
 
 #[test]
 fn contiguous_strides_edge_cases_and_overflow() {
-    assert_eq!(StridesN::row_major(&[]), Some(StridesN::new([])));
-    assert_eq!(StridesN::col_major(&[]), Some(StridesN::new([])));
-    assert_eq!(StridesN::row_major(&[usize::MAX]), Some(StridesN::new([1])));
-    assert_eq!(StridesN::col_major(&[usize::MAX]), Some(StridesN::new([1])));
     assert_eq!(
-        StridesN::row_major(&[2, 3, 4]),
+        StridesN::row_major(&ShapeN::new([])),
+        Some(StridesN::new([]))
+    );
+    assert_eq!(
+        StridesN::col_major(&ShapeN::new([])),
+        Some(StridesN::new([]))
+    );
+    assert_eq!(
+        StridesN::row_major(&ShapeN::new([usize::MAX])),
+        Some(StridesN::new([1]))
+    );
+    assert_eq!(
+        StridesN::col_major(&ShapeN::new([usize::MAX])),
+        Some(StridesN::new([1]))
+    );
+    assert_eq!(
+        StridesN::row_major(&ShapeN::new([2, 3, 4])),
         Some(StridesN::new([12, 4, 1]))
     );
     assert_eq!(
-        StridesN::col_major(&[2, 3, 4]),
+        StridesN::col_major(&ShapeN::new([2, 3, 4])),
         Some(StridesN::new([1, 2, 6]))
     );
-    assert_eq!(StridesN::row_major(&[0, 3]), Some(StridesN::new([3, 1])));
-    assert_eq!(StridesN::row_major(&[3, 0]), Some(StridesN::new([0, 1])));
-    assert_eq!(StridesN::col_major(&[0, 3]), Some(StridesN::new([1, 0])));
-    assert_eq!(StridesN::col_major(&[3, 0]), Some(StridesN::new([1, 3])));
-    assert_eq!(StridesN::row_major(&[2, usize::MAX]), None);
-    assert_eq!(StridesN::col_major(&[usize::MAX, 2]), None);
+    assert_eq!(
+        StridesN::row_major(&ShapeN::new([0, 3])),
+        Some(StridesN::new([3, 1]))
+    );
+    assert_eq!(
+        StridesN::row_major(&ShapeN::new([3, 0])),
+        Some(StridesN::new([0, 1]))
+    );
+    assert_eq!(
+        StridesN::col_major(&ShapeN::new([0, 3])),
+        Some(StridesN::new([1, 0]))
+    );
+    assert_eq!(
+        StridesN::col_major(&ShapeN::new([3, 0])),
+        Some(StridesN::new([1, 3]))
+    );
+    assert_eq!(StridesN::row_major(&ShapeN::new([2, usize::MAX])), None);
+    assert_eq!(StridesN::col_major(&ShapeN::new([usize::MAX, 2])), None);
 }

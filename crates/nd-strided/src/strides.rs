@@ -180,36 +180,6 @@ impl<const N: usize> Strides for AxisValuesN<isize, N> {
     }
 }
 
-impl<const N: usize> Strides for [isize; N] {
-    type Iter<'a>
-        = core::iter::Copied<core::slice::Iter<'a, isize>>
-    where
-        Self: 'a;
-
-    fn axis_stride(&self, axis: usize) -> Option<isize> {
-        self.get(axis).copied()
-    }
-
-    fn iter_strides(&self) -> Self::Iter<'_> {
-        self.as_slice().iter().copied()
-    }
-}
-
-impl Strides for [isize] {
-    type Iter<'a>
-        = core::iter::Copied<core::slice::Iter<'a, isize>>
-    where
-        Self: 'a;
-
-    fn axis_stride(&self, axis: usize) -> Option<isize> {
-        self.get(axis).copied()
-    }
-
-    fn iter_strides(&self) -> Self::Iter<'_> {
-        self.iter().copied()
-    }
-}
-
 impl<S: Strides + ?Sized> Strides for &S {
     type Iter<'a>
         = S::Iter<'a>
