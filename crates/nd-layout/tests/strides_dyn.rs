@@ -1,7 +1,7 @@
 #![cfg(feature = "alloc")]
 
 use hegel::{TestCase, generators as gs};
-use nd_layout::{DynRank, Rank, Ranked, Strides, StridesDyn, StridesN};
+use nd_layout::{DynRank, Order, Rank, Ranked, ShapeDyn, Strides, StridesDyn, StridesN};
 
 #[test]
 fn dyn_strides_have_dynamic_rank() {
@@ -101,4 +101,38 @@ fn vec_and_boxed_slice_implement_dyn_strides(tc: TestCase) {
 
     assert_eq!(vec_strides.iter_strides().collect::<Vec<_>>(), vec_strides);
     assert_eq!(boxed.iter_strides().collect::<Vec<_>>(), vec_strides);
+}
+
+#[hegel::test]
+fn dyn_contiguous_strides_match_fixed_rank(tc: TestCase) {
+    let lens: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(16)));
+    let dyn_shape = ShapeDyn::new(&lens);
+
+    let Some(fixed_row) = StridesN::row_major(&lens) else {
+        unreachable!()
+    };
+    let Some(fixed_col) = StridesN::col_major(&lens) else {
+        unreachable!()
+    };
+
+    assert_eq!(
+        StridesDyn::row_major(&lens),
+        Some(StridesDyn::from(fixed_row))
+    );
+    assert_eq!(
+        StridesDyn::row_major(lens.as_slice()),
+        Some(StridesDyn::from(fixed_row))
+    );
+    assert_eq!(
+        StridesDyn::row_major(&dyn_shape),
+        Some(StridesDyn::from(fixed_row))
+    );
+    assert_eq!(
+        StridesDyn::col_major(&dyn_shape),
+        Some(StridesDyn::from(fixed_col))
+    );
+    assert_eq!(
+        StridesDyn::contiguous(&dyn_shape, Order::ColMajor),
+        Some(StridesDyn::from(fixed_col))
+    );
 }

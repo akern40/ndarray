@@ -1,4 +1,4 @@
-use crate::{AxisValuesN, ConstRank, DynRank, Ranked};
+use crate::{AxisValuesN, ConstRank, DynRank, Order, Ranked, Shape};
 
 pub trait Strides: Ranked {
     type Iter<'a>: Iterator<Item = isize>
@@ -12,6 +12,67 @@ pub trait Strides: Ranked {
 }
 
 pub type StridesN<const N: usize> = AxisValuesN<isize, N>;
+
+pub(crate) fn fill_contiguous_strides(
+    shape: &[usize],
+    strides: &mut [isize],
+    order: Order,
+) -> Option<()> {
+    let mut stride = 1_isize;
+    match order {
+        Order::RowMajor => {
+            let mut iter = shape.iter().rev().zip(strides.iter_mut().rev()).peekable();
+            while let Some((&len, dst)) = iter.next() {
+                *dst = stride;
+                if iter.peek().is_some() {
+                    let len = isize::try_from(len).ok()?;
+                    stride = stride.checked_mul(len)?;
+                }
+            }
+        }
+        Order::ColMajor => {
+            let mut iter = shape.iter().zip(strides.iter_mut()).peekable();
+            while let Some((&len, dst)) = iter.next() {
+                *dst = stride;
+                if iter.peek().is_some() {
+                    let len = isize::try_from(len).ok()?;
+                    stride = stride.checked_mul(len)?;
+                }
+            }
+        }
+    }
+    Some(())
+}
+
+impl<const N: usize> StridesN<N> {
+    #[must_use]
+    pub fn row_major<S: Shape<NDim = ConstRank<N>> + ?Sized>(shape: &S) -> Option<Self> {
+        Self::contiguous(shape, Order::RowMajor)
+    }
+
+    #[must_use]
+    pub fn col_major<S: Shape<NDim = ConstRank<N>> + ?Sized>(shape: &S) -> Option<Self> {
+        Self::contiguous(shape, Order::ColMajor)
+    }
+
+    #[must_use]
+    pub fn contiguous<S: Shape<NDim = ConstRank<N>> + ?Sized>(
+        shape: &S,
+        order: Order,
+    ) -> Option<Self> {
+        let mut lens = [0_usize; N];
+        let mut iter = shape.iter_lens();
+        for slot in &mut lens {
+            *slot = iter.next()?;
+        }
+        if iter.next().is_some() {
+            return None;
+        }
+        let mut strides = [0_isize; N];
+        fill_contiguous_strides(&lens, &mut strides, order)?;
+        Some(Self::new(strides))
+    }
+}
 
 impl<const N: usize> Strides for AxisValuesN<isize, N> {
     type Iter<'a>

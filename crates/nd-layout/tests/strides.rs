@@ -1,5 +1,5 @@
 use hegel::{TestCase, generators as gs};
-use nd_layout::{Ranked, Strides, StridesN};
+use nd_layout::{Order, Ranked, ShapeN, Strides, StridesN};
 
 #[hegel::test]
 fn axis_stride_matches_backing_array(tc: TestCase) {
@@ -80,4 +80,59 @@ fn primitive_array_slice_and_ref_implement_strides(tc: TestCase) {
     assert_eq!(slice.iter_strides().collect::<Vec<_>>(), raw);
     assert_eq!(array_ref.iter_strides().collect::<Vec<_>>(), raw);
     assert_eq!(strides_ref.iter_strides().collect::<Vec<_>>(), raw);
+}
+
+#[hegel::test]
+fn contiguous_strides_match_axis_products_and_reversal(tc: TestCase) {
+    let lens: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(16)));
+    let shape = ShapeN::new(lens);
+    let rev_lens = [lens[3], lens[2], lens[1], lens[0]];
+
+    let Some(row) = StridesN::row_major(&lens) else {
+        unreachable!()
+    };
+    let Some(col) = StridesN::col_major(&lens) else {
+        unreachable!()
+    };
+    assert_eq!(StridesN::row_major(&shape), Some(row));
+    assert_eq!(StridesN::contiguous(&lens, Order::RowMajor), Some(row));
+    assert_eq!(StridesN::contiguous(&lens, Order::ColMajor), Some(col));
+
+    let Some(rev_row) = StridesN::row_major(&rev_lens) else {
+        unreachable!()
+    };
+    assert_eq!(
+        col.as_array(),
+        &[
+            rev_row.as_array()[3],
+            rev_row.as_array()[2],
+            rev_row.as_array()[1],
+            rev_row.as_array()[0],
+        ]
+    );
+
+    assert_eq!(row.as_array()[3], 1);
+    assert_eq!(col.as_array()[0], 1);
+}
+
+#[test]
+fn contiguous_strides_edge_cases_and_overflow() {
+    assert_eq!(StridesN::row_major(&[]), Some(StridesN::new([])));
+    assert_eq!(StridesN::col_major(&[]), Some(StridesN::new([])));
+    assert_eq!(StridesN::row_major(&[usize::MAX]), Some(StridesN::new([1])));
+    assert_eq!(StridesN::col_major(&[usize::MAX]), Some(StridesN::new([1])));
+    assert_eq!(
+        StridesN::row_major(&[2, 3, 4]),
+        Some(StridesN::new([12, 4, 1]))
+    );
+    assert_eq!(
+        StridesN::col_major(&[2, 3, 4]),
+        Some(StridesN::new([1, 2, 6]))
+    );
+    assert_eq!(StridesN::row_major(&[0, 3]), Some(StridesN::new([3, 1])));
+    assert_eq!(StridesN::row_major(&[3, 0]), Some(StridesN::new([0, 1])));
+    assert_eq!(StridesN::col_major(&[0, 3]), Some(StridesN::new([1, 0])));
+    assert_eq!(StridesN::col_major(&[3, 0]), Some(StridesN::new([1, 3])));
+    assert_eq!(StridesN::row_major(&[2, usize::MAX]), None);
+    assert_eq!(StridesN::col_major(&[usize::MAX, 2]), None);
 }

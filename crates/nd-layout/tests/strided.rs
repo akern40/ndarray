@@ -1193,3 +1193,78 @@ fn rank_changing_edge_cases_and_rank_12_ceiling() {
     };
     assert_eq!(empty_reshaped.offset_bounds(), None);
 }
+
+#[hegel::test]
+fn contiguous_layout_constructors_match_try_new(tc: TestCase) {
+    let lens: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(8)));
+    let shape = ShapeN::new(lens);
+
+    for order in [nd_layout::Order::RowMajor, nd_layout::Order::ColMajor] {
+        let Some(layout) = nd_layout::StridedLayoutN::contiguous(lens, order) else {
+            unreachable!()
+        };
+        let expected = StridesN::contiguous(&shape, order)
+            .and_then(|strides| StridedLayout::try_new(shape, strides));
+        assert_eq!(Some(layout), expected);
+        assert!(layout.is_unique());
+
+        if order == nd_layout::Order::RowMajor {
+            assert_eq!(nd_layout::StridedLayoutN::row_major(shape), Some(layout));
+            assert_eq!(layout.forward_contiguous_len(), shape.size());
+        } else {
+            assert_eq!(nd_layout::StridedLayoutN::col_major(shape), Some(layout));
+            let rev_lens = [lens[3], lens[2], lens[1], lens[0]];
+            let Some(rev_row) = nd_layout::StridedLayoutN::row_major(rev_lens) else {
+                unreachable!()
+            };
+            assert_eq!(layout.reverse_axes(), rev_row);
+        }
+
+        #[cfg(feature = "alloc")]
+        {
+            let Some(dyn_layout) = nd_layout::StridedLayoutDyn::contiguous(lens, order) else {
+                unreachable!()
+            };
+            assert_eq!(dyn_layout.clone().try_into_fixed::<4>(), Some(layout));
+            assert_eq!(
+                nd_layout::StridedLayoutDyn::contiguous(lens.as_slice(), order),
+                Some(dyn_layout)
+            );
+        }
+    }
+}
+
+#[test]
+fn contiguous_layout_boundary_and_overflow_cases() {
+    let Some(r0) = nd_layout::StridedLayoutN::row_major([]) else {
+        unreachable!()
+    };
+    assert_eq!(r0.offset_bounds(), Some((0, 0)));
+    assert_eq!(nd_layout::StridedLayoutN::col_major([]), Some(r0));
+
+    let half_max = (isize::MAX as usize / 2) + 1;
+    let Some(boundary_row) = nd_layout::StridedLayoutN::row_major([2, half_max]) else {
+        unreachable!()
+    };
+    assert_eq!(boundary_row.offset_bounds(), Some((0, isize::MAX)));
+    assert_eq!(
+        nd_layout::StridedLayoutN::row_major([2, half_max + 1]),
+        None
+    );
+    assert_eq!(nd_layout::StridedLayoutN::row_major([usize::MAX]), None);
+
+    let Some(boundary_col) = nd_layout::StridedLayoutN::col_major([half_max, 2]) else {
+        unreachable!()
+    };
+    assert_eq!(boundary_col.offset_bounds(), Some((0, isize::MAX)));
+    assert_eq!(
+        nd_layout::StridedLayoutN::col_major([half_max + 1, 2]),
+        None
+    );
+
+    let Some(empty) = nd_layout::StridedLayoutN::row_major([0, 3]) else {
+        unreachable!()
+    };
+    assert_eq!(empty.offset_bounds(), None);
+    assert_eq!(empty.strides().as_array(), &[3, 1]);
+}

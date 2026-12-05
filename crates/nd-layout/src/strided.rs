@@ -5,8 +5,9 @@ use alloc::vec;
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 
+use crate::strides::fill_contiguous_strides;
 use crate::{
-    Broadcast, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout, MemoryRuns, MergeAxes,
+    Broadcast, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout, MemoryRuns, MergeAxes, Order,
     Ranked, ReorderAxes, Reshape, Shape, ShapeN, SliceAxis, SplitAt, SplitAxis, SplitLayouts,
     StepAxis, Strided, Strides, StridesN,
 };
@@ -50,9 +51,80 @@ where
 
 impl<const N: usize> StridedLayoutN<N> {
     #[must_use]
+    pub fn row_major<S: Into<ShapeN<N>>>(shape: S) -> Option<Self> {
+        Self::contiguous(shape, Order::RowMajor)
+    }
+
+    #[must_use]
+    pub fn col_major<S: Into<ShapeN<N>>>(shape: S) -> Option<Self> {
+        Self::contiguous(shape, Order::ColMajor)
+    }
+
+    #[must_use]
+    pub fn contiguous<S: Into<ShapeN<N>>>(shape: S, order: Order) -> Option<Self> {
+        let shape = shape.into();
+        let mut strides = [0_isize; N];
+        fill_contiguous_strides(shape.as_slice(), &mut strides, order)?;
+        let offset_bounds = contiguous_offset_bounds(shape.as_slice(), &strides, order)?;
+        Some(Self {
+            shape,
+            strides: StridesN::new(strides),
+            offset_bounds,
+        })
+    }
+
+    #[must_use]
     pub fn memory_runs(&self) -> Option<MemoryRuns<N>> {
         MemoryRuns::new(self)
     }
+}
+
+#[cfg(feature = "alloc")]
+impl StridedLayoutDyn {
+    #[must_use]
+    pub fn row_major<S: Into<ShapeDyn>>(shape: S) -> Option<Self> {
+        Self::contiguous(shape, Order::RowMajor)
+    }
+
+    #[must_use]
+    pub fn col_major<S: Into<ShapeDyn>>(shape: S) -> Option<Self> {
+        Self::contiguous(shape, Order::ColMajor)
+    }
+
+    #[must_use]
+    pub fn contiguous<S: Into<ShapeDyn>>(shape: S, order: Order) -> Option<Self> {
+        let shape = shape.into();
+        let mut strides = vec![0_isize; shape.ndim()];
+        fill_contiguous_strides(shape.as_slice(), &mut strides, order)?;
+        let offset_bounds = contiguous_offset_bounds(shape.as_slice(), &strides, order)?;
+        Some(Self {
+            shape,
+            strides: StridesDyn::from(strides),
+            offset_bounds,
+        })
+    }
+}
+
+fn contiguous_offset_bounds(
+    shape: &[usize],
+    strides: &[isize],
+    order: Order,
+) -> Option<OffsetBounds> {
+    let outer = match order {
+        Order::RowMajor => shape.first().zip(strides.first()),
+        Order::ColMajor => shape.last().zip(strides.last()),
+    };
+    let Some((&outer_len, &outer_stride)) = outer else {
+        return Some(Some((0, 0)));
+    };
+    if outer_len == 0 || outer_stride == 0 {
+        return Some(None);
+    }
+    let outer_span = isize::try_from(outer_len - 1)
+        .ok()?
+        .checked_mul(outer_stride)?;
+    let max_offset = outer_span.checked_add(outer_stride - 1)?;
+    Some(Some((0, max_offset)))
 }
 
 #[derive(Debug, Clone)]

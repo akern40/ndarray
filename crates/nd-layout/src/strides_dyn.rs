@@ -1,9 +1,32 @@
 use alloc::boxed::Box;
+use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::{AxisValuesDyn, DynRank, Ranked, Strides};
+use crate::strides::fill_contiguous_strides;
+use crate::{AxisValuesDyn, DynRank, Order, Ranked, Shape, Strides};
 
 pub type StridesDyn = AxisValuesDyn<isize>;
+
+impl StridesDyn {
+    #[must_use]
+    pub fn row_major<S: Shape + ?Sized>(shape: &S) -> Option<Self> {
+        Self::contiguous(shape, Order::RowMajor)
+    }
+
+    #[must_use]
+    pub fn col_major<S: Shape + ?Sized>(shape: &S) -> Option<Self> {
+        Self::contiguous(shape, Order::ColMajor)
+    }
+
+    #[must_use]
+    pub fn contiguous<S: Shape + ?Sized>(shape: &S, order: Order) -> Option<Self> {
+        let mut lens = Vec::with_capacity(shape.ndim());
+        lens.extend(shape.iter_lens());
+        let mut strides = vec![0_isize; lens.len()];
+        fill_contiguous_strides(&lens, &mut strides, order)?;
+        Some(Self::from(strides))
+    }
+}
 
 impl Strides for AxisValuesDyn<isize> {
     type Iter<'a>
