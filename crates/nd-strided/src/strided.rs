@@ -5,14 +5,50 @@ use alloc::vec;
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 
-use crate::strides::fill_contiguous_strides;
-use crate::{
-    Broadcast, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout, MemoryRuns, MergeAxes, Order,
-    Ranked, ReorderAxes, Reshape, Shape, ShapeN, SliceAxis, SplitAt, SplitAxis, SplitLayouts,
-    StepAxis, Strided, Strides, StridesN,
-};
 #[cfg(feature = "alloc")]
-use crate::{ShapeDyn, StridesDyn};
+use nd_layout::ShapeDyn;
+use nd_layout::{
+    AffineAxis, AffinePlan, AffineTraversal, Broadcast, IndexAxis, IndexSpace, InsertAxis,
+    InvertAxis, Layout, MergeAxes, Order, Ranked, ReorderAxes, ReorderShape, Reshape, Shape,
+    ShapeN, SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis,
+};
+
+#[cfg(feature = "alloc")]
+use crate::StridesDyn;
+use crate::strides::fill_contiguous_strides;
+use crate::{MemoryRuns, Strides, StridesN};
+
+pub trait Strided: Layout {
+    type Strides: Strides<NDim = Self::NDim>;
+
+    #[must_use]
+    fn strides(&self) -> &Self::Strides;
+}
+
+impl<Sh, St> AffineTraversal for StridedLayout<Sh, St>
+where
+    Self: Layout,
+    Sh: Shape,
+    St: Strides<NDim = Sh::NDim>,
+{
+    fn unordered_plan(&self) -> Option<AffinePlan> {
+        AffinePlan::normalize_unordered(
+            self.shape
+                .iter_lens()
+                .zip(self.strides.iter_strides())
+                .map(|(len, stride)| AffineAxis::new(len, stride)),
+        )
+    }
+
+    fn ordered_plan(&self) -> Option<AffinePlan> {
+        AffinePlan::normalize_ordered(
+            self.shape
+                .iter_lens()
+                .zip(self.strides.iter_strides())
+                .map(|(len, stride)| AffineAxis::new(len, stride)),
+        )
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StridedLayout<Sh, St> {

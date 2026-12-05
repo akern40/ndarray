@@ -17,7 +17,7 @@ impl<T, const N: usize> AxisValuesN<T, N> {
     }
 
     #[must_use]
-    pub fn as_slice(&self) -> &[T] {
+    pub const fn as_slice(&self) -> &[T] {
         &self.values
     }
 
@@ -29,7 +29,8 @@ impl<T, const N: usize> AxisValuesN<T, N> {
         self.values
     }
 
-    pub(crate) fn with_value(mut self, axis: usize, value: T) -> Option<Self> {
+    #[must_use]
+    pub fn with_value(mut self, axis: usize, value: T) -> Option<Self> {
         let slot = self.values.get_mut(axis)?;
         *slot = value;
         Some(self)
@@ -63,12 +64,14 @@ impl<T, const N: usize> Ranked for AxisValuesN<T, N> {
 }
 
 impl<T: Copy, const N: usize> AxisValuesN<T, N> {
-    pub(crate) fn reverse_axes(mut self) -> Self {
+    #[must_use]
+    pub fn reverse_values(mut self) -> Self {
         self.values.reverse();
         self
     }
 
-    pub(crate) fn swap_axes(mut self, first: usize, second: usize) -> Option<Self> {
+    #[must_use]
+    pub fn swap_values(mut self, first: usize, second: usize) -> Option<Self> {
         if first >= N || second >= N {
             return None;
         }
@@ -76,7 +79,8 @@ impl<T: Copy, const N: usize> AxisValuesN<T, N> {
         Some(self)
     }
 
-    pub(crate) fn permute_axes(self, order: &[usize]) -> Option<Self> {
+    #[must_use]
+    pub fn permute_values(self, order: &[usize]) -> Option<Self> {
         if order.len() != N {
             return None;
         }

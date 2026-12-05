@@ -1,6 +1,7 @@
 use hegel::{TestCase, generators as gs};
 use nd_core::ArrayBase;
-use nd_layout::{ShapeN, StridedLayout, StridesN};
+use nd_layout::ShapeN;
+use nd_strided::{StridedLayout, StridesN};
 
 #[test]
 fn contiguous_iter_yields_memory_order() {
@@ -31,7 +32,7 @@ fn row_strided_iter_skips_gaps() {
 }
 
 #[test]
-fn reversed_dense_iter_may_use_memory_order() {
+fn reversed_dense_iter_yields_logical_order() {
     let data: Vec<_> = (0..6).collect();
     let Some(layout) = StridedLayout::try_new(ShapeN::new([6]), StridesN::new([-1])) else {
         unreachable!()
@@ -41,7 +42,7 @@ fn reversed_dense_iter_may_use_memory_order() {
     };
 
     let values = array.iter().copied().collect::<Vec<_>>();
-    assert_eq!(values, data);
+    assert_eq!(values, vec![5, 4, 3, 2, 1, 0]);
 }
 
 #[test]

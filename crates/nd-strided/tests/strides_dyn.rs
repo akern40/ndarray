@@ -1,7 +1,8 @@
 #![cfg(feature = "alloc")]
 
 use hegel::{TestCase, generators as gs};
-use nd_layout::{DynRank, Order, Rank, Ranked, ShapeDyn, Strides, StridesDyn, StridesN};
+use nd_layout::{DynRank, Order, Rank, Ranked, ShapeDyn};
+use nd_strided::{Strides, StridesDyn, StridesN};
 
 #[test]
 fn dyn_strides_have_dynamic_rank() {

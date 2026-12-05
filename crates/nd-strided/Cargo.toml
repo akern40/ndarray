@@ -1,0 +1,25 @@
+[package]
+name = "nd-strided"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+alloc = ["nd-layout/alloc"]
+
+[dependencies]
+nd-layout = { path = "../nd-layout" }
+
+[dev-dependencies]
+hegeltest.workspace = true
+divan.workspace = true
+
+[[bench]]
+name = "strided"
+harness = false
+
+[lints]
+workspace = true

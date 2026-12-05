@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use crate::shape::broadcast_slices;
 use crate::{
-    AxisValuesDyn, BroadcastShape, DynRank, InsertShapeAxis, Ranked, RemoveShapeAxis, ReorderShape,
+    AxisValuesDyn, BroadcastShape, InsertShapeAxis, Ranked, RemoveShapeAxis, ReorderShape,
     ResizeAxis, Shape, ShapeN,
 };
 
@@ -40,14 +40,6 @@ impl Shape for AxisValuesDyn<usize> {
     }
 }
 
-impl Ranked for Vec<usize> {
-    type NDim = DynRank;
-
-    fn ndim(&self) -> usize {
-        self.len()
-    }
-}
-
 impl Shape for Vec<usize> {
     type Iter<'a>
         = core::iter::Copied<core::slice::Iter<'a, usize>>
@@ -60,14 +52,6 @@ impl Shape for Vec<usize> {
 
     fn iter_lens(&self) -> Self::Iter<'_> {
         self.as_slice().iter().copied()
-    }
-}
-
-impl Ranked for Box<[usize]> {
-    type NDim = DynRank;
-
-    fn ndim(&self) -> usize {
-        self.len()
     }
 }
 
@@ -98,15 +82,15 @@ impl ReorderShape for ShapeDyn {
     type Reordered = Self;
 
     fn reverse_axes(self) -> Self::Reordered {
-        AxisValuesDyn::reverse_axes(self)
+        AxisValuesDyn::reverse_values(self)
     }
 
     fn swap_axes(self, first: usize, second: usize) -> Option<Self::Reordered> {
-        AxisValuesDyn::swap_axes(self, first, second)
+        AxisValuesDyn::swap_values(self, first, second)
     }
 
     fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered> {
-        AxisValuesDyn::permute_axes(self, order)
+        AxisValuesDyn::permute_values(self, order)
     }
 }
 

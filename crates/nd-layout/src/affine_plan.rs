@@ -3,7 +3,7 @@ use alloc::vec;
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 
-use crate::{Layout, Ranked, Shape, Strided, Strides};
+use crate::Layout;
 
 const INLINE_CAP: usize = 12;
 
@@ -167,26 +167,32 @@ impl AffinePlan {
     }
 
     #[must_use]
-    pub fn unordered_strided<L: Strided>(layout: &L) -> Option<Self> {
-        let shape = layout.shape();
-        let strides = layout.strides();
-        let ndim = shape.ndim();
+    pub fn normalize_unordered<I>(logical_axes: I) -> Option<Self>
+    where
+        I: IntoIterator<Item = AffineAxis>,
+    {
+        let iter = logical_axes.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut raw = PlanAxes::new(lower);
 
-        for i in 0..ndim {
-            if shape.axis_len(i)? == 0 {
+        for axis in iter {
+            if axis.is_empty() {
                 return Some(Self::empty());
+            }
+            if axis.len() == 1 {
+                continue;
+            }
+            if !raw.push(axis) {
+                return None;
             }
         }
 
         let mut base_offset = 0isize;
-        let mut axes = PlanAxes::new(ndim);
+        let mut axes = PlanAxes::new(raw.len());
 
-        for i in 0..ndim {
-            let len = shape.axis_len(i)?;
-            let stride = strides.axis_stride(i)?;
-            if len == 1 {
-                continue;
-            }
+        for &axis in raw.as_slice() {
+            let len = axis.len();
+            let stride = axis.stride();
             if stride < 0 {
                 let steps = isize::try_from(len - 1).ok()?;
                 let shift = steps.checked_mul(stride)?;
@@ -215,26 +221,22 @@ impl AffinePlan {
     }
 
     #[must_use]
-    pub fn ordered_strided<L: Strided>(layout: &L) -> Option<Self> {
-        let shape = layout.shape();
-        let strides = layout.strides();
-        let ndim = shape.ndim();
+    pub fn normalize_ordered<I>(logical_axes: I) -> Option<Self>
+    where
+        I: IntoIterator<Item = AffineAxis>,
+    {
+        let iter = logical_axes.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut axes = PlanAxes::new(lower);
 
-        for i in 0..ndim {
-            if shape.axis_len(i)? == 0 {
+        for axis in iter {
+            if axis.is_empty() {
                 return Some(Self::empty());
             }
-        }
-
-        let mut axes = PlanAxes::new(ndim);
-
-        for i in (0..ndim).rev() {
-            let len = shape.axis_len(i)?;
-            let stride = strides.axis_stride(i)?;
-            if len == 1 {
+            if axis.len() == 1 {
                 continue;
             }
-            if !axes.push(AffineAxis::new(len, stride)) {
+            if !axes.push(axis) {
                 return None;
             }
         }
@@ -249,6 +251,7 @@ impl AffinePlan {
             });
         }
 
+        axes.as_mut_slice().reverse();
         coalesce_axes(&mut axes);
 
         Some(Self {
@@ -299,16 +302,6 @@ impl AffinePlan {
 pub trait AffineTraversal: Layout {
     fn unordered_plan(&self) -> Option<AffinePlan>;
     fn ordered_plan(&self) -> Option<AffinePlan>;
-}
-
-impl<L: Strided> AffineTraversal for L {
-    fn unordered_plan(&self) -> Option<AffinePlan> {
-        AffinePlan::unordered_strided(self)
-    }
-
-    fn ordered_plan(&self) -> Option<AffinePlan> {
-        AffinePlan::ordered_strided(self)
-    }
 }
 
 fn coalesce_axes(axes: &mut PlanAxes) {

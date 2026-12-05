@@ -1,5 +1,6 @@
 use hegel::{TestCase, generators as gs};
-use nd_layout::{Order, Ranked, ShapeN, Strides, StridesN};
+use nd_layout::{Order, Ranked, ShapeN};
+use nd_strided::{Strides, StridesN};
 
 #[hegel::test]
 fn axis_stride_matches_backing_array(tc: TestCase) {

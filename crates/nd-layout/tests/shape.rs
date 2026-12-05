@@ -277,7 +277,4 @@ fn primitive_array_slice_and_ref_implement_shape(tc: TestCase) {
     assert_eq!(ShapeN::<4>::try_from_shape(&lengths), Some(shape));
     assert_eq!(ShapeN::<4>::try_from_shape(slice), Some(shape));
     assert_eq!(ShapeN::<3>::try_from_shape(slice), None);
-
-    let layout = nd_layout::StridedLayout::try_new([3, 4], [4, 1]);
-    assert!(layout.is_some());
 }

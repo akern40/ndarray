@@ -1,10 +1,9 @@
 use core::mem::size_of;
 
-use nd_layout::StridedLayoutN;
 use nd_layout::{IndexSpace, Layout, Ranked, Shape};
-use nd_storage::{ContiguousMemory, MutAccess, RefAccess, Storage};
+use nd_storage::{MutAccess, RefAccess, Storage};
 
-use crate::{OffsetIter, StridedIter};
+use crate::OffsetIter;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ArrayBase<S: Storage, L: Layout> {
@@ -59,21 +58,19 @@ impl<S: RefAccess, L: Layout> ArrayBase<S, L> {
     }
 
     #[must_use]
+    pub fn iter(&self) -> OffsetIter<'_, S, L> {
+        OffsetIter::new(self)
+    }
+
+    #[must_use]
     pub fn positional_iter(&self) -> OffsetIter<'_, S, L> {
         OffsetIter::new(self)
     }
 }
 
-impl<S: ContiguousMemory, const N: usize> ArrayBase<S, StridedLayoutN<N>> {
-    #[must_use]
-    pub fn iter(&self) -> StridedIter<'_, S::Elem, N> {
-        StridedIter::new(self.storage.as_slice(), &self.layout, self.zero_position)
-    }
-}
-
-impl<'a, S: ContiguousMemory, const N: usize> IntoIterator for &'a ArrayBase<S, StridedLayoutN<N>> {
+impl<'a, S: RefAccess, L: Layout> IntoIterator for &'a ArrayBase<S, L> {
     type Item = &'a S::Elem;
-    type IntoIter = StridedIter<'a, S::Elem, N>;
+    type IntoIter = OffsetIter<'a, S, L>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
