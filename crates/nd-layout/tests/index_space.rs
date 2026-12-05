@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use hegel::{TestCase, generators as gs};
-use nd_layout::{IndexSpace, Shape, ShapeN};
+use nd_layout::{IndexSpace, Ranked, Shape, ShapeN};
 
 fn small_lengths(tc: &TestCase) -> [usize; 3] {
     tc.draw(gs::arrays(gs::integers::<usize>().max_value(3)))
@@ -65,4 +65,15 @@ fn rank_zero_shape_produces_one_empty_index() {
     assert!(shape.contains(&[]));
     assert_eq!(indices.len(), 1);
     assert!(indices.contains(&[]));
+}
+
+#[test]
+fn index_space_exposes_rank_matching_shape() {
+    fn space_ndim<I: IndexSpace>(space: &I) -> usize {
+        assert_eq!(space.ndim(), space.shape().ndim());
+        space.ndim()
+    }
+
+    let shape = ShapeN::new([2, 3, 4]);
+    assert_eq!(space_ndim(&shape), 3);
 }

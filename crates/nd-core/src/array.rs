@@ -90,10 +90,10 @@ impl<S: MutAccess, L: Layout> ArrayBase<S, L> {
 }
 
 impl<S: Storage, L: Layout> Ranked for ArrayBase<S, L> {
-    type NDim = <L::Shape as Ranked>::NDim;
+    type NDim = L::NDim;
 
     fn ndim(&self) -> usize {
-        self.layout.shape().ndim()
+        self.layout.ndim()
     }
 }
 

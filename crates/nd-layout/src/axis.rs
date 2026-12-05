@@ -1,4 +1,4 @@
-use crate::{Layout, Ranked};
+use crate::Layout;
 
 pub trait SplitAxis: Layout {
     type Origins: Layout;
@@ -20,7 +20,7 @@ pub trait AxisOps: Layout {
     where
         Self: Sized,
     {
-        (index < self.shape().ndim()).then(|| AxisSelection::new(self, index))
+        (index < self.ndim()).then(|| AxisSelection::new(self, index))
     }
 }
 
