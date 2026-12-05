@@ -1,7 +1,7 @@
-use crate::{Shape, ShapeN};
+use crate::{Ranked, Shape, ShapeN};
 
-pub trait IndexSpace {
-    type Shape: Shape;
+pub trait IndexSpace: Ranked {
+    type Shape: Shape<NDim = Self::NDim>;
     type Index;
     type Indices<'a>: Iterator<Item = Self::Index>
     where
