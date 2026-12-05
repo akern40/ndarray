@@ -27,6 +27,79 @@ pub trait Shape: Ranked {
     fn iter(&self) -> Self::Iter<'_>;
 }
 
+pub trait ResizeAxis: Shape {
+    type Resized: Shape<NDim = Self::NDim>;
+
+    #[must_use]
+    fn resize_axis(self, axis: usize, len: usize) -> Option<Self::Resized>;
+}
+
+pub trait ReorderShape: Shape {
+    type Reordered: Shape<NDim = Self::NDim>;
+
+    #[must_use]
+    fn reverse_axes(self) -> Self::Reordered;
+
+    #[must_use]
+    fn swap_axes(self, first: usize, second: usize) -> Option<Self::Reordered>;
+
+    #[must_use]
+    fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered>;
+}
+
+pub trait RemoveShapeAxis: Shape {
+    type Removed: Shape;
+
+    #[must_use]
+    fn remove_axis(self, axis: usize) -> Option<Self::Removed>;
+}
+
+pub trait InsertShapeAxis: Shape {
+    type Inserted: Shape;
+
+    #[must_use]
+    fn insert_axis(self, axis: usize, len: usize) -> Option<Self::Inserted>;
+}
+
+pub trait BroadcastShape<Rhs: Shape>: Shape {
+    type Broadcasted: Shape;
+
+    #[must_use]
+    fn broadcast_with(&self, other: &Rhs) -> Option<Self::Broadcasted>;
+}
+
+pub(crate) const fn broadcast_axis_len(a: usize, b: usize) -> Option<usize> {
+    if a == b {
+        Some(a)
+    } else if a == 1 {
+        Some(b)
+    } else if b == 1 {
+        Some(a)
+    } else {
+        None
+    }
+}
+
+#[cfg(feature = "alloc")]
+pub(crate) fn broadcast_slices(lhs: &[usize], rhs: &[usize], out: &mut [usize]) -> Option<()> {
+    let (long, short) = if lhs.len() >= rhs.len() {
+        (lhs, rhs)
+    } else {
+        (rhs, lhs)
+    };
+    let pad = long.len() - short.len();
+    out.get_mut(..pad)?.copy_from_slice(long.get(..pad)?);
+    for ((&a, &b), dst) in long
+        .get(pad..)?
+        .iter()
+        .zip(short.iter())
+        .zip(out.get_mut(pad..)?.iter_mut())
+    {
+        *dst = broadcast_axis_len(a, b)?;
+    }
+    Some(())
+}
+
 pub type ShapeN<const N: usize> = AxisValuesN<usize, N>;
 
 impl<const N: usize> ShapeN<N> {
@@ -51,7 +124,110 @@ impl<const N: usize> ShapeN<N> {
     pub fn into_dyn(self) -> ShapeDyn {
         ShapeDyn::new(self.as_array())
     }
+
+    fn remove_axis_into<const M: usize>(self, axis: usize) -> Option<ShapeN<M>> {
+        if axis >= N {
+            return None;
+        }
+        let mut values = [0; M];
+        let src = self.as_array();
+        values.get_mut(..axis)?.copy_from_slice(src.get(..axis)?);
+        values
+            .get_mut(axis..)?
+            .copy_from_slice(src.get(axis + 1..)?);
+        Some(ShapeN::new(values))
+    }
+
+    fn insert_axis_into<const M: usize>(self, axis: usize, len: usize) -> Option<ShapeN<M>> {
+        if axis > N {
+            return None;
+        }
+        let mut values = [len; M];
+        for (src_idx, &src_len) in self.as_array().iter().enumerate() {
+            let dst_idx = if src_idx < axis { src_idx } else { src_idx + 1 };
+            *values.get_mut(dst_idx)? = src_len;
+        }
+        Some(ShapeN::new(values))
+    }
 }
+
+impl<const N: usize> ResizeAxis for ShapeN<N> {
+    type Resized = Self;
+
+    fn resize_axis(self, axis: usize, len: usize) -> Option<Self::Resized> {
+        self.with_value(axis, len)
+    }
+}
+
+impl<const N: usize> ReorderShape for ShapeN<N> {
+    type Reordered = Self;
+
+    fn reverse_axes(self) -> Self::Reordered {
+        AxisValuesN::reverse_axes(self)
+    }
+
+    fn swap_axes(self, first: usize, second: usize) -> Option<Self::Reordered> {
+        AxisValuesN::swap_axes(self, first, second)
+    }
+
+    fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered> {
+        AxisValuesN::permute_axes(self, order)
+    }
+}
+
+impl<const N: usize> BroadcastShape<Self> for ShapeN<N> {
+    type Broadcasted = Self;
+
+    fn broadcast_with(&self, other: &Self) -> Option<Self::Broadcasted> {
+        let mut out = [0; N];
+        for ((&a, &b), dst) in self
+            .as_array()
+            .iter()
+            .zip(other.as_array().iter())
+            .zip(out.iter_mut())
+        {
+            *dst = broadcast_axis_len(a, b)?;
+        }
+        Some(Self::new(out))
+    }
+}
+
+macro_rules! impl_shape_rank_step {
+    ($(($higher:literal, $lower:literal)),* $(,)?) => {
+        $(
+            impl RemoveShapeAxis for ShapeN<$higher> {
+                type Removed = ShapeN<$lower>;
+
+                fn remove_axis(self, axis: usize) -> Option<Self::Removed> {
+                    self.remove_axis_into(axis)
+                }
+            }
+
+            impl InsertShapeAxis for ShapeN<$lower> {
+                type Inserted = ShapeN<$higher>;
+
+                fn insert_axis(self, axis: usize, len: usize) -> Option<Self::Inserted> {
+                    self.insert_axis_into(axis, len)
+                }
+            }
+        )*
+    };
+}
+
+impl_shape_rank_step!(
+    (1, 0),
+    (2, 1),
+    (3, 2),
+    (4, 3),
+    (5, 4),
+    (6, 5),
+    (7, 6),
+    (8, 7),
+    (9, 8),
+    (10, 9),
+    (11, 10),
+    (12, 11),
+);
 
 impl<const N: usize> Shape for AxisValuesN<usize, N> {
     type Iter<'a>

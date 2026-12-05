@@ -1,7 +1,8 @@
 use divan::Bencher;
 use nd_layout::{
-    Broadcast, IndexAxis, InsertAxis, InvertAxis, Layout, MergeAxes, ReorderAxes, Reshape, ShapeN,
-    SliceAxis, SplitAt, StepAxis, StridedLayout, StridesN,
+    Broadcast, BroadcastShape, IndexAxis, InsertAxis, InsertShapeAxis, InvertAxis, Layout,
+    MergeAxes, RemoveShapeAxis, ReorderAxes, ReorderShape, Reshape, ResizeAxis, ShapeN, SliceAxis,
+    SplitAt, StepAxis, StridedLayout, StridesN,
 };
 #[cfg(feature = "alloc")]
 use nd_layout::{ShapeDyn, StridesDyn};
@@ -269,4 +270,79 @@ fn dyn_4d_to_2d_reshape(bencher: Bencher<'_, '_>) {
     let layout = dyn_layout_4d();
     let target = ShapeDyn::new(&[128, 2048]);
     bencher.bench_local(|| divan::black_box(layout.clone().reshape(target.clone())));
+}
+
+#[divan::bench]
+fn shape_fixed_4d_resize_axis(bencher: Bencher<'_, '_>) {
+    let shape = ShapeN::new(SHAPE_4D);
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(shape).resize_axis(divan::black_box(2), divan::black_box(48)),
+        )
+    });
+}
+
+#[divan::bench]
+fn shape_fixed_4d_permute_axes(bencher: Bencher<'_, '_>) {
+    let shape = ShapeN::new(SHAPE_4D);
+    let order = PERM_4D;
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(shape).permute_axes(&divan::black_box(order)))
+    });
+}
+
+#[divan::bench]
+fn shape_fixed_4d_remove_axis(bencher: Bencher<'_, '_>) {
+    let shape = ShapeN::new(SHAPE_4D);
+    bencher
+        .bench_local(|| divan::black_box(divan::black_box(shape).remove_axis(divan::black_box(2))));
+}
+
+#[divan::bench]
+fn shape_fixed_4d_insert_axis(bencher: Bencher<'_, '_>) {
+    let shape = ShapeN::new(SHAPE_4D);
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(shape).insert_axis(divan::black_box(2), divan::black_box(12)),
+        )
+    });
+}
+
+#[divan::bench]
+fn shape_fixed_4d_broadcast_with(bencher: Bencher<'_, '_>) {
+    let lhs = ShapeN::new([8, 1, 32, 1]);
+    let rhs = ShapeN::new([1, 16, 1, 64]);
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(lhs).broadcast_with(&divan::black_box(rhs)))
+    });
+}
+
+#[cfg(feature = "alloc")]
+#[divan::bench]
+fn shape_dyn_4d_remove_axis(bencher: Bencher<'_, '_>) {
+    let shape = ShapeDyn::new(&SHAPE_4D);
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(shape.clone()).remove_axis(divan::black_box(2)))
+    });
+}
+
+#[cfg(feature = "alloc")]
+#[divan::bench]
+fn shape_dyn_4d_insert_axis(bencher: Bencher<'_, '_>) {
+    let shape = ShapeDyn::new(&SHAPE_4D);
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(shape.clone()).insert_axis(divan::black_box(2), divan::black_box(12)),
+        )
+    });
+}
+
+#[cfg(feature = "alloc")]
+#[divan::bench]
+fn shape_dyn_2d_4d_broadcast_with(bencher: Bencher<'_, '_>) {
+    let lhs = ShapeDyn::new(&[1, 64]);
+    let rhs = ShapeDyn::new(&[8, 16, 32, 1]);
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(&lhs).broadcast_with(divan::black_box(&rhs)))
+    });
 }
