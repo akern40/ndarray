@@ -6,8 +6,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::{
-    IndexSpace, InvertAxis, Layout, MemoryRuns, Ranked, ReorderAxes, Shape, ShapeN, SliceAxis,
-    SplitAt, SplitAxis, SplitLayouts, StepAxis, Strided, Strides, StridesN,
+    Broadcast, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout, MemoryRuns, MergeAxes,
+    Ranked, ReorderAxes, Reshape, Shape, ShapeN, SliceAxis, SplitAt, SplitAxis, SplitLayouts,
+    StepAxis, Strided, Strides, StridesN,
 };
 #[cfg(feature = "alloc")]
 use crate::{ShapeDyn, StridesDyn};
@@ -1149,6 +1150,626 @@ impl<const N: usize> SplitAxis for StridedLayoutN<N> {
         let origins = Self::try_new(ShapeN::new(origin_shape), self.strides)?;
         let body = Self::try_new(ShapeN::new(body_shape), self.strides)?;
         Some((origins, body))
+    }
+}
+
+fn checked_signed_mul(len: usize, stride: isize) -> Option<isize> {
+    if len == 0 || stride == 0 {
+        return Some(0);
+    }
+    isize::try_from(len).ok()?.checked_mul(stride)
+}
+
+fn compute_merge_axis(
+    len_take: usize,
+    stride_take: isize,
+    len_into: usize,
+    stride_into: isize,
+) -> Option<(usize, isize)> {
+    if len_take == 0 || len_into == 0 {
+        return Some((0, 0));
+    }
+    if len_take == 1 {
+        return Some((len_into, stride_into));
+    }
+    if len_into == 1 {
+        return Some((len_take, stride_take));
+    }
+    if checked_signed_mul(len_into, stride_into)? != stride_take {
+        return None;
+    }
+    let new_len = len_take.checked_mul(len_into)?;
+    Some((new_len, stride_into))
+}
+
+fn fill_broadcast_strides(
+    src_shape: &[usize],
+    src_strides: &[isize],
+    dst_shape: &[usize],
+    dst_strides: &mut [isize],
+) -> Option<bool> {
+    let pad = dst_shape.len().checked_sub(src_shape.len())?;
+    let mut dst_has_zero = false;
+
+    for (dst_len, dst_stride) in dst_shape.iter().zip(dst_strides.iter_mut()).take(pad) {
+        dst_has_zero |= *dst_len == 0;
+        *dst_stride = 0;
+    }
+
+    for ((src_len, src_stride), (dst_len, dst_stride)) in src_shape
+        .iter()
+        .zip(src_strides.iter())
+        .zip(dst_shape.iter().zip(dst_strides.iter_mut()).skip(pad))
+    {
+        dst_has_zero |= *dst_len == 0;
+        if *src_len == *dst_len {
+            *dst_stride = *src_stride;
+        } else if *src_len == 1 {
+            *dst_stride = 0;
+        } else {
+            return None;
+        }
+    }
+
+    Some(dst_has_zero)
+}
+
+fn compute_reshape_strides(
+    src_shape: &[usize],
+    src_strides: &[isize],
+    dst_shape: &[usize],
+    dst_strides: &mut [isize],
+) -> Option<()> {
+    let mut src_iter = src_shape.iter().zip(src_strides.iter());
+    let mut cur_len = 1_usize;
+    let mut cur_stride = 0_isize;
+    let mut pending: Option<(usize, isize)> = None;
+
+    for (&t_len, out_stride) in dst_shape.iter().zip(dst_strides.iter_mut()) {
+        if t_len == 1 {
+            *out_stride = 0;
+            continue;
+        }
+        while cur_len == 1 {
+            let (mut b_len, mut b_stride) = if let Some(next) = pending.take() {
+                next
+            } else {
+                let (&len, &stride) = src_iter.find(|&(&l, _)| l != 1)?;
+                (len, stride)
+            };
+            for (&len, &stride) in src_iter.by_ref() {
+                if len == 1 {
+                    continue;
+                }
+                if checked_signed_mul(len, stride) == Some(b_stride) {
+                    b_len *= len;
+                    b_stride = stride;
+                } else {
+                    pending = Some((len, stride));
+                    break;
+                }
+            }
+            cur_len = b_len;
+            cur_stride = b_stride;
+        }
+        if !cur_len.is_multiple_of(t_len) {
+            return None;
+        }
+        cur_len /= t_len;
+        *out_stride = checked_signed_mul(cur_len, cur_stride)?;
+    }
+
+    Some(())
+}
+
+impl<const N: usize> StridedLayoutN<N> {
+    #[cfg(feature = "alloc")]
+    #[must_use]
+    pub fn into_dyn(self) -> StridedLayoutDyn {
+        StridedLayout {
+            shape: ShapeDyn::new(self.shape.as_array()),
+            strides: StridesDyn::new(self.strides.as_array()),
+            offset_bounds: self.offset_bounds,
+        }
+    }
+
+    fn index_axis_into<const M: usize>(
+        self,
+        axis: usize,
+        index: usize,
+    ) -> Option<(StridedLayoutN<M>, isize)> {
+        let len = *self.shape.as_array().get(axis)?;
+        if index >= len {
+            return None;
+        }
+        let stride = *self.strides.as_array().get(axis)?;
+        let translation = checked_signed_mul(index, stride)?;
+
+        let new_bounds = match self.offset_bounds {
+            None => None,
+            Some(bounds) => Some(update_bounds_for_axis(bounds, len, stride, 1, 0)?),
+        };
+
+        let mut shape = [0; M];
+        let mut strides = [0; M];
+        let src_shape = self.shape.as_array();
+        let src_strides = self.strides.as_array();
+        shape
+            .get_mut(..axis)?
+            .copy_from_slice(src_shape.get(..axis)?);
+        strides
+            .get_mut(..axis)?
+            .copy_from_slice(src_strides.get(..axis)?);
+        shape
+            .get_mut(axis..)?
+            .copy_from_slice(src_shape.get(axis + 1..)?);
+        strides
+            .get_mut(axis..)?
+            .copy_from_slice(src_strides.get(axis + 1..)?);
+
+        Some((
+            StridedLayout {
+                shape: ShapeN::new(shape),
+                strides: StridesN::new(strides),
+                offset_bounds: new_bounds,
+            },
+            translation,
+        ))
+    }
+
+    fn insert_axis_into<const M: usize>(self, axis: usize) -> Option<StridedLayoutN<M>> {
+        if axis > N {
+            return None;
+        }
+
+        let mut shape = [1; M];
+        let mut strides = [0; M];
+        for (src_idx, (&src_len, &src_stride)) in self
+            .shape
+            .as_array()
+            .iter()
+            .zip(self.strides.as_array().iter())
+            .enumerate()
+        {
+            let dst_idx = if src_idx < axis { src_idx } else { src_idx + 1 };
+            *shape.get_mut(dst_idx)? = src_len;
+            *strides.get_mut(dst_idx)? = src_stride;
+        }
+
+        Some(StridedLayout {
+            shape: ShapeN::new(shape),
+            strides: StridesN::new(strides),
+            offset_bounds: self.offset_bounds,
+        })
+    }
+
+    fn merge_axes_into<const M: usize>(
+        self,
+        take: usize,
+        into: usize,
+    ) -> Option<StridedLayoutN<M>> {
+        if take >= N || into >= N || take == into {
+            return None;
+        }
+
+        let len_take = *self.shape.as_array().get(take)?;
+        let stride_take = *self.strides.as_array().get(take)?;
+        let len_into = *self.shape.as_array().get(into)?;
+        let stride_into = *self.strides.as_array().get(into)?;
+        let (merged_len, merged_stride) =
+            compute_merge_axis(len_take, stride_take, len_into, stride_into)?;
+
+        let mut shape = [0; M];
+        let mut strides = [0; M];
+        let mut dst_idx = 0;
+        for (src_idx, (&src_len, &src_stride)) in self
+            .shape
+            .as_array()
+            .iter()
+            .zip(self.strides.as_array().iter())
+            .enumerate()
+        {
+            if src_idx == take {
+                continue;
+            }
+            let (out_len, out_stride) = if src_idx == into {
+                (merged_len, merged_stride)
+            } else {
+                (src_len, src_stride)
+            };
+            *shape.get_mut(dst_idx)? = out_len;
+            *strides.get_mut(dst_idx)? = out_stride;
+            dst_idx += 1;
+        }
+
+        Some(StridedLayout {
+            shape: ShapeN::new(shape),
+            strides: StridesN::new(strides),
+            offset_bounds: self.offset_bounds,
+        })
+    }
+}
+
+macro_rules! impl_rank_step {
+    ($(($higher:literal, $lower:literal)),* $(,)?) => {
+        $(
+            impl IndexAxis for StridedLayoutN<$higher> {
+                type Indexed = StridedLayoutN<$lower>;
+
+                fn index_axis(self, axis: usize, index: usize) -> Option<(Self::Indexed, isize)> {
+                    self.index_axis_into(axis, index)
+                }
+            }
+
+            impl InsertAxis for StridedLayoutN<$lower> {
+                type Inserted = StridedLayoutN<$higher>;
+
+                fn insert_axis(self, axis: usize) -> Option<Self::Inserted> {
+                    self.insert_axis_into(axis)
+                }
+            }
+
+            impl MergeAxes for StridedLayoutN<$higher> {
+                type Merged = StridedLayoutN<$lower>;
+
+                fn merge_axes(self, take: usize, into: usize) -> Option<Self::Merged> {
+                    self.merge_axes_into(take, into)
+                }
+            }
+        )*
+    };
+}
+
+impl_rank_step!(
+    (1, 0),
+    (2, 1),
+    (3, 2),
+    (4, 3),
+    (5, 4),
+    (6, 5),
+    (7, 6),
+    (8, 7),
+    (9, 8),
+    (10, 9),
+    (11, 10),
+    (12, 11),
+);
+
+#[cfg(feature = "alloc")]
+impl StridedLayoutDyn {
+    #[must_use]
+    pub fn try_into_fixed<const N: usize>(self) -> Option<StridedLayoutN<N>> {
+        let shape: [usize; N] = self.shape.as_slice().try_into().ok()?;
+        let strides: [isize; N] = self.strides.as_slice().try_into().ok()?;
+        Some(StridedLayout {
+            shape: ShapeN::new(shape),
+            strides: StridesN::new(strides),
+            offset_bounds: self.offset_bounds,
+        })
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl IndexAxis for StridedLayoutDyn {
+    type Indexed = Self;
+
+    fn index_axis(self, axis: usize, index: usize) -> Option<(Self::Indexed, isize)> {
+        let len = *self.shape.as_slice().get(axis)?;
+        if index >= len {
+            return None;
+        }
+        let stride = *self.strides.as_slice().get(axis)?;
+        let translation = checked_signed_mul(index, stride)?;
+
+        let new_bounds = match self.offset_bounds {
+            None => None,
+            Some(bounds) => Some(update_bounds_for_axis(bounds, len, stride, 1, 0)?),
+        };
+
+        let mut shape = Vec::from(self.shape.into_boxed_slice());
+        let mut strides = Vec::from(self.strides.into_boxed_slice());
+        shape.remove(axis);
+        strides.remove(axis);
+
+        Some((
+            Self {
+                shape: ShapeDyn::from(shape),
+                strides: StridesDyn::from(strides),
+                offset_bounds: new_bounds,
+            },
+            translation,
+        ))
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl InsertAxis for StridedLayoutDyn {
+    type Inserted = Self;
+
+    fn insert_axis(self, axis: usize) -> Option<Self::Inserted> {
+        if axis > self.ndim() {
+            return None;
+        }
+
+        let src_shape = self.shape.as_slice();
+        let src_strides = self.strides.as_slice();
+        let new_ndim = src_shape.len() + 1;
+        let mut shape = Vec::with_capacity(new_ndim);
+        let mut strides = Vec::with_capacity(new_ndim);
+        shape.extend_from_slice(src_shape.get(..axis)?);
+        shape.push(1);
+        shape.extend_from_slice(src_shape.get(axis..)?);
+        strides.extend_from_slice(src_strides.get(..axis)?);
+        strides.push(0);
+        strides.extend_from_slice(src_strides.get(axis..)?);
+
+        Some(Self {
+            shape: ShapeDyn::from(shape),
+            strides: StridesDyn::from(strides),
+            offset_bounds: self.offset_bounds,
+        })
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl MergeAxes for StridedLayoutDyn {
+    type Merged = Self;
+
+    fn merge_axes(self, take: usize, into: usize) -> Option<Self::Merged> {
+        let ndim = self.ndim();
+        if take >= ndim || into >= ndim || take == into {
+            return None;
+        }
+
+        let len_take = *self.shape.as_slice().get(take)?;
+        let stride_take = *self.strides.as_slice().get(take)?;
+        let len_into = *self.shape.as_slice().get(into)?;
+        let stride_into = *self.strides.as_slice().get(into)?;
+        let (merged_len, merged_stride) =
+            compute_merge_axis(len_take, stride_take, len_into, stride_into)?;
+
+        let mut shape = Vec::from(self.shape.into_boxed_slice());
+        let mut strides = Vec::from(self.strides.into_boxed_slice());
+        *shape.get_mut(into)? = merged_len;
+        *strides.get_mut(into)? = merged_stride;
+        shape.remove(take);
+        strides.remove(take);
+
+        Some(Self {
+            shape: ShapeDyn::from(shape),
+            strides: StridesDyn::from(strides),
+            offset_bounds: self.offset_bounds,
+        })
+    }
+}
+
+impl<const N: usize, const M: usize> Broadcast<ShapeN<M>> for StridedLayoutN<N> {
+    type Broadcasted = StridedLayoutN<M>;
+
+    fn broadcast(self, target: ShapeN<M>) -> Option<Self::Broadcasted> {
+        let mut strides = [0; M];
+        let dst_has_zero = fill_broadcast_strides(
+            self.shape.as_array(),
+            self.strides.as_array(),
+            target.as_array(),
+            &mut strides,
+        )?;
+        let offset_bounds = if dst_has_zero {
+            None
+        } else {
+            self.offset_bounds
+        };
+
+        Some(StridedLayout {
+            shape: target,
+            strides: StridesN::new(strides),
+            offset_bounds,
+        })
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<const N: usize> Broadcast<ShapeDyn> for StridedLayoutN<N> {
+    type Broadcasted = StridedLayoutDyn;
+
+    fn broadcast(self, target: ShapeDyn) -> Option<Self::Broadcasted> {
+        let mut strides = vec![0; target.ndim()];
+        let dst_has_zero = fill_broadcast_strides(
+            self.shape.as_array(),
+            self.strides.as_array(),
+            target.as_slice(),
+            &mut strides,
+        )?;
+        let offset_bounds = if dst_has_zero {
+            None
+        } else {
+            self.offset_bounds
+        };
+
+        Some(StridedLayout {
+            shape: target,
+            strides: StridesDyn::from(strides),
+            offset_bounds,
+        })
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<const M: usize> Broadcast<ShapeN<M>> for StridedLayoutDyn {
+    type Broadcasted = StridedLayoutN<M>;
+
+    fn broadcast(self, target: ShapeN<M>) -> Option<Self::Broadcasted> {
+        let mut strides = [0; M];
+        let dst_has_zero = fill_broadcast_strides(
+            self.shape.as_slice(),
+            self.strides.as_slice(),
+            target.as_array(),
+            &mut strides,
+        )?;
+        let offset_bounds = if dst_has_zero {
+            None
+        } else {
+            self.offset_bounds
+        };
+
+        Some(StridedLayout {
+            shape: target,
+            strides: StridesN::new(strides),
+            offset_bounds,
+        })
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl Broadcast<ShapeDyn> for StridedLayoutDyn {
+    type Broadcasted = Self;
+
+    fn broadcast(self, target: ShapeDyn) -> Option<Self::Broadcasted> {
+        let mut strides = vec![0; target.ndim()];
+        let dst_has_zero = fill_broadcast_strides(
+            self.shape.as_slice(),
+            self.strides.as_slice(),
+            target.as_slice(),
+            &mut strides,
+        )?;
+        let offset_bounds = if dst_has_zero {
+            None
+        } else {
+            self.offset_bounds
+        };
+
+        Some(Self {
+            shape: target,
+            strides: StridesDyn::from(strides),
+            offset_bounds,
+        })
+    }
+}
+
+impl<const N: usize, const M: usize> Reshape<ShapeN<M>> for StridedLayoutN<N> {
+    type Reshaped = StridedLayoutN<M>;
+
+    fn reshape(self, target: ShapeN<M>) -> Option<Self::Reshaped> {
+        let src_size = self.shape.size()?;
+        let dst_size = target.size()?;
+        if src_size != dst_size {
+            return None;
+        }
+        let mut strides = [0; M];
+        if src_size == 0 {
+            return Some(StridedLayout {
+                shape: target,
+                strides: StridesN::new(strides),
+                offset_bounds: None,
+            });
+        }
+        compute_reshape_strides(
+            self.shape.as_array(),
+            self.strides.as_array(),
+            target.as_array(),
+            &mut strides,
+        )?;
+        Some(StridedLayout {
+            shape: target,
+            strides: StridesN::new(strides),
+            offset_bounds: self.offset_bounds,
+        })
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<const N: usize> Reshape<ShapeDyn> for StridedLayoutN<N> {
+    type Reshaped = StridedLayoutDyn;
+
+    fn reshape(self, target: ShapeDyn) -> Option<Self::Reshaped> {
+        let src_size = self.shape.size()?;
+        let dst_size = target.size()?;
+        if src_size != dst_size {
+            return None;
+        }
+        let mut strides = vec![0; target.ndim()];
+        if src_size == 0 {
+            return Some(StridedLayout {
+                shape: target,
+                strides: StridesDyn::from(strides),
+                offset_bounds: None,
+            });
+        }
+        compute_reshape_strides(
+            self.shape.as_array(),
+            self.strides.as_array(),
+            target.as_slice(),
+            &mut strides,
+        )?;
+        Some(StridedLayout {
+            shape: target,
+            strides: StridesDyn::from(strides),
+            offset_bounds: self.offset_bounds,
+        })
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<const M: usize> Reshape<ShapeN<M>> for StridedLayoutDyn {
+    type Reshaped = StridedLayoutN<M>;
+
+    fn reshape(self, target: ShapeN<M>) -> Option<Self::Reshaped> {
+        let src_size = self.shape.size()?;
+        let dst_size = target.size()?;
+        if src_size != dst_size {
+            return None;
+        }
+        let mut strides = [0; M];
+        if src_size == 0 {
+            return Some(StridedLayout {
+                shape: target,
+                strides: StridesN::new(strides),
+                offset_bounds: None,
+            });
+        }
+        compute_reshape_strides(
+            self.shape.as_slice(),
+            self.strides.as_slice(),
+            target.as_array(),
+            &mut strides,
+        )?;
+        Some(StridedLayout {
+            shape: target,
+            strides: StridesN::new(strides),
+            offset_bounds: self.offset_bounds,
+        })
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl Reshape<ShapeDyn> for StridedLayoutDyn {
+    type Reshaped = Self;
+
+    fn reshape(self, target: ShapeDyn) -> Option<Self::Reshaped> {
+        let src_size = self.shape.size()?;
+        let dst_size = target.size()?;
+        if src_size != dst_size {
+            return None;
+        }
+        let mut strides = vec![0; target.ndim()];
+        if src_size == 0 {
+            return Some(Self {
+                shape: target,
+                strides: StridesDyn::from(strides),
+                offset_bounds: None,
+            });
+        }
+        compute_reshape_strides(
+            self.shape.as_slice(),
+            self.strides.as_slice(),
+            target.as_slice(),
+            &mut strides,
+        )?;
+        Some(Self {
+            shape: target,
+            strides: StridesDyn::from(strides),
+            offset_bounds: self.offset_bounds,
+        })
     }
 }
 

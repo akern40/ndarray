@@ -20,8 +20,8 @@ mod strides;
 mod strides_dyn;
 
 pub use axis::{
-    AxisSelection, InvertAxis, ReorderAxes, SelectAxis, SliceAxis, SplitAt, SplitAxis,
-    SplitLayouts, StepAxis,
+    AxisSelection, Broadcast, IndexAxis, InsertAxis, InvertAxis, MergeAxes, ReorderAxes, Reshape,
+    SelectAxis, SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis,
 };
 pub use axis_values::AxisValuesN;
 #[cfg(feature = "alloc")]

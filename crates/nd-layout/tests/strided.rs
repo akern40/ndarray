@@ -2,8 +2,9 @@ use std::collections::HashSet;
 
 use hegel::{TestCase, generators as gs};
 use nd_layout::{
-    AxisSelection, IndexSpace, InvertAxis, Layout, ReorderAxes, RowMajorIndices, SelectAxis, Shape,
-    ShapeN, SliceAxis, SplitAt, StepAxis, Strided, StridedLayout, StridesN,
+    AxisSelection, Broadcast, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout, MergeAxes,
+    ReorderAxes, Reshape, RowMajorIndices, SelectAxis, Shape, ShapeN, SliceAxis, SplitAt, StepAxis,
+    Strided, StridedLayout, Strides, StridesN,
 };
 #[cfg(feature = "alloc")]
 use nd_layout::{ShapeDyn, StridesDyn};
@@ -926,4 +927,269 @@ fn constructor_accepts_strided_metadata() {
     if let Some(layout) = layout {
         assert_eq!(layout.strides().as_array(), &[3, 1]);
     }
+}
+
+#[hegel::test]
+fn index_axis_preserves_absolute_positions_and_bounds(tc: TestCase) {
+    let lengths: [usize; 3] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(3)));
+    let strides: [isize; 3] = tc.draw(gs::arrays(
+        gs::integers::<isize>().min_value(-4).max_value(4),
+    ));
+    let axis = tc.draw(gs::integers::<usize>().max_value(2));
+    let Some(layout) = StridedLayout::try_new(ShapeN::new(lengths), StridesN::new(strides)) else {
+        unreachable!()
+    };
+
+    let Some(axis_len) = layout.shape().axis_len(axis) else {
+        unreachable!()
+    };
+    if axis_len == 0 {
+        assert_eq!(layout.index_axis(axis, 0), None);
+        return;
+    }
+
+    let coord = tc.draw(gs::integers::<usize>().max_value(axis_len - 1));
+    let Some((indexed, translation)) = layout.index_axis(axis, coord) else {
+        unreachable!()
+    };
+    assert_eq!(
+        layout.axis(axis).and_then(|sel| sel.index(coord)),
+        Some((indexed, translation))
+    );
+
+    let Some(rebuilt) = StridedLayout::try_new(*indexed.shape(), *indexed.strides()) else {
+        unreachable!()
+    };
+    assert_eq!(indexed.offset_bounds(), rebuilt.offset_bounds());
+
+    for sub_index in RowMajorIndices::new(indexed.shape()) {
+        let mut full_index = [0; 3];
+        let mut sub_pos = 0;
+        for (i, slot) in full_index.iter_mut().enumerate() {
+            if i == axis {
+                *slot = coord;
+            } else {
+                *slot = sub_index[sub_pos];
+                sub_pos += 1;
+            }
+        }
+        let Some(sub_offset) = indexed.offset(&sub_index) else {
+            unreachable!()
+        };
+        assert_eq!(Some(translation + sub_offset), layout.offset(&full_index));
+    }
+
+    #[cfg(feature = "alloc")]
+    {
+        let Some((dyn_indexed, dyn_translation)) = layout.into_dyn().index_axis(axis, coord) else {
+            unreachable!()
+        };
+        assert_eq!(dyn_translation, translation);
+        assert_eq!(dyn_indexed.try_into_fixed::<2>(), Some(indexed));
+    }
+}
+
+#[hegel::test]
+fn insert_axis_preserves_offsets_and_round_trips_with_index_axis(tc: TestCase) {
+    let shape = small_shape(&tc);
+    let strides = small_strides(&tc);
+    let axis = tc.draw(gs::integers::<usize>().max_value(2));
+    let Some(layout) = StridedLayout::try_new(shape, StridesN::new(strides)) else {
+        unreachable!()
+    };
+
+    let Some(inserted) = layout.insert_axis(axis) else {
+        unreachable!()
+    };
+    assert_eq!(inserted.shape().axis_len(axis), Some(1));
+    assert_eq!(inserted.strides().axis_stride(axis), Some(0));
+    assert_eq!(inserted.offset_bounds(), layout.offset_bounds());
+    assert_eq!(
+        inserted.offsets().collect::<Vec<_>>(),
+        layout.offsets().collect::<Vec<_>>()
+    );
+    assert_eq!(inserted.index_axis(axis, 0), Some((layout, 0)));
+
+    #[cfg(feature = "alloc")]
+    {
+        let Some(dyn_inserted) = layout.into_dyn().insert_axis(axis) else {
+            unreachable!()
+        };
+        assert_eq!(dyn_inserted.try_into_fixed::<3>(), Some(inserted));
+    }
+}
+
+#[hegel::test]
+fn merge_axes_preserves_offsets_when_compatible(tc: TestCase) {
+    let len0 = tc.draw(gs::integers::<usize>().max_value(4));
+    let len1 = tc.draw(gs::integers::<usize>().max_value(4));
+    let len2 = tc.draw(gs::integers::<usize>().max_value(4));
+    let base_stride = tc.draw(gs::integers::<isize>().min_value(-3).max_value(3));
+    let outer_stride = tc.draw(gs::integers::<isize>().min_value(-12).max_value(12));
+
+    let stride1 = isize::try_from(len2).unwrap_or(0) * base_stride;
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([len0, len1, len2]),
+        StridesN::new([outer_stride, stride1, base_stride]),
+    ) else {
+        unreachable!()
+    };
+
+    let Some(merged) = layout.merge_axes(1, 2) else {
+        unreachable!()
+    };
+    assert_eq!(
+        layout.axis(1).and_then(|sel| sel.merge_into(2)),
+        Some(merged)
+    );
+    assert_eq!(merged.shape().as_array(), &[len0, len1 * len2]);
+    assert_eq!(merged.offset_bounds(), layout.offset_bounds());
+    assert_eq!(
+        merged.offsets().collect::<Vec<_>>(),
+        layout.offsets().collect::<Vec<_>>()
+    );
+
+    #[cfg(feature = "alloc")]
+    {
+        let Some(dyn_merged) = layout.into_dyn().merge_axes(1, 2) else {
+            unreachable!()
+        };
+        assert_eq!(dyn_merged.try_into_fixed::<2>(), Some(merged));
+    }
+}
+
+#[hegel::test]
+fn broadcast_preserves_aligned_offsets_and_bounds(tc: TestCase) {
+    let src_lengths: [usize; 2] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(3)));
+    let src_strides: [isize; 2] = tc.draw(gs::arrays(
+        gs::integers::<isize>().min_value(-3).max_value(3),
+    ));
+    let pad_len = tc.draw(gs::integers::<usize>().max_value(3));
+    let target0 = if src_lengths[0] == 1 {
+        tc.draw(gs::integers::<usize>().max_value(3))
+    } else {
+        src_lengths[0]
+    };
+    let target1 = if src_lengths[1] == 1 {
+        tc.draw(gs::integers::<usize>().max_value(3))
+    } else {
+        src_lengths[1]
+    };
+    let target = ShapeN::new([pad_len, target0, target1]);
+
+    let Some(layout) = StridedLayout::try_new(ShapeN::new(src_lengths), StridesN::new(src_strides))
+    else {
+        unreachable!()
+    };
+    let Some(broadcasted) = layout.broadcast(target) else {
+        unreachable!()
+    };
+
+    let Some(rebuilt) = StridedLayout::try_new(*broadcasted.shape(), *broadcasted.strides()) else {
+        unreachable!()
+    };
+    assert_eq!(broadcasted.offset_bounds(), rebuilt.offset_bounds());
+
+    for idx in RowMajorIndices::new(broadcasted.shape()) {
+        let src_idx = [
+            if src_lengths[0] == 1 { 0 } else { idx[1] },
+            if src_lengths[1] == 1 { 0 } else { idx[2] },
+        ];
+        assert_eq!(broadcasted.offset(&idx), layout.offset(&src_idx));
+    }
+
+    #[cfg(feature = "alloc")]
+    {
+        let Some(dyn_b) = layout
+            .into_dyn()
+            .broadcast(ShapeDyn::new(target.as_array()))
+        else {
+            unreachable!()
+        };
+        assert_eq!(dyn_b.try_into_fixed::<3>(), Some(broadcasted));
+    }
+}
+
+#[hegel::test]
+fn reshape_preserves_offset_sequence_and_bounds(tc: TestCase) {
+    let a = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+    let b = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+    let c = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+    let d = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+    let inner_stride = tc.draw(gs::integers::<isize>().min_value(-3).max_value(3));
+    let outer_stride = tc.draw(gs::integers::<isize>().min_value(-20).max_value(20));
+
+    let stride_c = inner_stride;
+    let stride_b = isize::try_from(c * d).unwrap_or(0) * inner_stride;
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([a, b, c * d]),
+        StridesN::new([outer_stride, stride_b, stride_c]),
+    ) else {
+        unreachable!()
+    };
+
+    let target = ShapeN::new([a, b * c, d]);
+    let Some(reshaped) = layout.reshape(target) else {
+        unreachable!()
+    };
+    assert_eq!(reshaped.offset_bounds(), layout.offset_bounds());
+    assert_eq!(
+        reshaped.offsets().collect::<Vec<_>>(),
+        layout.offsets().collect::<Vec<_>>()
+    );
+
+    #[cfg(feature = "alloc")]
+    {
+        let Some(dyn_reshaped) = layout.into_dyn().reshape(ShapeDyn::new(target.as_array())) else {
+            unreachable!()
+        };
+        assert_eq!(dyn_reshaped.try_into_fixed::<3>(), Some(reshaped));
+    }
+}
+
+#[test]
+fn rank_changing_edge_cases_and_rank_12_ceiling() {
+    let Some(rank0) = StridedLayout::try_new(ShapeN::<0>::new([]), StridesN::<0>::new([])) else {
+        unreachable!()
+    };
+    let Some(rank1) = rank0.insert_axis(0) else {
+        unreachable!()
+    };
+    assert_eq!(rank1.shape().as_array(), &[1]);
+    assert_eq!(rank1.index_axis(0, 0), Some((rank0, 0)));
+    assert_eq!(rank1.reshape(ShapeN::<0>::new([])), Some(rank0));
+    assert_eq!(
+        rank0.reshape(ShapeN::new([1, 1])),
+        StridedLayout::try_new(ShapeN::new([1, 1]), StridesN::new([0, 0]))
+    );
+
+    let Some(rank11) = StridedLayout::try_new(ShapeN::new([1; 11]), StridesN::new([0; 11])) else {
+        unreachable!()
+    };
+    let Some(rank12) = rank11.insert_axis(11) else {
+        unreachable!()
+    };
+    assert_eq!(rank12.shape().as_array(), &[1; 12]);
+    assert_eq!(rank12.index_axis(11, 0), Some((rank11, 0)));
+    assert_eq!(rank12.merge_axes(10, 11), Some(rank11));
+    assert_eq!(rank11.insert_axis(12), None);
+
+    let Some(non_contig) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([10, 1]))
+    else {
+        unreachable!()
+    };
+    assert_eq!(non_contig.merge_axes(0, 1), None);
+    assert_eq!(non_contig.merge_axes(0, 0), None);
+    assert_eq!(non_contig.reshape(ShapeN::new([6])), None);
+    assert_eq!(non_contig.reshape(ShapeN::new([3, 2])), None);
+    assert_eq!(non_contig.broadcast(ShapeN::new([2])), None);
+    assert_eq!(non_contig.broadcast(ShapeN::new([4, 3])), None);
+
+    let Some(empty) = StridedLayout::try_new(ShapeN::new([2, 0]), StridesN::new([5, 1])) else {
+        unreachable!()
+    };
+    let Some(empty_reshaped) = empty.reshape(ShapeN::new([0, 3, 4])) else {
+        unreachable!()
+    };
+    assert_eq!(empty_reshaped.offset_bounds(), None);
 }
