@@ -1038,6 +1038,10 @@ fn merge_axes_preserves_offsets_when_compatible(tc: TestCase) {
     let Some(merged) = layout.merge_axes(1, 2) else {
         unreachable!()
     };
+    assert_eq!(
+        layout.axis(1).and_then(|sel| sel.merge_into(2)),
+        Some(merged)
+    );
     assert_eq!(merged.shape().as_array(), &[len0, len1 * len2]);
     assert_eq!(merged.offset_bounds(), layout.offset_bounds());
     assert_eq!(

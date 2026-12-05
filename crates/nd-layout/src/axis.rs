@@ -191,3 +191,9 @@ impl<T: IndexAxis> AxisSelection<T> {
         self.target.index_axis(self.axis, index)
     }
 }
+
+impl<T: MergeAxes> AxisSelection<T> {
+    pub fn merge_into(self, into: usize) -> Option<T::Merged> {
+        self.target.merge_axes(self.axis, into)
+    }
+}
