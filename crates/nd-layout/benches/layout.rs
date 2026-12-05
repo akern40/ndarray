@@ -36,92 +36,131 @@ fn main() {
 
 #[divan::bench]
 fn fixed_4d_try_new(bencher: Bencher<'_, '_>) {
-    let shape = divan::black_box(ShapeN::new(SHAPE_4D));
-    let strides = divan::black_box(StridesN::new(STRIDES_4D));
-    bencher.bench_local(|| divan::black_box(StridedLayout::try_new(shape, strides)));
+    let shape = ShapeN::new(SHAPE_4D);
+    let strides = StridesN::new(STRIDES_4D);
+    bencher.bench_local(|| {
+        divan::black_box(StridedLayout::try_new(
+            divan::black_box(shape),
+            divan::black_box(strides),
+        ))
+    });
 }
 
 #[divan::bench]
 fn fixed_4d_offset(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    let index = divan::black_box(INDEX_4D);
-    bencher.bench_local(|| divan::black_box(layout.offset(&index)));
+    let layout = fixed_layout_4d();
+    let index = INDEX_4D;
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(&layout).offset(&divan::black_box(index)))
+    });
 }
 
 #[divan::bench]
 fn fixed_4d_offset_unchecked(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    let index = divan::black_box(INDEX_4D);
-    bencher.bench_local(|| divan::black_box(layout.offset_unchecked(&index)));
+    let layout = fixed_layout_4d();
+    let index = INDEX_4D;
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(&layout).offset_unchecked(&divan::black_box(index)))
+    });
 }
 
 #[divan::bench]
 fn fixed_4d_is_unique(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    bencher.bench_local(|| divan::black_box(layout.is_unique()));
+    let layout = fixed_layout_4d();
+    bencher.bench_local(|| divan::black_box(divan::black_box(&layout).is_unique()));
 }
 
 #[divan::bench]
 fn fixed_4d_is_unique_transposed(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d().reverse_axes());
-    bencher.bench_local(|| divan::black_box(layout.is_unique()));
+    let layout = fixed_layout_4d().reverse_axes();
+    bencher.bench_local(|| divan::black_box(divan::black_box(&layout).is_unique()));
 }
 
 #[divan::bench]
 fn fixed_4d_reverse_axes(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    bencher.bench_local(|| divan::black_box(layout.reverse_axes()));
+    let layout = fixed_layout_4d();
+    bencher.bench_local(|| divan::black_box(divan::black_box(layout).reverse_axes()));
 }
 
 #[divan::bench]
 fn fixed_4d_swap_axes(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    bencher.bench_local(|| divan::black_box(layout.swap_axes(1, 3)));
+    let layout = fixed_layout_4d();
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(layout).swap_axes(divan::black_box(1), divan::black_box(3)),
+        )
+    });
 }
 
 #[divan::bench]
 fn fixed_4d_permute_axes(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    let order = divan::black_box(PERM_4D);
-    bencher.bench_local(|| divan::black_box(layout.permute_axes(&order)));
+    let layout = fixed_layout_4d();
+    let order = PERM_4D;
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(layout).permute_axes(&divan::black_box(order)))
+    });
 }
 
 #[divan::bench]
 fn fixed_4d_invert_axis(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    bencher.bench_local(|| divan::black_box(layout.invert_axis(2)));
+    let layout = fixed_layout_4d();
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(layout).invert_axis(divan::black_box(2)))
+    });
 }
 
 #[divan::bench]
 fn fixed_4d_slice_axis_range(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    let range = divan::black_box(4_usize..28);
-    bencher.bench_local(|| divan::black_box(layout.slice_axis(2, range.clone())));
+    let layout = fixed_layout_4d();
+    let range = 4_usize..28;
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(layout)
+                .slice_axis(divan::black_box(2), divan::black_box(range.clone())),
+        )
+    });
 }
 
 #[divan::bench]
 fn fixed_4d_slice_axis_signed(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    let range = divan::black_box(-28_isize..-4);
-    bencher.bench_local(|| divan::black_box(layout.slice_axis(2, range.clone())));
+    let layout = fixed_layout_4d();
+    let range = -28_isize..-4;
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(layout)
+                .slice_axis(divan::black_box(2), divan::black_box(range.clone())),
+        )
+    });
 }
 
 #[divan::bench]
 fn fixed_4d_step_axis_positive(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    bencher.bench_local(|| divan::black_box(layout.step_axis(2, 2)));
+    let layout = fixed_layout_4d();
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(layout).step_axis(divan::black_box(2), divan::black_box(2)),
+        )
+    });
 }
 
 #[divan::bench]
 fn fixed_4d_step_axis_negative(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    bencher.bench_local(|| divan::black_box(layout.step_axis(2, -2)));
+    let layout = fixed_layout_4d();
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(layout).step_axis(divan::black_box(2), divan::black_box(-2)),
+        )
+    });
 }
 
 #[divan::bench]
 fn fixed_4d_split_at(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    bencher.bench_local(|| divan::black_box(layout.split_at(2, 16)));
+    let layout = fixed_layout_4d();
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(layout).split_at(divan::black_box(2), divan::black_box(16)),
+        )
+    });
 }
 
 #[divan::bench]
@@ -131,8 +170,13 @@ fn fixed_4d_offsets_fold(bencher: Bencher<'_, '_>) {
     else {
         unreachable!()
     };
-    let layout = divan::black_box(layout);
-    bencher.bench_local(|| divan::black_box(layout.offsets().fold(0_isize, isize::wrapping_add)));
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(&layout)
+                .offsets()
+                .fold(0_isize, isize::wrapping_add),
+        )
+    });
 }
 
 #[divan::bench]
@@ -142,46 +186,62 @@ fn fixed_4d_offsets_fold_strided(bencher: Bencher<'_, '_>) {
     else {
         unreachable!()
     };
-    let layout = divan::black_box(layout);
-    bencher.bench_local(|| divan::black_box(layout.offsets().fold(0_isize, isize::wrapping_add)));
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(&layout)
+                .offsets()
+                .fold(0_isize, isize::wrapping_add),
+        )
+    });
 }
 
 #[cfg(feature = "alloc")]
 #[divan::bench]
 fn dyn_4d_offset(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(dyn_layout_4d());
-    let index = divan::black_box(INDEX_4D);
-    bencher.bench_local(|| divan::black_box(layout.offset(&index)));
+    let layout = dyn_layout_4d();
+    let index = INDEX_4D;
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(&layout).offset(&divan::black_box(index)))
+    });
 }
 
 #[cfg(feature = "alloc")]
 #[divan::bench]
 fn dyn_4d_is_unique(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(dyn_layout_4d());
-    bencher.bench_local(|| divan::black_box(layout.is_unique()));
+    let layout = dyn_layout_4d();
+    bencher.bench_local(|| divan::black_box(divan::black_box(&layout).is_unique()));
 }
 
 #[cfg(feature = "alloc")]
 #[divan::bench]
 fn dyn_4d_permute_axes(bencher: Bencher<'_, '_>) {
     let layout = dyn_layout_4d();
-    let order = divan::black_box(PERM_4D);
-    bencher.bench_local(|| divan::black_box(layout.clone().permute_axes(&order)));
+    let order = PERM_4D;
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(layout.clone()).permute_axes(&divan::black_box(order)))
+    });
 }
 
 #[cfg(feature = "alloc")]
 #[divan::bench]
 fn dyn_4d_invert_axis(bencher: Bencher<'_, '_>) {
     let layout = dyn_layout_4d();
-    bencher.bench_local(|| divan::black_box(layout.clone().invert_axis(2)));
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(layout.clone()).invert_axis(divan::black_box(2)))
+    });
 }
 
 #[cfg(feature = "alloc")]
 #[divan::bench]
 fn dyn_4d_slice_axis(bencher: Bencher<'_, '_>) {
     let layout = dyn_layout_4d();
-    let range = divan::black_box(-28_isize..-4);
-    bencher.bench_local(|| divan::black_box(layout.clone().slice_axis(2, range.clone())));
+    let range = -28_isize..-4;
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(layout.clone())
+                .slice_axis(divan::black_box(2), divan::black_box(range.clone())),
+        )
+    });
 }
 
 #[cfg(feature = "alloc")]
@@ -193,26 +253,41 @@ fn dyn_4d_offsets_fold(bencher: Bencher<'_, '_>) {
     ) else {
         unreachable!()
     };
-    let layout = divan::black_box(layout);
-    bencher.bench_local(|| divan::black_box(layout.offsets().fold(0_isize, isize::wrapping_add)));
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(&layout)
+                .offsets()
+                .fold(0_isize, isize::wrapping_add),
+        )
+    });
 }
 
 #[divan::bench]
 fn fixed_4d_index_axis(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    bencher.bench_local(|| divan::black_box(layout.index_axis(2, 13)));
+    let layout = fixed_layout_4d();
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(layout).index_axis(divan::black_box(2), divan::black_box(13)),
+        )
+    });
 }
 
 #[divan::bench]
 fn fixed_4d_insert_axis(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    bencher.bench_local(|| divan::black_box(layout.insert_axis(2)));
+    let layout = fixed_layout_4d();
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(layout).insert_axis(divan::black_box(2)))
+    });
 }
 
 #[divan::bench]
 fn fixed_4d_merge_axes(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    bencher.bench_local(|| divan::black_box(layout.merge_axes(1, 2)));
+    let layout = fixed_layout_4d();
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(layout).merge_axes(divan::black_box(1), divan::black_box(2)),
+        )
+    });
 }
 
 #[divan::bench]
@@ -220,37 +295,50 @@ fn fixed_2d_to_4d_broadcast(bencher: Bencher<'_, '_>) {
     let Some(layout) = StridedLayout::try_new(ShapeN::new([1, 64]), StridesN::new([64, 1])) else {
         unreachable!()
     };
-    let layout = divan::black_box(layout);
-    let target = divan::black_box(ShapeN::new([8, 16, 32, 64]));
-    bencher.bench_local(|| divan::black_box(layout.broadcast(target)));
+    let target = ShapeN::new([8, 16, 32, 64]);
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(layout).broadcast(divan::black_box(target)))
+    });
 }
 
 #[divan::bench]
 fn fixed_4d_to_2d_reshape(bencher: Bencher<'_, '_>) {
-    let layout = divan::black_box(fixed_layout_4d());
-    let target = divan::black_box(ShapeN::new([128, 2048]));
-    bencher.bench_local(|| divan::black_box(layout.reshape(target)));
+    let layout = fixed_layout_4d();
+    let target = ShapeN::new([128, 2048]);
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(layout).reshape(divan::black_box(target)))
+    });
 }
 
 #[cfg(feature = "alloc")]
 #[divan::bench]
 fn dyn_4d_index_axis(bencher: Bencher<'_, '_>) {
     let layout = dyn_layout_4d();
-    bencher.bench_local(|| divan::black_box(layout.clone().index_axis(2, 13)));
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(layout.clone()).index_axis(divan::black_box(2), divan::black_box(13)),
+        )
+    });
 }
 
 #[cfg(feature = "alloc")]
 #[divan::bench]
 fn dyn_4d_insert_axis(bencher: Bencher<'_, '_>) {
     let layout = dyn_layout_4d();
-    bencher.bench_local(|| divan::black_box(layout.clone().insert_axis(2)));
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(layout.clone()).insert_axis(divan::black_box(2)))
+    });
 }
 
 #[cfg(feature = "alloc")]
 #[divan::bench]
 fn dyn_4d_merge_axes(bencher: Bencher<'_, '_>) {
     let layout = dyn_layout_4d();
-    bencher.bench_local(|| divan::black_box(layout.clone().merge_axes(1, 2)));
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(layout.clone()).merge_axes(divan::black_box(1), divan::black_box(2)),
+        )
+    });
 }
 
 #[cfg(feature = "alloc")]
@@ -261,7 +349,11 @@ fn dyn_2d_to_4d_broadcast(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
     let target = ShapeDyn::new(&[8, 16, 32, 64]);
-    bencher.bench_local(|| divan::black_box(layout.clone().broadcast(target.clone())));
+    bencher.bench_local(|| {
+        divan::black_box(
+            divan::black_box(layout.clone()).broadcast(divan::black_box(target.clone())),
+        )
+    });
 }
 
 #[cfg(feature = "alloc")]
@@ -269,7 +361,9 @@ fn dyn_2d_to_4d_broadcast(bencher: Bencher<'_, '_>) {
 fn dyn_4d_to_2d_reshape(bencher: Bencher<'_, '_>) {
     let layout = dyn_layout_4d();
     let target = ShapeDyn::new(&[128, 2048]);
-    bencher.bench_local(|| divan::black_box(layout.clone().reshape(target.clone())));
+    bencher.bench_local(|| {
+        divan::black_box(divan::black_box(layout.clone()).reshape(divan::black_box(target.clone())))
+    });
 }
 
 #[divan::bench]
