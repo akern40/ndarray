@@ -234,50 +234,25 @@ fn shape_rank_0_and_rank_12_ceiling() {
 }
 
 #[hegel::test]
-fn primitive_array_slice_and_ref_implement_shape(tc: TestCase) {
+fn shape_ref_implements_shape(tc: TestCase) {
     fn assert_const_rank<const N: usize, S: Shape<NDim = ConstRank<N>>>(_: &S) {}
-    fn assert_dyn_rank<S: Shape<NDim = nd_layout::DynRank> + ?Sized>(_: &S) {}
 
     let lengths: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(8)));
     let shape = ShapeN::new(lengths);
-    let slice: &[usize] = &lengths;
-    let array_ref: &[usize; 4] = &lengths;
     let shape_ref: &ShapeN<4> = &shape;
 
-    assert_const_rank::<4, _>(&lengths);
-    assert_const_rank::<4, _>(&array_ref);
+    assert_const_rank::<4, _>(&shape);
     assert_const_rank::<4, _>(&shape_ref);
-    assert_dyn_rank(slice);
-    assert_dyn_rank(&slice);
 
-    assert_eq!(lengths.ndim(), 4);
-    assert_eq!(slice.ndim(), 4);
-    assert_eq!(array_ref.ndim(), 4);
     assert_eq!(shape_ref.ndim(), 4);
-
-    assert_eq!(lengths.size(), shape.size());
-    assert_eq!(slice.size(), shape.size());
-    assert_eq!(array_ref.size(), shape.size());
     assert_eq!(shape_ref.size(), shape.size());
 
     for (axis, &expected) in lengths.iter().enumerate() {
-        assert_eq!(lengths.axis_len(axis), Some(expected));
-        assert_eq!(slice.axis_len(axis), Some(expected));
-        assert_eq!(array_ref.axis_len(axis), Some(expected));
         assert_eq!(shape_ref.axis_len(axis), Some(expected));
     }
-    assert_eq!(lengths.axis_len(4), None);
-    assert_eq!(slice.axis_len(4), None);
-
-    assert_eq!(lengths.iter_lens().collect::<Vec<_>>(), lengths);
-    assert_eq!(slice.iter_lens().collect::<Vec<_>>(), lengths);
-    assert_eq!(array_ref.iter_lens().collect::<Vec<_>>(), lengths);
+    assert_eq!(shape_ref.axis_len(4), None);
     assert_eq!(shape_ref.iter_lens().collect::<Vec<_>>(), lengths);
 
-    assert_eq!(ShapeN::<4>::try_from_shape(&lengths), Some(shape));
-    assert_eq!(ShapeN::<4>::try_from_shape(slice), Some(shape));
-    assert_eq!(ShapeN::<3>::try_from_shape(slice), None);
-
-    let layout = nd_layout::StridedLayout::try_new([3, 4], [4, 1]);
-    assert!(layout.is_some());
+    assert_eq!(ShapeN::<4>::try_from_shape(&shape_ref), Some(shape));
+    assert_eq!(ShapeN::<3>::try_from_shape(&shape_ref), None);
 }

@@ -1,6 +1,6 @@
 #[cfg(feature = "alloc")]
 use crate::ShapeDyn;
-use crate::{AxisValuesN, ConstRank, DynRank, Ranked};
+use crate::{AxisValuesN, Ranked};
 
 pub trait Shape: Ranked {
     type Iter<'a>: Iterator<Item = usize>
@@ -163,15 +163,15 @@ impl<const N: usize> ReorderShape for ShapeN<N> {
     type Reordered = Self;
 
     fn reverse_axes(self) -> Self::Reordered {
-        AxisValuesN::reverse_axes(self)
+        AxisValuesN::reverse_values(self)
     }
 
     fn swap_axes(self, first: usize, second: usize) -> Option<Self::Reordered> {
-        AxisValuesN::swap_axes(self, first, second)
+        AxisValuesN::swap_values(self, first, second)
     }
 
     fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered> {
-        AxisValuesN::permute_axes(self, order)
+        AxisValuesN::permute_values(self, order)
     }
 }
 
@@ -241,52 +241,6 @@ impl<const N: usize> Shape for AxisValuesN<usize, N> {
 
     fn iter_lens(&self) -> Self::Iter<'_> {
         self.as_slice().iter().copied()
-    }
-}
-
-impl<const N: usize> Ranked for [usize; N] {
-    type NDim = ConstRank<N>;
-
-    fn ndim(&self) -> usize {
-        N
-    }
-}
-
-impl<const N: usize> Shape for [usize; N] {
-    type Iter<'a>
-        = core::iter::Copied<core::slice::Iter<'a, usize>>
-    where
-        Self: 'a;
-
-    fn axis_len(&self, axis: usize) -> Option<usize> {
-        self.get(axis).copied()
-    }
-
-    fn iter_lens(&self) -> Self::Iter<'_> {
-        self.as_slice().iter().copied()
-    }
-}
-
-impl Ranked for [usize] {
-    type NDim = DynRank;
-
-    fn ndim(&self) -> usize {
-        self.len()
-    }
-}
-
-impl Shape for [usize] {
-    type Iter<'a>
-        = core::iter::Copied<core::slice::Iter<'a, usize>>
-    where
-        Self: 'a;
-
-    fn axis_len(&self, axis: usize) -> Option<usize> {
-        self.get(axis).copied()
-    }
-
-    fn iter_lens(&self) -> Self::Iter<'_> {
-        self.iter().copied()
     }
 }
 

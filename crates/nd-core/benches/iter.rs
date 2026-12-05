@@ -1,6 +1,7 @@
 use divan::Bencher;
 use nd_core::ArrayBase;
-use nd_layout::{ShapeN, StridedLayout, StridesN};
+use nd_layout::ShapeN;
+use nd_strided::{StridedLayout, StridesN};
 use ndarray::{ArrayView2, ShapeBuilder};
 
 const ROWS: usize = 128;

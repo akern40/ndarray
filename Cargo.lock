@@ -380,6 +380,7 @@ dependencies = [
  "hegeltest",
  "nd-layout",
  "nd-storage",
+ "nd-strided",
  "ndarray",
 ]
 
@@ -394,6 +395,15 @@ dependencies = [
 [[package]]
 name = "nd-storage"
 version = "0.0.0"
+
+[[package]]
+name = "nd-strided"
+version = "0.0.0"
+dependencies = [
+ "codspeed-divan-compat",
+ "hegeltest",
+ "nd-layout",
+]
 
 [[package]]
 name = "ndarray"

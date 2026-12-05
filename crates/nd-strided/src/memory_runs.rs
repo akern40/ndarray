@@ -1,4 +1,6 @@
-use crate::{IndexSpace, Shape, Strided, StridedLayoutN};
+use nd_layout::{IndexSpace, Shape};
+
+use crate::{Strided, StridedLayoutN};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MemoryRun {

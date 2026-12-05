@@ -20,7 +20,8 @@ impl<T> AxisValuesDyn<T> {
         self.values
     }
 
-    pub(crate) fn with_value(mut self, axis: usize, value: T) -> Option<Self> {
+    #[must_use]
+    pub fn with_value(mut self, axis: usize, value: T) -> Option<Self> {
         let slot = self.values.get_mut(axis)?;
         *slot = value;
         Some(self)
@@ -85,12 +86,14 @@ impl<T> Ranked for AxisValuesDyn<T> {
 }
 
 impl<T: Clone> AxisValuesDyn<T> {
-    pub(crate) fn reverse_axes(mut self) -> Self {
+    #[must_use]
+    pub fn reverse_values(mut self) -> Self {
         self.values.reverse();
         self
     }
 
-    pub(crate) fn swap_axes(mut self, first: usize, second: usize) -> Option<Self> {
+    #[must_use]
+    pub fn swap_values(mut self, first: usize, second: usize) -> Option<Self> {
         let ndim = self.values.len();
         if first >= ndim || second >= ndim {
             return None;
@@ -99,7 +102,8 @@ impl<T: Clone> AxisValuesDyn<T> {
         Some(self)
     }
 
-    pub(crate) fn permute_axes(self, order: &[usize]) -> Option<Self> {
+    #[must_use]
+    pub fn permute_values(self, order: &[usize]) -> Option<Self> {
         let ndim = self.values.len();
         if order.len() != ndim {
             return None;

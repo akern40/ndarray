@@ -1,5 +1,6 @@
 use hegel::{TestCase, generators as gs};
-use nd_layout::{IndexSpace, Layout, MemoryRuns, RowMajorIndices, ShapeN, StridedLayout, StridesN};
+use nd_layout::{IndexSpace, Layout, RowMajorIndices, ShapeN};
+use nd_strided::{MemoryRuns, StridedLayout, StridesN};
 
 fn run_positions<const N: usize>(runs: MemoryRuns<N>) -> Vec<isize> {
     let mut positions = Vec::new();
