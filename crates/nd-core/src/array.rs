@@ -122,7 +122,7 @@ fn validate_storage_layout<S: RefAccess, L: Layout>(
         validate_byte_span::<S::Elem>(element_span)?;
     }
 
-    if layout.shape().iter().any(|len| len == 0) {
+    if layout.shape().iter_lens().any(|len| len == 0) {
         storage.displace(zero_position, 0)?;
         return Some(());
     }
@@ -137,7 +137,7 @@ fn validate_storage_layout<S: RefAccess, L: Layout>(
 
 fn validate_nonzero_axis_product<S: Shape + ?Sized>(shape: &S) -> Option<()> {
     let mut product = 1_usize;
-    for len in shape.iter() {
+    for len in shape.iter_lens() {
         if len != 0 {
             product = product.checked_mul(len)?;
             if product > isize::MAX.unsigned_abs() {

@@ -20,7 +20,7 @@ fn axis_len_matches_backing_array(tc: TestCase) {
 fn iter_yields_axis_lengths_in_order(tc: TestCase) {
     let lengths: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>()));
     let shape = ShapeN::new(lengths);
-    let collected: Vec<usize> = shape.iter().collect();
+    let collected: Vec<usize> = shape.iter_lens().collect();
 
     assert_eq!(collected.as_slice(), &lengths[..]);
 }
@@ -60,7 +60,7 @@ fn rank_zero_shape_has_one_element() {
     assert_eq!(shape.ndim(), 0);
     assert_eq!(shape.axis_len(0), None);
     assert_eq!(shape.size(), Some(1));
-    assert_eq!(shape.iter().count(), 0);
+    assert_eq!(shape.iter_lens().count(), 0);
 }
 
 #[test]
@@ -97,7 +97,7 @@ impl<const N: usize> Shape for CustomShape<N> {
         self.0.get(axis).copied()
     }
 
-    fn iter(&self) -> Self::Iter<'_> {
+    fn iter_lens(&self) -> Self::Iter<'_> {
         self.0.iter().copied()
     }
 }
@@ -231,4 +231,53 @@ fn shape_rank_0_and_rank_12_ceiling() {
     };
     assert_eq!(r12.as_array(), &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     assert_eq!(r12.remove_axis(11), Some(r11));
+}
+
+#[hegel::test]
+fn primitive_array_slice_and_ref_implement_shape(tc: TestCase) {
+    fn assert_const_rank<const N: usize, S: Shape<NDim = ConstRank<N>>>(_: &S) {}
+    fn assert_dyn_rank<S: Shape<NDim = nd_layout::DynRank> + ?Sized>(_: &S) {}
+
+    let lengths: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(8)));
+    let shape = ShapeN::new(lengths);
+    let slice: &[usize] = &lengths;
+    let array_ref: &[usize; 4] = &lengths;
+    let shape_ref: &ShapeN<4> = &shape;
+
+    assert_const_rank::<4, _>(&lengths);
+    assert_const_rank::<4, _>(&array_ref);
+    assert_const_rank::<4, _>(&shape_ref);
+    assert_dyn_rank(slice);
+    assert_dyn_rank(&slice);
+
+    assert_eq!(lengths.ndim(), 4);
+    assert_eq!(slice.ndim(), 4);
+    assert_eq!(array_ref.ndim(), 4);
+    assert_eq!(shape_ref.ndim(), 4);
+
+    assert_eq!(lengths.size(), shape.size());
+    assert_eq!(slice.size(), shape.size());
+    assert_eq!(array_ref.size(), shape.size());
+    assert_eq!(shape_ref.size(), shape.size());
+
+    for (axis, &expected) in lengths.iter().enumerate() {
+        assert_eq!(lengths.axis_len(axis), Some(expected));
+        assert_eq!(slice.axis_len(axis), Some(expected));
+        assert_eq!(array_ref.axis_len(axis), Some(expected));
+        assert_eq!(shape_ref.axis_len(axis), Some(expected));
+    }
+    assert_eq!(lengths.axis_len(4), None);
+    assert_eq!(slice.axis_len(4), None);
+
+    assert_eq!(lengths.iter_lens().collect::<Vec<_>>(), lengths);
+    assert_eq!(slice.iter_lens().collect::<Vec<_>>(), lengths);
+    assert_eq!(array_ref.iter_lens().collect::<Vec<_>>(), lengths);
+    assert_eq!(shape_ref.iter_lens().collect::<Vec<_>>(), lengths);
+
+    assert_eq!(ShapeN::<4>::try_from_shape(&lengths), Some(shape));
+    assert_eq!(ShapeN::<4>::try_from_shape(slice), Some(shape));
+    assert_eq!(ShapeN::<3>::try_from_shape(slice), None);
+
+    let layout = nd_layout::StridedLayout::try_new([3, 4], [4, 1]);
+    assert!(layout.is_some());
 }
