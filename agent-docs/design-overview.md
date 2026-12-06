@@ -5,187 +5,135 @@ branches. Build one abstraction at a time and treat spike code as evidence, not 
 
 ## Non-negotiable constraints
 
-- Stable Rust, edition 2024.
-- No panics in safe APIs. Total APIs report invalid input with `Option` or `Result`.
-- No unsafe code currently exists. Unsafe traits or operations are demand-driven: introduce them only at
-  the first concrete boundary where memory safety must trust an invariant that cannot be checked.
-- `nd-layout` maps logical indices to signed element
-  offsets and never mentions memory, elements, allocation, or storage. Small-memory constraints are not a
-  global design straitjacket: do not contort representations around them before the need is concrete.
+- Stable Rust (pinned to 1.100), edition 2024.
+- No panics in safe APIs. Fallible operations report invalid input with `Option` or `Result`.
+- Safe public APIs with narrowly scoped, demand-driven internal `unsafe` proven with Kani.
+- `nd-layout` maps logical indices to signed element offsets and never mentions memory, elements,
+  allocation, or storage.
 - `nd-storage` and `nd-layout` are independent siblings. Neither depends on the other.
-- No implicit broadcasting. Broadcasting, if added, is explicit.
-- Lazy and iterator-first evaluation is the intended end state. Mapping produces a lazy producer rather
-  than allocating or evaluating eagerly; materialization is explicit. Lazy producers belong above layout:
-  they share index-space geometry but are not themselves offset-addressable layouts.
-- Structural transformations are metadata/layout transformations. They do not inspect elements, copy or
-  allocate storage, change storage identity, or synchronize devices. Operations requiring those effects
-  are explicit materialization or adaptation operations.
-- Raw Rust arrays and slices are not inherently ranked. Use semantic wrappers and inexpensive conversions
-  at boundaries rather than trait implementations that give one raw container conflicting meanings.
-- Performance matters from the start, but optimization is incremental. Prefer construction-time validation,
-  explicit fast-path capabilities, cursor/run traversal, and demand-driven unchecked contracts over hidden
-  complexity.
+- `nd-core` has no runtime dependency on `nd-strided` (or other concrete layout crates).
+- No implicit broadcasting. Broadcasting is explicit.
+- Bare Rust arrays, slices, `Vec`, and `Box` do not implement `Ranked`, `Shape`, or `Strides`. Use
+  explicit wrappers (`ShapeN`, `ShapeDyn`, `StridesN`, `StridesDyn`) and conversions at boundaries.
+- Feature flags are strictly additive; never swap implementations or change semantics behind a feature
+  flag (see `feature-flags.md`).
+- No sealed traits; extension points are `unsafe trait`s only when justified by concrete code and proofs.
+- Device memory (GPU/accelerator) is out of scope. Memmap is treated as flat virtual memory; paging is
+  a lower-priority outer-loop concern.
 
-## Layering
+## Crate organization and dependencies
 
 ```text
-nd-layout     logical geometry traits, coordinate vocabulary, and layout evidence
-nd-storage    position-space and storage-access traits
-nd-core       composition of storage + layout + zero position into array-like values
-nd-*-layout   concrete layout implementations
-nd-*-storage  concrete storage implementations
-nd-array      slice-backed strided combination crate and user-facing facade
+nd-layout (no_std; optional `alloc` feature)
+    ├── nd-strided (no_std; optional `alloc` -> `nd-layout/alloc`)
+    │
+    └──────────────┐
+                   v
+                nd-core (no_std + alloc)
+                   ^
+    ┌──────────────┘
+nd-storage (no_std)
+
+Specialized kernel / integration crates (future: nd-bits, nd-blas, nd-rayon, nd-serde, ...)
+    depend on nd-core / nd-layout / nd-storage / nd-strided as needed
 ```
 
-Dependency direction is intentional:
+- **`nd-layout`** (`#![no_std]`, optional `alloc`): `Rank`, `ConstRank<N>`, `DynRank`, `Ranked`,
+  `AxisValuesN` / `AxisValuesDyn`, `Shape`, `ShapeN` / `ShapeDyn`, `IndexSpace`, `Order`, `Layout`,
+  rank-preserving and rank-changing layout/shape transforms, and `AffineTraversal` (`AffinePlan`,
+  `AffineAxis`, `AffinePlanOffsets`).
+- **`nd-strided`** (`#![no_std]`, optional `alloc` forwarding `nd-layout/alloc`): `Strides`,
+  `StridesN` / `StridesDyn`, `Strided`, `StridedLayout<Sh, St>` (`StridedLayoutN`, `StridedLayoutDyn`),
+  and `AffineTraversal` implemented for `StridedLayout`.
+- **`nd-storage`** (`#![no_std]`): `Storage`, `RefAccess`, `MutAccess`, `IntoElements`,
+  `ContiguousMemory` (`&[T]`, `&mut [T]`, `Vec<T>`), and later `RawCursor` / `RunCursor`,
+  `OwnedStorage<T>`, and `BitStorage` / `BitCursor`.
+- **`nd-core`** (`#![no_std]` + `alloc`): `ArrayBase<S, L>`, `OffsetIter`, capability-gated traversal
+  (`for_each`, `reduce`, `fold`, `map`, `collect`), and later `Zip`, lanes, and `ArrayRef`. Depends only
+  on `nd-layout` and `nd-storage` at runtime (`nd-strided` is a dev-dependency for tests/benchmarks).
+- **Specialized crates**: bit-packed kernels (`nd-bits`), BLAS (`nd-blas`), parallelism, serialization,
+  etc. live in separate crates as ordinary functions or extension traits rather than behind Cargo
+  features on core crates or a central plan-dispatch registry.
 
-```text
-nd-layout  nd-storage
-    \         /
-     \       /
-      nd-core
-        |
-representation implementation crates
-        |
-combination crates such as nd-array
-```
+## Feature flags
 
-`nd-core` owns backed-array composition invariants. Layouts do not know positions or elements. Storage
-does not know logical indices or layouts. Layout-owned access evidence is expressed in signed displacement
-units; `nd-core` executors compose that evidence with storage-owned position and access capabilities.
+See `feature-flags.md` for full rationale. Summary of active rules:
 
+- **Strictly additive**: enabling a feature may expose additional types or impls, never swap
+  implementations or alter semantics of existing code.
+- **Separate crates for backends/integrations**: optional backends (BLAS, Rayon, Serde, Approx, etc.)
+  belong in separate crates, not Cargo features on core crates.
+- **Minimal feature axes on core crates**: keep core crates to at most one optional feature axis
+  (`alloc` / `std`).
+- **No feature-gated trait impls on `no_std` types**: never gate a trait impl for a `no_std` type
+  behind `#[cfg(feature = "alloc")]`, so downstream `no_std` crates cannot break under
+  `--no-default-features` due to Cargo feature unification.
 
-## Crate ownership rules
+## Cursors and traversal
 
-Concrete implementations are sorted by how much of the storage/layout pair they know:
+- **Capability-based layout evidence**: layouts expose normalized innermost-first `(len, stride)` loop
+  nests via `AffineTraversal` (`ordered_plan` preserves logical order; `unordered_plan` flips negative
+  strides, sorts by `|stride|`, and coalesces for memory locality).
+- **High-level traversal semantics**: methods on `ArrayBase` choose defaults by semantics rather than
+  exposing `iter_with(plan)` tokens — `for_each` and `reduce` default to memory order (unordered), while
+  `iter`, `fold`, and `collect` preserve logical order.
+- **Custom `collect`**: materialization uses an array-native `collect` (writing directly into
+  `Vec::spare_capacity_mut()` via `MaybeUninit`) rather than `*_to_vec` helpers or relying on unstable
+  `TrustedLen`.
+- **Cursors**: flat-memory storages (`&[T]`, `&mut [T]`, owned buffers, memmap) use pointer/slice fast
+  paths (`slice::from_raw_parts` for unit inner stride, `ptr.offset` otherwise). Non-flat and bit-packed
+  storages will share a `RawCursor` / `RunCursor` abstraction (`PtrCursor` and `BitCursor`), with
+  word-level bit kernels in `nd-bits` and paging handled as an outer-loop concern.
 
-```text
-generic over both storage and layout       -> nd-core
-specific to exactly one side             -> that side's implementation crate
-specific to a storage/layout combination -> a combination crate
-```
+## Ownership and `Deref` (`ArrayRef`)
 
-Concrete layout implementation crate names end in `-layout`; concrete storage implementation crate names end
-in `-storage`. Examples are `nd-strided-layout`, `nd-blocked-layout`, `nd-slice-storage`, and
-`nd-paged-storage`. Implementation crates may depend on `nd-layout`, `nd-storage`, or `nd-core` as needed,
-but `nd-core` must not depend back on concrete implementation crates. `nd-array` is the slice-backed strided
-combination crate and user-facing facade. `nd-alloc` is reserved for future allocation capabilities rather
-than concrete storage implementations such as paged storage.
+- **Current state**: `ArrayBase<S, L>` owns `S` directly and validates against `S::as_slice()`.
+  Storage-erased views work via `.view()` (not `Deref`).
+- **Target representation**: embed `(cursor, layout)` as a `#[repr(C)]` prefix in `ArrayBase` so common
+  arrays can `Deref<Target = ArrayRef<C, L>>` (with `ArrayRef<PtrCursor<T>, L>` aliased as
+  `ArrayRef<T, L>`, while still generalizing to `BitCursor`). This erases `S` across owned, borrowed,
+  `Arc`, and memmap arrays with fewer generics.
+- **Move provenance constraint**: a raw pointer cursor cannot safely sit beside a movable `Vec<T>`
+  (moving `Vec<T>` retags its internal `Unique<T>`, invalidating sibling pointers under Stacked Borrows
+  / Miri) or inline `[T; N]` (moving changes the stack address). Owned heap arrays under `ArrayRef` will
+  therefore use a raw-pointer `OwnedStorage<T>` (like `ndarray`'s `OwnedRepr<T>`) that owns the
+  allocation for `Drop` while the prefix holds the active cursor.
+- Because `ArrayRef` does not carry the full backing slice length, removing per-call plan validation
+  depends on establishing the construction-time layout trust boundary.
 
-Tests belong in the most concrete crate whose types they exercise. Combination tests belong in combination
-crates rather than creating upward dev-dependency pressure in core or trait crates.
+## Use of `unsafe` and Kani
 
-The first reorganization exposed a Rust orphan-rule boundary: inherent implementations on `ArrayBase` cannot
-move from `nd-core` into `nd-array`, even when they are specific to slice storage. Slice-view convenience
-methods therefore currently live in local extension traits in `nd-array`. Treat those traits as migration
-adapters, not proof of the final user-facing view API. `ArrayBase` also gained general `storage_mut` and
-`into_parts` accessors so combination crates can implement representation-specific behavior without access
-to `nd-core` private fields. Mutable-to-shared view conversion currently revalidates composition rather
-than bypassing validation; whether a zero-cost invariant-preserving storage conversion belongs in `nd-core`
-is an open API question.
+- **Bottom-up, demand-driven**: start from concrete stdlib `unsafe` calls (`ptr.add`, `ptr.offset`,
+  `&*ptr`, `slice::from_raw_parts`, `Vec::set_len`) with zero `unsafe trait`s, validating `AffinePlan`
+  bounds directly against `slice.len()` on each call.
+- **Minimal `unsafe trait`s**: extract `unsafe trait`s (`RawCursor` / `RunCursor`, and later the layout
+  trust boundary) only after concrete implementations establish the exact minimal invariants actually
+  needed (e.g. `offset_bounds` / `AffineTraversal` for reads; `is_unique` for `&mut` traversal).
+- **Verification**: every `unsafe` soundness boundary gets Kani proof harnesses (`#[kani::proof]`),
+  paired with Hegel property tests (`#[hegel::test]`) and divan/CodSpeed benchmarks.
 
-## Central model
+## Implementation roadmap (after PR #15)
 
-- `Shape` describes axis lengths.
-- `IndexSpace` adds canonical logical indices, validity, and logical index enumeration.
-- `Layout` adds a total map from valid logical indices to signed element offsets.
-- `PositionSpace` interprets signed element offsets as movement in a storage-specific position space.
-- `Storage` adds an element type.
-- `RefAccess` and `MutAccess` add checked positional access.
-- `ArrayBase<S, L>` composes storage `S`, layout `L`, and a `zero_position` denoting the storage position
-  corresponding to layout offset zero.
-
-The composition invariant is strong: for every valid logical index, the computed position must be valid
-and dereferenceable. Current composition validation enumerates every logical index and checks the full
-pipeline. This is deliberately conservative and semantically simple, even though it is linear-time.
-
-For nonempty rectangular layouts, logical zero is valid, so `zero_position` denotes an element position.
-For empty layouts it may denote a boundary position. Element positions and boundary positions are still
-conceptually unresolved; current linear storages use `len` as a valid boundary for displacement but not
-access.
-
-## Current implementation snapshot
-
-| area | current state |
-|---|---|
-| layouts | `nd-strided-layout` provides fixed-rank dynamic-extent `StridedLayout<N>`; `nd-blocked-layout` provides restricted complete-block `BlockedLayout<N>` |
-| axis operations | `reverse_axes` and `invert_axis` through grouped `AxisOps`; validated fluent axis selection |
-| borrowed storage | `nd-slice-storage` provides shared and mutable slice storage |
-| owned storage | `nd-vec-storage` provides `VecStorage`; `nd-paged-storage` provides `PagedStorage` |
-| composition | generic `ArrayBase<S, L>` with strong construction validation |
-| access | checked positional shared and mutable access; no unsafe access |
-| shared iteration | unordered occurrence semantics; positional baseline plan |
-| indexed iteration | positional indexed iterator using logical index enumeration |
-| optimized traversal | `nd-core` provides generic unordered run traversal; layout crates provide run evidence; `nd-array` provides slice-backed strided fast paths and adaptive lanes |
-
-## Current major design decisions
-
-### Shared element iteration is unordered
-
-`.iter()` must yield exactly one occurrence per logical element, preserving multiplicity, but the order is
-unspecified. Aliased logical indices produce repeated occurrences. Tests compare sorted multisets rather
-than sequence order. This makes storage-order, blocked, vectorized, and parallel traversal semantically
-substitutable.
-
-The current positional implementation happens to follow layout offset enumeration, but that is not the
-contract. Whether indexed iteration promises logical order is not yet settled.
-
-### Traversal plans are the extension mechanism
-
-Stable Rust cannot specialize overlapping implementations for storage/layout pairs. Instead, traversal
-implementations are explicit plan types implementing a traversal trait for a pair. The default plan is
-`PositionalTraversal`; users choose optimized plans with `iter_with(plan)`.
-
-Plan types solve two coherence problems:
-
-- multiple plans may apply to the same storage/layout pair without overlapping impls;
-- downstream users can define a local plan type even when both storage and layout types are foreign.
-
-Plans are consumed by value so future plans can carry runtime configuration or backend handles. The same
-general pattern is expected later for matrix-multiplication backends.
-
-Automatic plan selection is deliberately deferred. It raises unresolved questions about type identity,
-layout transformations, replanning, priority, and validity conditions.
-
-### Layout evidence is displacement-structure evidence
-
-Layout crates can implement structural evidence traits in addition to pointwise `Layout`. The first such
-trait is unordered contiguous-run evidence. Evidence is expressed as displacements relative to the array
-zero position and remains storage-independent. `nd-core` owns executors and traversal plans that compose
-that evidence with storage capabilities such as short contiguous-run access. Evidence is optional and may
-be withheld when the structural decomposition would not be profitable; executors can then fall back to
-positional traversal. Unordered evidence does not promise logical index order.
-
-### Parallelism is not a required planning axis
-
-Do not multiply the required implementation space by making parallelism a separate mandatory dimension
-alongside layout and storage. Keep required planning focused on layout/storage composition. An optional
-marker or capability for parallelizable plans may be considered later, but is not currently endorsed.
-
-### Lending iteration matters
-
-Subarray iteration will often need to yield views borrowing from the iterator state. Rust is moving
-toward native lending-iterator support, and the design should not foreclose it. Non-overlapping mutable
-subarray iteration is legitimate; overlapping windows cannot safely offer mutable iteration.
-
-## Deferred or rejected directions
-
-- implicit broadcasting
-- wholesale porting of old `Dimension` or spike code
-- typenum as the core rank representation
-- a single rank-changing `WithRank` GAT
-- compile-time extents as the first implementation slice
-- automatic specialization-like traversal dispatch on stable Rust
-- treating sparse formats as merely exotic storage; sparse position maps generally entangle layout and
-  sparsity data
+1. **Concrete pointer `Zip`** (`nd-core`): shared coalescing/reordering across `AffineTraversal` layouts
+   on `ContiguousMemory`, with Hegel tests, Kani proofs, and benchmarks. Zero `unsafe trait`s.
+2. **Concrete pointer lanes** (`nd-core`): `StridedLane`, unit-stride slice lanes, and fixed-width
+   `lanes_fixed::<K>` on `ContiguousMemory`, with Hegel tests, Kani proofs, and benchmarks. Zero
+   `unsafe trait`s.
+3. **Extract `RawCursor` / `RunCursor` + `OwnedStorage<T>` + `BitStorage`** (`nd-storage`, `nd-core`,
+   `nd-bits`): generalize storage out of steps 1–2 using concrete `PtrCursor` and `BitCursor`
+   implementations, plus word-level bit kernels.
+4. **Layout trust boundary and `ArrayRef`** (`nd-layout`, `nd-core`): introduce the minimal `unsafe`
+   layout contract and `Deref<Target = ArrayRef<C, L>>`, removing per-call plan re-validation.
 
 ## Active open questions
 
-1. How far can reusable layout evidence and storage access capabilities scale beyond contiguous runs?
-2. Are canonical positions and traversal cursors distinct abstractions, especially for paged storage?
-3. How should element positions, boundary positions, and empty-layout placement be represented?
-4. Which layout invariants eventually become trusted unsafe contracts when unchecked mutable or contiguous
-   access needs them?
-5. How are subarray producers represented, and where do lending iterators fit?
-6. How should multi-array lockstep traversal compose plans without recreating ndarray's scattered API?
-7. Can useful automatic plan selection exist without making array types or transformations unpredictable?
+1. **Inherent traversal bounds vs. generality**: inherent `fold` / `reduce` / `for_each` / `map` /
+   `collect` on `impl<S: ContiguousMemory, L: AffineTraversal>` cannot have a second inherent impl for
+   non-contiguous storages or non-affine layouts; should they generalize to a single cursor/traversal
+   capability trait or rely on `iter()` + extension traits for other `(S, L)` pairs?
+2. **Public collection surface**: whether `SliceWriter` should stay private while `FromArray` and `Map`
+   remain public.
+3. **Mutable pointer cursors and uniqueness**: exact layout uniqueness contract needed for `&mut`
+   traversal and non-overlapping mutable lanes/windows.
+4. **Lending iteration**: how subarray/window iterators should expose lending views once Rust lending
+   iterator ergonomics stabilize.
