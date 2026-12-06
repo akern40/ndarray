@@ -142,3 +142,174 @@ fn reversed_dense_iter_sum(bencher: Bencher<'_, '_>) {
 
     bench_with(bencher, || &array, |array| array.iter().sum::<u64>());
 }
+
+#[divan::bench]
+fn contiguous_reduce_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        StridesN::new([COLS.cast_signed(), 1]),
+    ) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+    assert_eq!(
+        array.reduce(0_u64, |acc, &x| acc + x),
+        data.iter().sum::<u64>()
+    );
+
+    bench_with(
+        bencher,
+        || &array,
+        |array| array.reduce(0_u64, |acc, &x| acc + x),
+    );
+}
+
+#[divan::bench]
+fn row_strided_reduce_sum(bencher: Bencher<'_, '_>) {
+    let data = row_strided_data();
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        StridesN::new([ROW_STRIDE.cast_signed(), 1]),
+    ) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+    assert_eq!(
+        array.reduce(0_u64, |acc, &x| acc + x),
+        array.iter().sum::<u64>()
+    );
+
+    bench_with(
+        bencher,
+        || &array,
+        |array| array.reduce(0_u64, |acc, &x| acc + x),
+    );
+}
+
+#[divan::bench]
+fn ndarray_non_unit_stride_iter_sum(bencher: Bencher<'_, '_>) {
+    let data = row_strided_data();
+    let Ok(view) = ArrayView2::from_shape((ROWS, COLS).strides((ROW_STRIDE, 2)), &data) else {
+        unreachable!()
+    };
+
+    bench_with(bencher, || view, |view| view.iter().sum::<u64>());
+}
+
+#[divan::bench]
+fn non_unit_stride_reduce_sum(bencher: Bencher<'_, '_>) {
+    let data = row_strided_data();
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        StridesN::new([ROW_STRIDE.cast_signed(), 2]),
+    ) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+    assert_eq!(
+        array.reduce(0_u64, |acc, &x| acc + x),
+        array.iter().sum::<u64>()
+    );
+
+    bench_with(
+        bencher,
+        || &array,
+        |array| array.reduce(0_u64, |acc, &x| acc + x),
+    );
+}
+
+#[divan::bench]
+fn reversed_dense_reduce_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        StridesN::new([-COLS.cast_signed(), -1]),
+    ) else {
+        unreachable!()
+    };
+    let origin = ROWS * COLS - 1;
+    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, origin) else {
+        unreachable!()
+    };
+    assert_eq!(
+        array.reduce(0_u64, |acc, &x| acc + x),
+        data.iter().sum::<u64>()
+    );
+
+    bench_with(
+        bencher,
+        || &array,
+        |array| array.reduce(0_u64, |acc, &x| acc + x),
+    );
+}
+
+#[divan::bench]
+fn raw_slice_map_collect_vec(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let slice = data.as_slice();
+
+    bench_with(
+        bencher,
+        || slice,
+        |data| {
+            data.iter()
+                .map(|&x| x.wrapping_mul(3).wrapping_add(1))
+                .collect::<Vec<_>>()
+        },
+    );
+}
+
+#[divan::bench]
+fn contiguous_map_collect_vec(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        StridesN::new([COLS.cast_signed(), 1]),
+    ) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+
+    bench_with(
+        bencher,
+        || &array,
+        |array| {
+            array
+                .map(|&x| x.wrapping_mul(3).wrapping_add(1))
+                .collect::<Vec<_>>()
+        },
+    );
+}
+
+#[divan::bench]
+fn row_strided_map_collect_vec(bencher: Bencher<'_, '_>) {
+    let data = row_strided_data();
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        StridesN::new([ROW_STRIDE.cast_signed(), 1]),
+    ) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+
+    bench_with(
+        bencher,
+        || &array,
+        |array| {
+            array
+                .map(|&x| x.wrapping_mul(3).wrapping_add(1))
+                .collect::<Vec<_>>()
+        },
+    );
+}

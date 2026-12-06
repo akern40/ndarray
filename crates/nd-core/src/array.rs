@@ -1,9 +1,10 @@
 use core::mem::size_of;
 
-use nd_layout::{IndexSpace, Layout, Ranked, Shape};
-use nd_storage::{MutAccess, RefAccess, Storage};
+use nd_layout::{AffineTraversal, IndexSpace, Layout, Ranked, Shape};
+use nd_storage::{ContiguousMemory, MutAccess, RefAccess, Storage};
 
-use crate::OffsetIter;
+use crate::traversal::{collect_mapped_array, fold_validated, for_each_validated, validate_plan};
+use crate::{FromArray, Map, OffsetIter};
 
 #[derive(Debug, Clone, Copy)]
 pub struct ArrayBase<S: Storage, L: Layout> {
@@ -60,6 +61,69 @@ impl<S: RefAccess, L: Layout> ArrayBase<S, L> {
     #[must_use]
     pub fn iter(&self) -> OffsetIter<'_, S, L> {
         OffsetIter::new(self)
+    }
+}
+
+impl<S: ContiguousMemory, L: AffineTraversal> ArrayBase<S, L> {
+    pub fn for_each<F>(&self, mut f: F)
+    where
+        F: FnMut(&S::Elem),
+    {
+        let slice = self.storage.as_slice();
+        if let Some(plan) = self.layout.unordered_plan()
+            && let Some(validated) = validate_plan(slice.len(), self.zero_position, &plan)
+        {
+            for_each_validated(slice, validated, f);
+            return;
+        }
+        for elem in self {
+            f(elem);
+        }
+    }
+
+    #[must_use]
+    pub fn reduce<B, F>(&self, init: B, f: F) -> B
+    where
+        F: FnMut(B, &S::Elem) -> B,
+    {
+        let slice = self.storage.as_slice();
+        if let Some(plan) = self.layout.unordered_plan()
+            && let Some(validated) = validate_plan(slice.len(), self.zero_position, &plan)
+        {
+            return fold_validated(slice, validated, init, f);
+        }
+        self.iter().fold(init, f)
+    }
+
+    #[must_use]
+    pub fn fold<B, F>(&self, init: B, f: F) -> B
+    where
+        F: FnMut(B, &S::Elem) -> B,
+    {
+        let slice = self.storage.as_slice();
+        if let Some(plan) = self.layout.ordered_plan()
+            && let Some(validated) = validate_plan(slice.len(), self.zero_position, &plan)
+        {
+            return fold_validated(slice, validated, init, f);
+        }
+        self.iter().fold(init, f)
+    }
+
+    #[must_use]
+    pub const fn map<U, F>(&self, f: F) -> Map<'_, S, L, F>
+    where
+        F: FnMut(&S::Elem) -> U,
+    {
+        Map::new(self, f)
+    }
+
+    #[must_use]
+    pub fn collect<C>(&self) -> C
+    where
+        S::Elem: Clone,
+        C: FromArray<S::Elem>,
+    {
+        collect_mapped_array(self, Clone::clone)
     }
 }
 
