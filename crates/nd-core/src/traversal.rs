@@ -274,7 +274,7 @@ impl<'a, T> SliceWriter<'a, T> {
         cursor: C,
         len: usize,
         stride: isize,
-        f: F,
+        mut f: F,
     ) -> bool
     where
         C: RawCursor,
@@ -286,11 +286,17 @@ impl<'a, T> SliceWriter<'a, T> {
         let Some(dst) = self.buf.get_mut(self.written..end) else {
             return false;
         };
-        unsafe {
-            cursor.write_mapped_run(len, stride, dst, f);
-        }
-        self.written = end;
-        true
+        let count = unsafe {
+            cursor.fold_run(len, stride, 0_usize, |i, item| {
+                let Some(slot) = dst.get_mut(i) else {
+                    unreachable!();
+                };
+                slot.write(f(item));
+                i + 1
+            })
+        };
+        self.written += count;
+        count == len
     }
 }
 

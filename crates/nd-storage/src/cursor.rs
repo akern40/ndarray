@@ -1,11 +1,11 @@
 use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
-use core::mem::MaybeUninit;
+use core::ptr::NonNull;
 
 use crate::Storage;
 
-pub unsafe trait RawCursor: Copy {
+pub trait RawCursor: Copy {
     type Item;
 
     unsafe fn advance(&mut self, stride: isize);
@@ -32,33 +32,6 @@ pub unsafe trait RawCursor: Copy {
         }
         init
     }
-
-    #[inline]
-    unsafe fn write_mapped_run<U, F>(
-        mut self,
-        len: usize,
-        stride: isize,
-        dst: &mut [MaybeUninit<U>],
-        mut f: F,
-    ) where
-        F: FnMut(Self::Item) -> U,
-    {
-        if len == 0 {
-            return;
-        }
-        let Some(dst) = dst.get_mut(..len) else {
-            return;
-        };
-        if let Some((last, head)) = dst.split_last_mut() {
-            for slot in head {
-                let item = unsafe { self.read() };
-                slot.write(f(item));
-                unsafe { self.advance(stride) };
-            }
-            let item = unsafe { self.read() };
-            last.write(f(item));
-        }
-    }
 }
 
 pub unsafe trait CursorStorage: Storage<Position = usize> {
@@ -72,7 +45,7 @@ pub unsafe trait CursorStorage: Storage<Position = usize> {
 }
 
 pub struct PtrCursor<'a, T> {
-    ptr: *const T,
+    ptr: NonNull<T>,
     _marker: PhantomData<&'a T>,
 }
 
@@ -94,7 +67,7 @@ impl<T> fmt::Debug for PtrCursor<'_, T> {
 impl<'a, T> PtrCursor<'a, T> {
     #[inline]
     #[must_use]
-    pub const unsafe fn from_ptr(ptr: *const T) -> Self {
+    pub const fn from_ptr(ptr: NonNull<T>) -> Self {
         Self {
             ptr,
             _marker: PhantomData,
@@ -103,18 +76,18 @@ impl<'a, T> PtrCursor<'a, T> {
 
     #[inline]
     #[must_use]
-    pub const fn as_ptr(self) -> *const T {
+    pub const fn as_ptr(self) -> NonNull<T> {
         self.ptr
     }
 
     #[inline]
     #[must_use]
     pub unsafe fn as_slice(self, len: usize) -> &'a [T] {
-        unsafe { core::slice::from_raw_parts(self.ptr, len) }
+        unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), len) }
     }
 }
 
-unsafe impl<'a, T> RawCursor for PtrCursor<'a, T> {
+impl<'a, T> RawCursor for PtrCursor<'a, T> {
     type Item = &'a T;
 
     #[inline]
@@ -124,7 +97,7 @@ unsafe impl<'a, T> RawCursor for PtrCursor<'a, T> {
 
     #[inline]
     unsafe fn read(&self) -> &'a T {
-        unsafe { &*self.ptr }
+        unsafe { self.ptr.as_ref() }
     }
 
     #[inline]
@@ -136,13 +109,13 @@ unsafe impl<'a, T> RawCursor for PtrCursor<'a, T> {
             return init;
         }
         if stride == 1 {
-            let run = unsafe { core::slice::from_raw_parts(self.ptr, len) };
+            let run = unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), len) };
             return run.iter().fold(init, f);
         }
         let mut ptr = self.ptr;
         let mut i = 0_usize;
         loop {
-            let elem = unsafe { &*ptr };
+            let elem = unsafe { ptr.as_ref() };
             init = f(init, elem);
             i += 1;
             if i == len {
@@ -151,41 +124,6 @@ unsafe impl<'a, T> RawCursor for PtrCursor<'a, T> {
             ptr = unsafe { ptr.offset(stride) };
         }
         init
-    }
-
-    #[inline]
-    unsafe fn write_mapped_run<U, F>(
-        self,
-        len: usize,
-        stride: isize,
-        dst: &mut [MaybeUninit<U>],
-        mut f: F,
-    ) where
-        F: FnMut(&'a T) -> U,
-    {
-        if len == 0 {
-            return;
-        }
-        let Some(dst) = dst.get_mut(..len) else {
-            return;
-        };
-        if stride == 1 {
-            let run = unsafe { core::slice::from_raw_parts(self.ptr, len) };
-            for (slot, item) in dst.iter_mut().zip(run) {
-                slot.write(f(item));
-            }
-            return;
-        }
-        let mut ptr = self.ptr;
-        if let Some((last, head)) = dst.split_last_mut() {
-            for slot in head {
-                let elem = unsafe { &*ptr };
-                slot.write(f(elem));
-                ptr = unsafe { ptr.offset(stride) };
-            }
-            let elem = unsafe { &*ptr };
-            last.write(f(elem));
-        }
     }
 }
 
@@ -202,8 +140,9 @@ unsafe impl<T> CursorStorage for &[T] {
 
     #[inline]
     unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor<'_> {
-        let ptr = unsafe { self.as_ptr().add(pos) };
-        unsafe { PtrCursor::from_ptr(ptr) }
+        let base = NonNull::from(*self).cast::<T>();
+        let ptr = unsafe { base.add(pos) };
+        PtrCursor::from_ptr(ptr)
     }
 }
 
@@ -220,8 +159,9 @@ unsafe impl<T> CursorStorage for &mut [T] {
 
     #[inline]
     unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor<'_> {
-        let ptr = unsafe { self.as_ptr().add(pos) };
-        unsafe { PtrCursor::from_ptr(ptr) }
+        let base = NonNull::from(&**self).cast::<T>();
+        let ptr = unsafe { base.add(pos) };
+        PtrCursor::from_ptr(ptr)
     }
 }
 
@@ -238,7 +178,8 @@ unsafe impl<T> CursorStorage for Vec<T> {
 
     #[inline]
     unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor<'_> {
-        let ptr = unsafe { self.as_ptr().add(pos) };
-        unsafe { PtrCursor::from_ptr(ptr) }
+        let base = NonNull::from(self.as_slice()).cast::<T>();
+        let ptr = unsafe { base.add(pos) };
+        PtrCursor::from_ptr(ptr)
     }
 }
