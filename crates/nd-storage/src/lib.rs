@@ -31,10 +31,6 @@ pub trait IntoElements: Storage + Sized {
     fn into_elements(self) -> Self::Elements;
 }
 
-pub trait ContiguousMemory: RefAccess<Position = usize> {
-    fn as_slice(&self) -> &[Self::Elem];
-}
-
 fn displace_index(position: usize, offset: isize, len: usize) -> Option<usize> {
     if position > len {
         return None;
@@ -66,12 +62,6 @@ impl<T> RefAccess for &[T] {
     }
 }
 
-impl<T> ContiguousMemory for &[T] {
-    fn as_slice(&self) -> &[Self::Elem] {
-        self
-    }
-}
-
 impl<T> Storage for &mut [T] {
     type Elem = T;
     type Position = usize;
@@ -97,12 +87,6 @@ impl<T> MutAccess for &mut [T] {
     }
 }
 
-impl<T> ContiguousMemory for &mut [T] {
-    fn as_slice(&self) -> &[Self::Elem] {
-        self
-    }
-}
-
 impl<T> Storage for Vec<T> {
     type Elem = T;
     type Position = usize;
@@ -125,12 +109,6 @@ impl<T> RefAccess for Vec<T> {
 impl<T> MutAccess for Vec<T> {
     fn get_mut(&mut self, position: &Self::Position) -> Option<&mut Self::Elem> {
         self.as_mut_slice().get_mut(*position)
-    }
-}
-
-impl<T> ContiguousMemory for Vec<T> {
-    fn as_slice(&self) -> &[Self::Elem] {
-        self.as_slice()
     }
 }
 
