@@ -2,12 +2,10 @@
 
 extern crate alloc;
 
-mod bits;
 mod cursor;
 
 use alloc::vec::Vec;
 
-pub use bits::{BitCursor, BitSlice};
 pub use cursor::{CursorStorage, PtrCursor, RawCursor};
 
 pub trait Storage {

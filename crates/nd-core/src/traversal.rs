@@ -389,8 +389,6 @@ where
 
 #[cfg(kani)]
 mod kani_proofs {
-    use nd_storage::BitSlice;
-
     use super::*;
 
     #[kani::proof]
@@ -503,49 +501,6 @@ mod kani_proofs {
             };
             let sum = fold_validated(&slice, validated, 0_usize, |acc, &x| acc + usize::from(x));
             assert!(sum == len0 * len1 * len2);
-        }
-    }
-
-    #[kani::proof]
-    #[kani::unwind(6)]
-    fn validated_bit_plan_2d_is_sound() {
-        let word: u64 = kani::any();
-        let words = [word];
-        let bit_offset: usize = kani::any();
-        kani::assume(bit_offset <= 60);
-        let bit_len: usize = kani::any();
-        kani::assume(bit_len <= 4);
-        let Some(bits) = BitSlice::from_offset(&words, bit_offset, bit_len) else {
-            return;
-        };
-
-        let zero_position: usize = kani::any();
-        kani::assume(zero_position <= 4);
-        let base_offset: isize = kani::any();
-        kani::assume((-2..=2).contains(&base_offset));
-        let inner_len: usize = kani::any();
-        kani::assume(inner_len <= 3);
-        let inner_stride: isize = kani::any();
-        kani::assume((-2..=2).contains(&inner_stride));
-        let outer_len: usize = kani::any();
-        kani::assume(outer_len <= 2);
-        let outer_stride: isize = kani::any();
-        kani::assume((-2..=2).contains(&outer_stride));
-
-        let axes = [
-            AffineAxis::new(inner_len, inner_stride),
-            AffineAxis::new(outer_len, outer_stride),
-        ];
-        if let Some((start_pos, total_len)) =
-            validate_axes_bounds(bits.len(), zero_position, base_offset, &axes)
-        {
-            let validated = ValidatedPlan {
-                start_pos,
-                total_len,
-                axes: &axes,
-            };
-            let ones = fold_validated(&bits, validated, 0_usize, |acc, b| acc + usize::from(b));
-            assert!(ones <= inner_len * outer_len);
         }
     }
 

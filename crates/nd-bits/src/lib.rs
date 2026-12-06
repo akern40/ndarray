@@ -1,6 +1,8 @@
+#![no_std]
+
 use core::marker::PhantomData;
 
-use crate::{CursorStorage, RawCursor, Storage, displace_index};
+use nd_storage::{CursorStorage, RawCursor, Storage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BitSlice<'a> {
@@ -80,6 +82,18 @@ unsafe impl RawCursor for BitCursor<'_> {
         let word = unsafe { *word_ptr };
         ((word >> bit_in_word) & 1) != 0
     }
+}
+
+fn displace_index(position: usize, offset: isize, len: usize) -> Option<usize> {
+    if position > len {
+        return None;
+    }
+    let position = if offset >= 0 {
+        position.checked_add(usize::try_from(offset).ok()?)
+    } else {
+        position.checked_sub(offset.unsigned_abs())
+    }?;
+    (position <= len).then_some(position)
 }
 
 impl Storage for BitSlice<'_> {
