@@ -2,13 +2,21 @@
 
 extern crate alloc;
 
+mod bits;
+mod cursor;
+
 use alloc::vec::Vec;
+
+pub use bits::{BitCursor, BitSlice};
+pub use cursor::{CursorStorage, PtrCursor, RawCursor};
 
 pub trait Storage {
     type Elem;
     type Position;
 
     fn displace(&self, position: &Self::Position, offset: isize) -> Option<Self::Position>;
+
+    fn contains_position(&self, position: &Self::Position) -> bool;
 }
 
 pub trait RefAccess: Storage {
@@ -48,6 +56,10 @@ impl<T> Storage for &[T] {
     fn displace(&self, position: &Self::Position, offset: isize) -> Option<Self::Position> {
         displace_index(*position, offset, self.len())
     }
+
+    fn contains_position(&self, position: &Self::Position) -> bool {
+        *position < self.len()
+    }
 }
 
 impl<T> RefAccess for &[T] {
@@ -68,6 +80,10 @@ impl<T> Storage for &mut [T] {
 
     fn displace(&self, position: &Self::Position, offset: isize) -> Option<Self::Position> {
         displace_index(*position, offset, self.len())
+    }
+
+    fn contains_position(&self, position: &Self::Position) -> bool {
+        *position < self.len()
     }
 }
 
@@ -95,6 +111,10 @@ impl<T> Storage for Vec<T> {
 
     fn displace(&self, position: &Self::Position, offset: isize) -> Option<Self::Position> {
         displace_index(*position, offset, self.len())
+    }
+
+    fn contains_position(&self, position: &Self::Position) -> bool {
+        *position < self.len()
     }
 }
 
