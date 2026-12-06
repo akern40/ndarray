@@ -263,6 +263,53 @@ impl<'a, T> SliceWriter<'a, T> {
         true
     }
 
+    pub(crate) fn write_mapped_zip2_slices<U1, U2, F>(
+        &mut self,
+        src1: &[U1],
+        src2: &[U2],
+        mut f: F,
+    ) -> bool
+    where
+        F: FnMut(&U1, &U2) -> T,
+    {
+        let len = src1.len().min(src2.len());
+        let Some(end) = self.written.checked_add(len) else {
+            return false;
+        };
+        let Some(dst) = self.buf.get_mut(self.written..end) else {
+            return false;
+        };
+        for ((slot, a), b) in dst.iter_mut().zip(src1).zip(src2) {
+            slot.write(f(a, b));
+        }
+        self.written = end;
+        true
+    }
+
+    pub(crate) fn write_mapped_zip3_slices<U1, U2, U3, F>(
+        &mut self,
+        src1: &[U1],
+        src2: &[U2],
+        src3: &[U3],
+        mut f: F,
+    ) -> bool
+    where
+        F: FnMut(&U1, &U2, &U3) -> T,
+    {
+        let len = src1.len().min(src2.len()).min(src3.len());
+        let Some(end) = self.written.checked_add(len) else {
+            return false;
+        };
+        let Some(dst) = self.buf.get_mut(self.written..end) else {
+            return false;
+        };
+        for (((slot, a), b), c) in dst.iter_mut().zip(src1).zip(src2).zip(src3) {
+            slot.write(f(a, b, c));
+        }
+        self.written = end;
+        true
+    }
+
     fn write_mapped_strided_ptr<U, F>(
         &mut self,
         mut ptr: *const U,
