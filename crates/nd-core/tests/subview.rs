@@ -5,9 +5,10 @@ use alloc::vec::Vec;
 
 use hegel::{TestCase, generators as gs};
 use nd_core::{
-    Array, ArrayView, ArrayViewMut, AxisIter, AxisIterMut, OffsetIterMut, TileIter, TileIterMut,
+    Array, ArrayView, ArrayViewMut, AxisChunksIter, AxisChunksIterMut, AxisIter, AxisIterMut,
+    OffsetIterMut, TileIter, TileIterMut, WindowsMut,
 };
-use nd_layout::{InvertAxis, LaneLayout, Order, ShapeN};
+use nd_layout::{IndexSpace, InvertAxis, LaneLayout, Order, ShapeN};
 use nd_owned::OwnedBuf;
 use nd_storage::PtrCursor;
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
@@ -167,4 +168,75 @@ fn axis_iter_lanes_and_iter_mut_fold_match_elements_across_orders(tc: TestCase) 
     });
     let expected_after = expected_sum + i32::try_from(n).unwrap();
     assert_eq!(data.iter().copied().sum::<i32>(), expected_after);
+}
+
+#[test]
+fn exact_chunks_windows_and_axis_chunks_iter_and_mut() {
+    let layout = StridedLayoutN::contiguous(ShapeN::new([4, 5]), Order::RowMajor).unwrap();
+    let mut data: Vec<i32> = (0..20).collect();
+    let mut array = Array::try_new(OwnedBuf::from(data.clone()), layout, 0).unwrap();
+
+    let chunk_sums: Vec<i32> = array
+        .exact_chunks(&ShapeN::new([2, 2]))
+        .unwrap()
+        .map(|chunk| chunk.iter().copied().sum())
+        .collect();
+    assert_eq!(chunk_sums, vec![12, 20, 52, 60]);
+
+    for (idx, mut chunk) in array
+        .exact_chunks_mut(&ShapeN::new([2, 2]))
+        .unwrap()
+        .enumerate()
+    {
+        let tag = i32::try_from(idx + 1).unwrap() * 100;
+        for elem in chunk.try_iter_mut().unwrap() {
+            *elem += tag;
+        }
+    }
+    assert_eq!(array.get(&[0, 0]), Some(&100));
+    assert_eq!(array.get(&[0, 2]), Some(&202));
+    assert_eq!(array.get(&[0, 4]), Some(&4));
+    assert_eq!(array.get(&[2, 0]), Some(&310));
+    assert_eq!(array.get(&[2, 2]), Some(&412));
+
+    let view = ArrayView::try_from_slice(&data, layout, 0).unwrap();
+    let window_count = view.windows(&ShapeN::new([2, 3])).unwrap().count();
+    assert_eq!(window_count, 9);
+
+    let chunk_lens: Vec<usize> = view
+        .axis_chunks_iter(1, 2)
+        .unwrap()
+        .rev()
+        .map(|chunk| chunk.shape().as_array()[1])
+        .collect();
+    assert_eq!(chunk_lens, vec![1, 2, 2]);
+
+    let mut view_mut = ArrayViewMut::try_from_slice(&mut data, layout, 0).unwrap();
+    let mut windows_mut = view_mut.windows_mut(&ShapeN::new([2, 2])).unwrap();
+    assert_eq!(windows_mut.remaining(), Some(12));
+    windows_mut.for_each(|mut win| {
+        if let Some(cell) = win.get_mut(&[0, 0]) {
+            *cell += 1;
+        }
+    });
+    assert_eq!(windows_mut.remaining(), Some(0));
+    assert_eq!(data[0], 1);
+    assert_eq!(data[19], 19);
+
+    let mut view_mut2 = ArrayViewMut::try_from_slice(&mut data, layout, 0).unwrap();
+    for (idx, mut chunk) in view_mut2.axis_chunks_iter_mut(0, 3).unwrap().enumerate() {
+        let delta = i32::try_from(idx + 1).unwrap() * 1000;
+        for elem in chunk.try_iter_mut().unwrap() {
+            *elem += delta;
+        }
+    }
+    assert_eq!(data[0], 1001);
+    assert_eq!(data[15], 2015);
+
+    assert_send::<WindowsMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
+    assert_sync::<WindowsMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
+    assert_send::<AxisChunksIter<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
+    assert_sync::<AxisChunksIter<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
+    assert_send::<AxisChunksIterMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
+    assert_sync::<AxisChunksIterMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
 }

@@ -2,7 +2,7 @@ use core::fmt;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
 
-use nd_layout::{AffinePlan, IndexAxis, IntoAffinePlanOffsets, Layout, Shape};
+use nd_layout::{AffinePlan, AxisChunkPlan, IndexAxis, IntoAffinePlanOffsets, Layout, Shape};
 use nd_storage::{Cursor, CursorMut};
 
 use crate::{ArrayRef, ArrayView, ArrayViewMut};
@@ -365,6 +365,240 @@ impl<'a, C: CursorMut, SubL: Layout + Clone> Iterator for TileIterMut<'a, C, Sub
 }
 
 impl<C: CursorMut, SubL: Layout + Clone> FusedIterator for TileIterMut<'_, C, SubL> {}
+
+pub struct WindowsMut<'a, C: CursorMut, SubL: Layout> {
+    cursor: C,
+    offsets: IntoAffinePlanOffsets,
+    inner: SubL,
+    remaining: Option<usize>,
+    _marker: PhantomData<&'a mut C>,
+}
+
+unsafe impl<C: CursorMut, SubL: Layout> Send for WindowsMut<'_, C, SubL>
+where
+    C::Elem: Send,
+    SubL: Send,
+{
+}
+
+unsafe impl<C: CursorMut, SubL: Layout> Sync for WindowsMut<'_, C, SubL>
+where
+    C::Elem: Sync,
+    SubL: Sync,
+{
+}
+
+impl<C: CursorMut, SubL: Layout> WindowsMut<'_, C, SubL> {
+    pub(crate) unsafe fn new(cursor: C, outer: AffinePlan, inner: SubL) -> Self {
+        let remaining = outer.len();
+        Self {
+            cursor,
+            offsets: outer.into_offsets(),
+            inner,
+            remaining,
+            _marker: PhantomData,
+        }
+    }
+
+    #[must_use]
+    pub const fn remaining(&self) -> Option<usize> {
+        self.remaining
+    }
+
+    #[must_use]
+    pub fn next_window(&mut self) -> Option<ArrayViewMut<'_, C, SubL>>
+    where
+        SubL: Clone,
+    {
+        let offset = self.offsets.next()?;
+        if let Some(rem) = &mut self.remaining {
+            *rem = rem.saturating_sub(1);
+        }
+        let mut cursor = self.cursor;
+        unsafe { cursor.advance(offset) };
+        Some(unsafe { ArrayViewMut::from_raw_parts(cursor, self.inner.clone()) })
+    }
+
+    pub fn for_each<F>(&mut self, mut f: F)
+    where
+        SubL: Clone,
+        F: FnMut(ArrayViewMut<'_, C, SubL>),
+    {
+        while let Some(window) = self.next_window() {
+            f(window);
+        }
+    }
+}
+
+impl<C: CursorMut, SubL: Layout> fmt::Debug for WindowsMut<'_, C, SubL> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WindowsMut")
+            .field("remaining", &self.remaining)
+            .finish_non_exhaustive()
+    }
+}
+
+pub struct AxisChunksIter<'a, C: Cursor, L: Layout> {
+    cursor: C,
+    plan: AxisChunkPlan<L>,
+    front: usize,
+    back: usize,
+    _marker: PhantomData<&'a C>,
+}
+
+unsafe impl<C: Cursor, L: Layout> Send for AxisChunksIter<'_, C, L>
+where
+    C::Elem: Sync,
+    L: Send,
+{
+}
+
+unsafe impl<C: Cursor, L: Layout> Sync for AxisChunksIter<'_, C, L>
+where
+    C::Elem: Sync,
+    L: Sync,
+{
+}
+
+impl<C: Cursor, L: Layout> AxisChunksIter<'_, C, L> {
+    pub(crate) const fn new(cursor: C, plan: AxisChunkPlan<L>) -> Self {
+        let back = plan.len();
+        Self {
+            cursor,
+            plan,
+            front: 0,
+            back,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<C: Cursor, L: Layout> fmt::Debug for AxisChunksIter<'_, C, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AxisChunksIter")
+            .field("remaining", &self.back.saturating_sub(self.front))
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a, C: Cursor, L: Layout + Clone> Iterator for AxisChunksIter<'a, C, L> {
+    type Item = ArrayView<'a, C, L>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.front >= self.back {
+            return None;
+        }
+        let index = self.front;
+        self.front += 1;
+        let (chunk_layout, offset) = self.plan.chunk_at(index)?;
+        let mut cursor = self.cursor;
+        unsafe { cursor.advance(offset) };
+        Some(unsafe { ArrayView::from_raw_parts(cursor, chunk_layout.clone()) })
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.back.saturating_sub(self.front);
+        (remaining, Some(remaining))
+    }
+}
+
+impl<C: Cursor, L: Layout + Clone> DoubleEndedIterator for AxisChunksIter<'_, C, L> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        if self.front >= self.back {
+            return None;
+        }
+        self.back -= 1;
+        let (chunk_layout, offset) = self.plan.chunk_at(self.back)?;
+        let mut cursor = self.cursor;
+        unsafe { cursor.advance(offset) };
+        Some(unsafe { ArrayView::from_raw_parts(cursor, chunk_layout.clone()) })
+    }
+}
+
+impl<C: Cursor, L: Layout + Clone> ExactSizeIterator for AxisChunksIter<'_, C, L> {}
+
+impl<C: Cursor, L: Layout + Clone> FusedIterator for AxisChunksIter<'_, C, L> {}
+
+pub struct AxisChunksIterMut<'a, C: CursorMut, L: Layout> {
+    cursor: C,
+    plan: AxisChunkPlan<L>,
+    front: usize,
+    back: usize,
+    _marker: PhantomData<&'a mut C>,
+}
+
+unsafe impl<C: CursorMut, L: Layout> Send for AxisChunksIterMut<'_, C, L>
+where
+    C::Elem: Send,
+    L: Send,
+{
+}
+
+unsafe impl<C: CursorMut, L: Layout> Sync for AxisChunksIterMut<'_, C, L>
+where
+    C::Elem: Sync,
+    L: Sync,
+{
+}
+
+impl<C: CursorMut, L: Layout> AxisChunksIterMut<'_, C, L> {
+    pub(crate) const unsafe fn new(cursor: C, plan: AxisChunkPlan<L>) -> Self {
+        let back = plan.len();
+        Self {
+            cursor,
+            plan,
+            front: 0,
+            back,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<C: CursorMut, L: Layout> fmt::Debug for AxisChunksIterMut<'_, C, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AxisChunksIterMut")
+            .field("remaining", &self.back.saturating_sub(self.front))
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a, C: CursorMut, L: Layout + Clone> Iterator for AxisChunksIterMut<'a, C, L> {
+    type Item = ArrayViewMut<'a, C, L>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.front >= self.back {
+            return None;
+        }
+        let index = self.front;
+        self.front += 1;
+        let (chunk_layout, offset) = self.plan.chunk_at(index)?;
+        let mut cursor = self.cursor;
+        unsafe { cursor.advance(offset) };
+        Some(unsafe { ArrayViewMut::from_raw_parts(cursor, chunk_layout.clone()) })
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.back.saturating_sub(self.front);
+        (remaining, Some(remaining))
+    }
+}
+
+impl<C: CursorMut, L: Layout + Clone> DoubleEndedIterator for AxisChunksIterMut<'_, C, L> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        if self.front >= self.back {
+            return None;
+        }
+        self.back -= 1;
+        let (chunk_layout, offset) = self.plan.chunk_at(self.back)?;
+        let mut cursor = self.cursor;
+        unsafe { cursor.advance(offset) };
+        Some(unsafe { ArrayViewMut::from_raw_parts(cursor, chunk_layout.clone()) })
+    }
+}
+
+impl<C: CursorMut, L: Layout + Clone> ExactSizeIterator for AxisChunksIterMut<'_, C, L> {}
+
+impl<C: CursorMut, L: Layout + Clone> FusedIterator for AxisChunksIterMut<'_, C, L> {}
 
 #[cfg(kani)]
 mod kani_proofs {
