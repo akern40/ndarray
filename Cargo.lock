@@ -373,6 +373,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nd-bits"
+version = "0.0.0"
+dependencies = [
+ "codspeed-divan-compat",
+ "hegeltest",
+ "nd-core",
+ "nd-layout",
+ "nd-storage",
+ "nd-strided",
+]
+
+[[package]]
 name = "nd-core"
 version = "0.0.0"
 dependencies = [
