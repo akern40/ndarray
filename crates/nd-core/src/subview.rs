@@ -532,6 +532,25 @@ where
 {
 }
 
+unsafe fn step_tile_outer<C: Cursor, OuterL: StepAxis<Stepped = OuterL>>(
+    mut cursor: C,
+    outer: TileState<OuterL>,
+    steps: &[isize],
+) -> Option<(C, OuterL)> {
+    let TileState::Fresh(mut outer) = outer else {
+        return None;
+    };
+    if steps.len() != outer.ndim() {
+        return None;
+    }
+    for (axis, &step) in steps.iter().enumerate() {
+        let (stepped, translation) = outer.step_axis(axis, step)?;
+        unsafe { cursor.advance(translation) };
+        outer = stepped;
+    }
+    Some((cursor, outer))
+}
+
 impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> TileIter<'a, C, OuterL, InnerL> {
     #[inline]
     pub(crate) fn new(cursor: C, outer: OuterL, inner: InnerL) -> Self {
@@ -569,18 +588,7 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> TileIter<'a, C, OuterL, Inne
     where
         OuterL: StepAxis<Stepped = OuterL>,
     {
-        let TileState::Fresh(mut outer) = self.outer else {
-            return None;
-        };
-        if steps.len() != outer.ndim() {
-            return None;
-        }
-        let mut cursor = self.cursor;
-        for (axis, &step) in steps.iter().enumerate() {
-            let (stepped, translation) = outer.step_axis(axis, step)?;
-            unsafe { cursor.advance(translation) };
-            outer = stepped;
-        }
+        let (cursor, outer) = unsafe { step_tile_outer(self.cursor, self.outer, steps) }?;
         Some(Self::new(cursor, outer, self.inner))
     }
 }
@@ -716,18 +724,7 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TileIterMut<'a, C, OuterL
     where
         OuterL: StepAxis<Stepped = OuterL>,
     {
-        let TileState::Fresh(mut outer) = self.outer else {
-            return None;
-        };
-        if steps.len() != outer.ndim() {
-            return None;
-        }
-        let mut cursor = self.cursor;
-        for (axis, &step) in steps.iter().enumerate() {
-            let (stepped, translation) = outer.step_axis(axis, step)?;
-            unsafe { cursor.advance(translation) };
-            outer = stepped;
-        }
+        let (cursor, outer) = unsafe { step_tile_outer(self.cursor, self.outer, steps) }?;
         Some(unsafe { Self::new(cursor, outer, self.inner) })
     }
 }
@@ -863,18 +860,7 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
     where
         OuterL: StepAxis<Stepped = OuterL>,
     {
-        let TileState::Fresh(mut outer) = self.outer else {
-            return None;
-        };
-        if steps.len() != outer.ndim() {
-            return None;
-        }
-        let mut cursor = self.cursor;
-        for (axis, &step) in steps.iter().enumerate() {
-            let (stepped, translation) = outer.step_axis(axis, step)?;
-            unsafe { cursor.advance(translation) };
-            outer = stepped;
-        }
+        let (cursor, outer) = unsafe { step_tile_outer(self.cursor, self.outer, steps) }?;
         Some(unsafe { Self::new(cursor, outer, self.inner) })
     }
 

@@ -335,13 +335,31 @@ unsafe impl<const N: usize> Windows for StridedLayoutN<N> {
                 *out_dim = dim - win_dim + 1;
             }
         }
-        let outer = Self::try_new(ShapeN::new(outer_shape), self.strides)?;
-        let inner_strides = if any_empty {
-            StridesN::new([0_isize; N])
+        let (outer_bounds, inner_bounds, inner_strides) = if any_empty {
+            (None, None, StridesN::new([0_isize; N]))
         } else {
-            self.strides
+            (
+                Some(compute_offset_bounds_slices(
+                    &outer_shape,
+                    self.strides.as_slice(),
+                )?),
+                Some(compute_offset_bounds_slices(
+                    window_shape.as_slice(),
+                    self.strides.as_slice(),
+                )?),
+                self.strides,
+            )
         };
-        let inner = Self::try_new(*window_shape, inner_strides)?;
+        let outer = Self {
+            shape: ShapeN::new(outer_shape),
+            strides: self.strides,
+            offset_bounds: outer_bounds,
+        };
+        let inner = Self {
+            shape: *window_shape,
+            strides: inner_strides,
+            offset_bounds: inner_bounds,
+        };
         Some(TilePlan::new(outer, inner))
     }
 }
@@ -869,6 +887,25 @@ fn advance_offsets(
         *value = 0;
     }
     false
+}
+
+fn compute_offset_bounds_slices(shape: &[usize], strides: &[isize]) -> Option<(isize, isize)> {
+    let mut min = 0_isize;
+    let mut max = 0_isize;
+    for (&len, &stride) in shape.iter().zip(strides.iter()) {
+        let steps = len.checked_sub(1)?;
+        if steps == 0 || stride == 0 {
+            continue;
+        }
+        let steps = isize::try_from(steps).ok()?;
+        let span = steps.checked_mul(stride)?;
+        if stride > 0 {
+            max = max.checked_add(span)?;
+        } else {
+            min = min.checked_add(span)?;
+        }
+    }
+    Some((min, max))
 }
 
 fn compute_offset_bounds<Sh: Shape, St: Strides>(
@@ -1550,6 +1587,7 @@ impl InvertAxis for StridedLayoutDyn {
 unsafe impl<const N: usize> StepAxis for StridedLayoutN<N> {
     type Stepped = Self;
 
+    #[inline]
     fn step_axis(self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)> {
         let axis_len = self.shape.axis_len(axis)?;
         let old_stride = self.strides.axis_stride(axis)?;
