@@ -87,7 +87,7 @@ pub trait SplitAxis: Layout {
     fn split_axis(self, axis: usize) -> Option<(Self::Origins, Self::Body)>;
 }
 
-pub trait IndexAxis: Layout {
+pub unsafe trait IndexAxis: Layout {
     type Indexed: Layout;
 
     #[must_use]
