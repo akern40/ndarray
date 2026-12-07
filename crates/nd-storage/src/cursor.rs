@@ -47,6 +47,8 @@ pub unsafe trait CursorStorage: Storage {
     unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor;
 }
 
+pub unsafe trait StableStorage: CursorStorage {}
+
 pub struct PtrCursor<T> {
     ptr: NonNull<T>,
 }
