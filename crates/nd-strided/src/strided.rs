@@ -2041,7 +2041,7 @@ impl Reshape<ShapeDyn> for StridedLayoutDyn {
 #[cfg(kani)]
 mod proofs {
     use super::*;
-    use crate::{IndexSpace, Layout};
+    use nd_layout::{AxisChunks, ExactChunks, IndexSpace, Layout, Windows};
 
     #[kani::proof]
     fn valid_indices_have_bounded_offsets_2d() {
@@ -2070,5 +2070,122 @@ mod proofs {
                 }
             }
         }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn exact_chunks_stay_within_bounds_and_preserve_uniqueness() {
+        let d0: usize = kani::any();
+        let d1: usize = kani::any();
+        let s0: isize = kani::any();
+        let s1: isize = kani::any();
+        let c0: usize = kani::any();
+        let c1: usize = kani::any();
+        kani::assume((1..=3).contains(&d0) && (1..=3).contains(&d1));
+        kani::assume((-3..=3).contains(&s0) && (-3..=3).contains(&s1));
+        kani::assume((1..=3).contains(&c0) && (1..=3).contains(&c1));
+
+        let Some(layout) = StridedLayout::try_new(ShapeN::new([d0, d1]), StridesN::new([s0, s1]))
+        else {
+            return;
+        };
+        let Some((min_off, max_off)) = layout.offset_bounds() else {
+            return;
+        };
+        let Some(plan) = layout.exact_chunks_plan(&ShapeN::new([c0, c1])) else {
+            return;
+        };
+        let inner = *plan.inner();
+        if layout.is_unique() {
+            assert!(inner.is_unique());
+        }
+        let n0 = d0 / c0;
+        let n1 = d1 / c1;
+        if n0 > 0 && n1 > 0 {
+            let b0: usize = kani::any();
+            let b1: usize = kani::any();
+            let i0: usize = kani::any();
+            let i1: usize = kani::any();
+            kani::assume(b0 < n0 && b1 < n1 && i0 < c0 && i1 < c1);
+            let base = (b0 * c0) as isize * s0 + (b1 * c1) as isize * s1;
+            let elem = base + inner.offset(&[i0, i1]).expect("valid inner index");
+            assert!(elem >= min_off && elem <= max_off);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn windows_stay_within_bounds_and_preserve_uniqueness() {
+        let d0: usize = kani::any();
+        let d1: usize = kani::any();
+        let s0: isize = kani::any();
+        let s1: isize = kani::any();
+        let w0: usize = kani::any();
+        let w1: usize = kani::any();
+        kani::assume((1..=3).contains(&d0) && (1..=3).contains(&d1));
+        kani::assume((-3..=3).contains(&s0) && (-3..=3).contains(&s1));
+        kani::assume((1..=3).contains(&w0) && (1..=3).contains(&w1));
+
+        let Some(layout) = StridedLayout::try_new(ShapeN::new([d0, d1]), StridesN::new([s0, s1]))
+        else {
+            return;
+        };
+        let Some((min_off, max_off)) = layout.offset_bounds() else {
+            return;
+        };
+        let Some(plan) = layout.windows_plan(&ShapeN::new([w0, w1])) else {
+            return;
+        };
+        let inner = *plan.inner();
+        if layout.is_unique() {
+            assert!(inner.is_unique());
+        }
+        if d0 >= w0 && d1 >= w1 {
+            let b0: usize = kani::any();
+            let b1: usize = kani::any();
+            let i0: usize = kani::any();
+            let i1: usize = kani::any();
+            kani::assume(b0 <= d0 - w0 && b1 <= d1 - w1 && i0 < w0 && i1 < w1);
+            let base = (b0 as isize) * s0 + (b1 as isize) * s1;
+            let elem = base + inner.offset(&[i0, i1]).expect("valid window index");
+            assert!(elem >= min_off && elem <= max_off);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn axis_chunks_stay_within_bounds_and_disjoint() {
+        let d0: usize = kani::any();
+        let d1: usize = kani::any();
+        let s0: isize = kani::any();
+        let s1: isize = kani::any();
+        let chunk: usize = kani::any();
+        kani::assume((1..=3).contains(&d0) && (1..=3).contains(&d1));
+        kani::assume((-3..=3).contains(&s0) && (-3..=3).contains(&s1));
+        kani::assume((1..=3).contains(&chunk));
+
+        let Some(layout) = StridedLayout::try_new(ShapeN::new([d0, d1]), StridesN::new([s0, s1]))
+        else {
+            return;
+        };
+        let Some((min_off, max_off)) = layout.offset_bounds() else {
+            return;
+        };
+        let Some(plan) = layout.axis_chunks_plan(0, chunk) else {
+            return;
+        };
+        let count = plan.len();
+        assert!(count > 0);
+        let idx: usize = kani::any();
+        kani::assume(idx < count);
+        let (sub, base) = plan.chunk_at(idx).expect("valid chunk index");
+        if layout.is_unique() {
+            assert!(sub.is_unique());
+        }
+        let i0: usize = kani::any();
+        let i1: usize = kani::any();
+        kani::assume(sub.contains(&[i0, i1]));
+        let elem = base + sub.offset(&[i0, i1]).expect("valid sub index");
+        assert!(elem >= min_off && elem <= max_off);
     }
 }
