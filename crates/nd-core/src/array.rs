@@ -1,19 +1,32 @@
+use core::borrow::Borrow;
 use core::mem::size_of;
 
 use nd_layout::{AffineTraversal, IndexSpace, Layout, Ranked, Shape};
-use nd_storage::{ContiguousMemory, MutAccess, RefAccess, Storage};
+use nd_storage::{Cursor, CursorStorage, MutAccess, Storage};
 
-use crate::traversal::{collect_mapped_array, fold_validated, for_each_validated, validate_plan};
+use crate::traversal::{
+    collect_mapped_array, fold_fallback, fold_validated, for_each_validated, validate_plan,
+};
 use crate::{FromArray, Map, OffsetIter};
 
 #[derive(Debug, Clone, Copy)]
 pub struct ArrayBase<S: Storage, L: Layout> {
     storage: S,
     layout: L,
-    zero_position: S::Position,
+    zero_position: usize,
 }
 
 impl<S: Storage, L: Layout> ArrayBase<S, L> {
+    #[must_use]
+    pub fn try_compose(storage: S, layout: L, zero_position: usize) -> Option<Self> {
+        validate_storage_layout(&storage, &layout, zero_position)?;
+        Some(Self {
+            storage,
+            layout,
+            zero_position,
+        })
+    }
+
     #[must_use]
     pub const fn storage(&self) -> &S {
         &self.storage
@@ -30,32 +43,26 @@ impl<S: Storage, L: Layout> ArrayBase<S, L> {
     }
 
     #[must_use]
-    pub const fn zero_position(&self) -> &S::Position {
-        &self.zero_position
+    pub const fn zero_position(&self) -> usize {
+        self.zero_position
     }
 
     #[must_use]
-    pub fn into_parts(self) -> (S, L, S::Position) {
+    pub fn into_parts(self) -> (S, L, usize) {
         (self.storage, self.layout, self.zero_position)
     }
 }
 
-impl<S: RefAccess, L: Layout> ArrayBase<S, L> {
+impl<S: CursorStorage, L: Layout> ArrayBase<S, L> {
     #[must_use]
-    pub fn try_compose(storage: S, layout: L, zero_position: S::Position) -> Option<Self> {
-        validate_storage_layout(&storage, &layout, &zero_position)?;
-        Some(Self {
-            storage,
-            layout,
-            zero_position,
-        })
-    }
-
-    #[must_use]
-    pub fn get(&self, index: &L::Index) -> Option<&S::Elem> {
+    pub fn get(&self, index: &L::Index) -> Option<<S::Cursor<'_> as Cursor>::Item> {
         let offset = self.layout.offset(index)?;
-        let position = self.storage.displace(&self.zero_position, offset)?;
-        self.storage.get(&position)
+        let position = self.storage.displace(self.zero_position, offset)?;
+        if position >= self.storage.cursor_len() {
+            return None;
+        }
+        let cursor = unsafe { self.storage.cursor_at(position) };
+        Some(unsafe { cursor.read() })
     }
 
     #[must_use]
@@ -64,71 +71,70 @@ impl<S: RefAccess, L: Layout> ArrayBase<S, L> {
     }
 }
 
-impl<S: ContiguousMemory, L: AffineTraversal> ArrayBase<S, L> {
-    pub fn for_each<F>(&self, mut f: F)
+impl<S: CursorStorage, L: AffineTraversal> ArrayBase<S, L> {
+    pub fn for_each<'a, F>(&'a self, mut f: F)
     where
-        F: FnMut(&S::Elem),
+        F: FnMut(<S::Cursor<'a> as Cursor>::Item),
     {
-        let slice = self.storage.as_slice();
         if let Some(plan) = self.layout.unordered_plan()
-            && let Some(validated) = validate_plan(slice.len(), self.zero_position, &plan)
+            && let Some(validated) =
+                validate_plan(self.storage.cursor_len(), self.zero_position, &plan)
         {
-            for_each_validated(slice, validated, f);
+            for_each_validated(&self.storage, validated, f);
             return;
         }
-        for elem in self {
-            f(elem);
-        }
+        fold_fallback(self, (), |(), item| f(item));
     }
 
     #[must_use]
-    pub fn reduce<B, F>(&self, init: B, f: F) -> B
+    pub fn reduce<'a, B, F>(&'a self, init: B, f: F) -> B
     where
-        F: FnMut(B, &S::Elem) -> B,
+        F: FnMut(B, <S::Cursor<'a> as Cursor>::Item) -> B,
     {
-        let slice = self.storage.as_slice();
         if let Some(plan) = self.layout.unordered_plan()
-            && let Some(validated) = validate_plan(slice.len(), self.zero_position, &plan)
+            && let Some(validated) =
+                validate_plan(self.storage.cursor_len(), self.zero_position, &plan)
         {
-            return fold_validated(slice, validated, init, f);
+            return fold_validated(&self.storage, validated, init, f);
         }
-        self.iter().fold(init, f)
+        fold_fallback(self, init, f)
     }
 
     #[must_use]
-    pub fn fold<B, F>(&self, init: B, f: F) -> B
+    pub fn fold<'a, B, F>(&'a self, init: B, f: F) -> B
     where
-        F: FnMut(B, &S::Elem) -> B,
+        F: FnMut(B, <S::Cursor<'a> as Cursor>::Item) -> B,
     {
-        let slice = self.storage.as_slice();
         if let Some(plan) = self.layout.ordered_plan()
-            && let Some(validated) = validate_plan(slice.len(), self.zero_position, &plan)
+            && let Some(validated) =
+                validate_plan(self.storage.cursor_len(), self.zero_position, &plan)
         {
-            return fold_validated(slice, validated, init, f);
+            return fold_validated(&self.storage, validated, init, f);
         }
-        self.iter().fold(init, f)
+        fold_fallback(self, init, f)
     }
 
     #[must_use]
-    pub const fn map<U, F>(&self, f: F) -> Map<'_, S, L, F>
+    pub const fn map<'a, U, F>(&'a self, f: F) -> Map<'a, S, L, F>
     where
-        F: FnMut(&S::Elem) -> U,
+        F: FnMut(<S::Cursor<'a> as Cursor>::Item) -> U,
     {
         Map::new(self, f)
     }
 
     #[must_use]
-    pub fn collect<C>(&self) -> C
+    pub fn collect<'a, C>(&'a self) -> C
     where
         S::Elem: Clone,
+        <S::Cursor<'a> as Cursor>::Item: Borrow<S::Elem>,
         C: FromArray<S::Elem>,
     {
-        collect_mapped_array(self, Clone::clone)
+        collect_mapped_array(self, |item| item.borrow().clone())
     }
 }
 
-impl<'a, S: RefAccess, L: Layout> IntoIterator for &'a ArrayBase<S, L> {
-    type Item = &'a S::Elem;
+impl<'a, S: CursorStorage, L: Layout> IntoIterator for &'a ArrayBase<S, L> {
+    type Item = <S::Cursor<'a> as Cursor>::Item;
     type IntoIter = OffsetIter<'a, S, L>;
 
     fn into_iter(self) -> Self::IntoIter {
@@ -140,8 +146,8 @@ impl<S: MutAccess, L: Layout> ArrayBase<S, L> {
     #[must_use]
     pub fn get_mut(&mut self, index: &L::Index) -> Option<&mut S::Elem> {
         let offset = self.layout.offset(index)?;
-        let position = self.storage.displace(&self.zero_position, offset)?;
-        self.storage.get_mut(&position)
+        let position = self.storage.displace(self.zero_position, offset)?;
+        self.storage.get_mut(position)
     }
 }
 
@@ -166,10 +172,10 @@ impl<S: Storage, L: Layout> IndexSpace for ArrayBase<S, L> {
     }
 }
 
-fn validate_storage_layout<S: RefAccess, L: Layout>(
+fn validate_storage_layout<S: Storage, L: Layout>(
     storage: &S,
     layout: &L,
-    zero_position: &S::Position,
+    zero_position: usize,
 ) -> Option<()> {
     validate_nonzero_axis_product(layout.shape())?;
 
@@ -185,7 +191,9 @@ fn validate_storage_layout<S: RefAccess, L: Layout>(
 
     for offset in layout.offsets() {
         let position = storage.displace(zero_position, offset)?;
-        storage.get(&position)?;
+        if !storage.contains_position(position) {
+            return None;
+        }
     }
 
     Some(())

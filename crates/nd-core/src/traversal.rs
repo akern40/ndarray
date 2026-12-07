@@ -3,7 +3,7 @@ use core::fmt;
 use core::mem::MaybeUninit;
 
 use nd_layout::{AffineAxis, AffinePlan, AffineTraversal, Layout, Shape};
-use nd_storage::{ContiguousMemory, Storage};
+use nd_storage::{Cursor, CursorStorage, Storage};
 
 use crate::ArrayBase;
 
@@ -15,7 +15,7 @@ pub(crate) struct ValidatedPlan<'a> {
 }
 
 pub(crate) fn validate_axes_bounds(
-    slice_len: usize,
+    storage_len: usize,
     zero_position: usize,
     base_offset: isize,
     axes: &[AffineAxis],
@@ -25,7 +25,7 @@ pub(crate) fn validate_axes_bounds(
     }
 
     let zero_isize = isize::try_from(zero_position).ok()?;
-    let slice_len_isize = isize::try_from(slice_len).ok()?;
+    let storage_len_isize = isize::try_from(storage_len).ok()?;
     let start_isize = zero_isize.checked_add(base_offset)?;
     let mut min_pos = start_isize;
     let mut max_pos = start_isize;
@@ -46,7 +46,7 @@ pub(crate) fn validate_axes_bounds(
         }
     }
 
-    if min_pos < 0 || max_pos >= slice_len_isize {
+    if min_pos < 0 || max_pos >= storage_len_isize {
         return None;
     }
 
@@ -55,13 +55,13 @@ pub(crate) fn validate_axes_bounds(
 }
 
 pub(crate) fn validate_plan(
-    slice_len: usize,
+    storage_len: usize,
     zero_position: usize,
     plan: &AffinePlan,
 ) -> Option<ValidatedPlan<'_>> {
     let axes = plan.axes();
     let (start_pos, total_len) =
-        validate_axes_bounds(slice_len, zero_position, plan.base_offset(), axes)?;
+        validate_axes_bounds(storage_len, zero_position, plan.base_offset(), axes)?;
     Some(ValidatedPlan {
         start_pos,
         total_len,
@@ -69,13 +69,14 @@ pub(crate) fn validate_plan(
     })
 }
 
-fn walk_outer_iter<T, F>(
-    base: *const T,
+fn walk_outer_iter<C, F>(
+    base: C,
     outer: &[AffineAxis],
-    stack: &mut [(*const T, usize)],
+    stack: &mut [(C, usize)],
     visit_inner: &mut F,
 ) where
-    F: FnMut(*const T),
+    C: Cursor,
+    F: FnMut(C),
 {
     let depth = outer.len();
     let Some(top) = stack.get_mut(depth - 1) else {
@@ -85,7 +86,7 @@ fn walk_outer_iter<T, F>(
     let mut level = depth - 1;
 
     loop {
-        let Some(&(ptr, idx)) = stack.get(level) else {
+        let Some(&(cursor, idx)) = stack.get(level) else {
             return;
         };
         let Some(axis) = outer.get(level) else {
@@ -93,20 +94,19 @@ fn walk_outer_iter<T, F>(
         };
 
         if idx < axis.len() {
-            let next_ptr = if idx == 0 {
-                ptr
-            } else {
-                unsafe { ptr.offset(axis.stride()) }
-            };
+            let mut next_cursor = cursor;
+            if idx != 0 {
+                unsafe { next_cursor.advance(axis.stride()) };
+            }
             if let Some(entry) = stack.get_mut(level) {
-                *entry = (next_ptr, idx + 1);
+                *entry = (next_cursor, idx + 1);
             }
             if level == 0 {
-                visit_inner(next_ptr);
+                visit_inner(next_cursor);
             } else {
                 level -= 1;
                 if let Some(child) = stack.get_mut(level) {
-                    *child = (next_ptr, 0);
+                    *child = (next_cursor, 0);
                 }
             }
             continue;
@@ -119,24 +119,25 @@ fn walk_outer_iter<T, F>(
     }
 }
 
-fn walk_outer<T, F>(base: *const T, outer: &[AffineAxis], visit_inner: &mut F)
+fn walk_outer<C, F>(base: C, outer: &[AffineAxis], visit_inner: &mut F)
 where
-    F: FnMut(*const T),
+    C: Cursor,
+    F: FnMut(C),
 {
     match outer {
         [] => visit_inner(base),
         [axis] => {
             let len = axis.len();
             let stride = axis.stride();
-            let mut ptr = base;
+            let mut cursor = base;
             let mut i = 0_usize;
             loop {
-                visit_inner(ptr);
+                visit_inner(cursor);
                 i += 1;
                 if i == len {
                     break;
                 }
-                ptr = unsafe { ptr.offset(stride) };
+                unsafe { cursor.advance(stride) };
             }
         }
         _ => {
@@ -151,14 +152,15 @@ where
     }
 }
 
-pub(crate) fn fold_validated<T, B, F>(
-    slice: &[T],
+pub(crate) fn fold_validated<'a, S, B, F>(
+    storage: &'a S,
     validated: ValidatedPlan<'_>,
     init: B,
     mut f: F,
 ) -> B
 where
-    F: FnMut(B, &T) -> B,
+    S: CursorStorage,
+    F: FnMut(B, <S::Cursor<'a> as Cursor>::Item) -> B,
 {
     if validated.total_len == 0 {
         return init;
@@ -167,45 +169,49 @@ where
         return init;
     };
 
-    let base = unsafe { slice.as_ptr().add(validated.start_pos) };
+    let base = unsafe { storage.cursor_at(validated.start_pos) };
     let inner_len = inner.len();
     let inner_stride = inner.stride();
     let mut acc = Some(init);
 
-    if inner_stride == 1 {
-        walk_outer(base, outer, &mut |ptr| {
-            let run = unsafe { core::slice::from_raw_parts(ptr, inner_len) };
-            if let Some(current) = acc.take() {
-                acc = Some(run.iter().fold(current, &mut f));
-            }
-        });
-    } else {
-        walk_outer(base, outer, &mut |mut ptr| {
-            if let Some(mut current) = acc.take() {
-                let mut i = 0_usize;
-                loop {
-                    let elem = unsafe { &*ptr };
-                    current = f(current, elem);
-                    i += 1;
-                    if i == inner_len {
-                        break;
-                    }
-                    ptr = unsafe { ptr.offset(inner_stride) };
-                }
-                acc = Some(current);
-            }
-        });
-    }
+    walk_outer(base, outer, &mut |cursor| {
+        if let Some(current) = acc.take() {
+            acc = Some(unsafe { cursor.fold_run(inner_len, inner_stride, current, &mut f) });
+        }
+    });
 
     let Some(result) = acc else { unreachable!() };
     result
 }
 
-pub(crate) fn for_each_validated<T, F>(slice: &[T], validated: ValidatedPlan<'_>, mut f: F)
+pub(crate) fn for_each_validated<'a, S, F>(storage: &'a S, validated: ValidatedPlan<'_>, mut f: F)
 where
-    F: FnMut(&T),
+    S: CursorStorage,
+    F: FnMut(<S::Cursor<'a> as Cursor>::Item),
 {
-    fold_validated(slice, validated, (), |(), elem| f(elem));
+    fold_validated(storage, validated, (), |(), elem| f(elem));
+}
+
+pub(crate) fn fold_fallback<'a, S, L, B, F>(array: &'a ArrayBase<S, L>, mut init: B, mut f: F) -> B
+where
+    S: CursorStorage,
+    L: Layout,
+    F: FnMut(B, <S::Cursor<'a> as Cursor>::Item) -> B,
+{
+    let storage = array.storage();
+    let zero_position = array.zero_position();
+    let storage_len = storage.cursor_len();
+
+    for offset in array.layout().offsets() {
+        if let Some(pos) = storage.displace(zero_position, offset)
+            && pos < storage_len
+        {
+            let cursor = unsafe { storage.cursor_at(pos) };
+            let item = unsafe { cursor.read() };
+            init = f(init, item);
+        }
+    }
+    init
 }
 
 pub struct SliceWriter<'a, T> {
@@ -263,15 +269,16 @@ impl<'a, T> SliceWriter<'a, T> {
         true
     }
 
-    fn write_mapped_strided_ptr<U, F>(
+    unsafe fn write_mapped_cursor<C, F>(
         &mut self,
-        mut ptr: *const U,
+        cursor: C,
         len: usize,
         stride: isize,
         mut f: F,
     ) -> bool
     where
-        F: FnMut(&U) -> T,
+        C: Cursor,
+        F: FnMut(C::Item) -> T,
     {
         let Some(end) = self.written.checked_add(len) else {
             return false;
@@ -279,17 +286,17 @@ impl<'a, T> SliceWriter<'a, T> {
         let Some(dst) = self.buf.get_mut(self.written..end) else {
             return false;
         };
-        if let Some((last, head)) = dst.split_last_mut() {
-            for slot in head {
-                let elem = unsafe { &*ptr };
-                slot.write(f(elem));
-                ptr = unsafe { ptr.offset(stride) };
-            }
-            let elem = unsafe { &*ptr };
-            last.write(f(elem));
-        }
-        self.written = end;
-        true
+        let count = unsafe {
+            cursor.fold_run(len, stride, 0_usize, |i, item| {
+                let Some(slot) = dst.get_mut(i) else {
+                    unreachable!();
+                };
+                slot.write(f(item));
+                i + 1
+            })
+        };
+        self.written += count;
+        count == len
     }
 }
 
@@ -317,37 +324,31 @@ impl<T> FromArray<T> for Vec<T> {
     }
 }
 
-pub(crate) fn collect_mapped_array<S, L, U, C, F>(array: &ArrayBase<S, L>, mut f: F) -> C
+pub(crate) fn collect_mapped_array<'a, S, L, U, C, F>(array: &'a ArrayBase<S, L>, mut f: F) -> C
 where
-    S: ContiguousMemory,
+    S: CursorStorage,
     L: AffineTraversal,
     C: FromArray<U>,
-    F: FnMut(&S::Elem) -> U,
+    F: FnMut(<S::Cursor<'a> as Cursor>::Item) -> U,
 {
-    let slice = array.storage().as_slice();
-    let zero_position = *array.zero_position();
+    let storage = array.storage();
+    let zero_position = array.zero_position();
 
     if let Some(plan) = array.layout().ordered_plan()
-        && let Some(validated) = validate_plan(slice.len(), zero_position, &plan)
+        && let Some(validated) = validate_plan(storage.cursor_len(), zero_position, &plan)
     {
         return C::from_exact(validated.total_len, |writer| {
             let Some((inner, outer)) = validated.axes.split_first() else {
                 return;
             };
-            let base = unsafe { slice.as_ptr().add(validated.start_pos) };
+            let base = unsafe { storage.cursor_at(validated.start_pos) };
             let inner_len = inner.len();
             let inner_stride = inner.stride();
 
-            if inner_stride == 1 {
-                walk_outer(base, outer, &mut |ptr| {
-                    let run = unsafe { core::slice::from_raw_parts(ptr, inner_len) };
-                    let _ = writer.write_mapped_slice(run, &mut f);
-                });
-            } else {
-                walk_outer(base, outer, &mut |ptr| {
-                    let _ = writer.write_mapped_strided_ptr(ptr, inner_len, inner_stride, &mut f);
-                });
-            }
+            walk_outer(base, outer, &mut |cursor| {
+                let _ =
+                    unsafe { writer.write_mapped_cursor(cursor, inner_len, inner_stride, &mut f) };
+            });
         });
     }
 
@@ -355,11 +356,11 @@ where
         .layout()
         .shape()
         .size()
-        .unwrap_or_else(|| array.iter().count());
+        .unwrap_or_else(|| array.layout().offsets().count());
     C::from_exact(len, |writer| {
-        for elem in array {
-            let _ = writer.push(f(elem));
-        }
+        fold_fallback(array, (), |(), item| {
+            let _ = writer.push(f(item));
+        });
     })
 }
 
@@ -380,11 +381,11 @@ impl<'a, S: Storage, L: Layout, F> Map<'a, S, L, F> {
     }
 }
 
-impl<S, L, U, F> Map<'_, S, L, F>
+impl<'a, S, L, U, F> Map<'a, S, L, F>
 where
-    S: ContiguousMemory,
+    S: CursorStorage,
     L: AffineTraversal,
-    F: FnMut(&S::Elem) -> U,
+    F: FnMut(<S::Cursor<'a> as Cursor>::Item) -> U,
 {
     #[must_use]
     pub fn collect<C: FromArray<U>>(self) -> C {
@@ -422,7 +423,7 @@ mod kani_proofs {
                 total_len,
                 axes: &axes,
             };
-            let sum = fold_validated(slice, validated, 0_usize, |acc, &x| acc + usize::from(x));
+            let sum = fold_validated(&slice, validated, 0_usize, |acc, &x| acc + usize::from(x));
             let expected_count = if len == 0 { 0 } else { len };
             assert!(sum <= expected_count * 3);
         }
@@ -461,7 +462,7 @@ mod kani_proofs {
                 total_len,
                 axes: &axes,
             };
-            let sum = fold_validated(slice, validated, 0_usize, |acc, &x| acc + usize::from(x));
+            let sum = fold_validated(&slice, validated, 0_usize, |acc, &x| acc + usize::from(x));
             assert!(sum == inner_len * outer_len);
         }
     }
@@ -504,7 +505,7 @@ mod kani_proofs {
                 total_len,
                 axes: &axes,
             };
-            let sum = fold_validated(slice, validated, 0_usize, |acc, &x| acc + usize::from(x));
+            let sum = fold_validated(&slice, validated, 0_usize, |acc, &x| acc + usize::from(x));
             assert!(sum == len0 * len1 * len2);
         }
     }

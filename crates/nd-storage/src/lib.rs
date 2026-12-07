@@ -2,31 +2,28 @@
 
 extern crate alloc;
 
+mod cursor;
+
 use alloc::vec::Vec;
+
+pub use cursor::{Cursor, CursorStorage, PtrCursor};
 
 pub trait Storage {
     type Elem;
-    type Position;
 
-    fn displace(&self, position: &Self::Position, offset: isize) -> Option<Self::Position>;
+    fn displace(&self, position: usize, offset: isize) -> Option<usize>;
+
+    fn contains_position(&self, position: usize) -> bool;
 }
 
-pub trait RefAccess: Storage {
-    fn get(&self, position: &Self::Position) -> Option<&Self::Elem>;
-}
-
-pub trait MutAccess: RefAccess {
-    fn get_mut(&mut self, position: &Self::Position) -> Option<&mut Self::Elem>;
+pub trait MutAccess: Storage {
+    fn get_mut(&mut self, position: usize) -> Option<&mut Self::Elem>;
 }
 
 pub trait IntoElements: Storage + Sized {
     type Elements: Iterator<Item = Self::Elem>;
 
     fn into_elements(self) -> Self::Elements;
-}
-
-pub trait ContiguousMemory: RefAccess<Position = usize> {
-    fn as_slice(&self) -> &[Self::Elem];
 }
 
 fn displace_index(position: usize, offset: isize, len: usize) -> Option<usize> {
@@ -43,76 +40,49 @@ fn displace_index(position: usize, offset: isize, len: usize) -> Option<usize> {
 
 impl<T> Storage for &[T] {
     type Elem = T;
-    type Position = usize;
 
-    fn displace(&self, position: &Self::Position, offset: isize) -> Option<Self::Position> {
-        displace_index(*position, offset, self.len())
+    fn displace(&self, position: usize, offset: isize) -> Option<usize> {
+        displace_index(position, offset, self.len())
     }
-}
 
-impl<T> RefAccess for &[T] {
-    fn get(&self, position: &Self::Position) -> Option<&Self::Elem> {
-        <[T]>::get(self, *position)
-    }
-}
-
-impl<T> ContiguousMemory for &[T] {
-    fn as_slice(&self) -> &[Self::Elem] {
-        self
+    fn contains_position(&self, position: usize) -> bool {
+        position < self.len()
     }
 }
 
 impl<T> Storage for &mut [T] {
     type Elem = T;
-    type Position = usize;
 
-    fn displace(&self, position: &Self::Position, offset: isize) -> Option<Self::Position> {
-        displace_index(*position, offset, self.len())
+    fn displace(&self, position: usize, offset: isize) -> Option<usize> {
+        displace_index(position, offset, self.len())
     }
-}
 
-impl<T> RefAccess for &mut [T] {
-    fn get(&self, position: &Self::Position) -> Option<&Self::Elem> {
-        <[T]>::get(self, *position)
+    fn contains_position(&self, position: usize) -> bool {
+        position < self.len()
     }
 }
 
 impl<T> MutAccess for &mut [T] {
-    fn get_mut(&mut self, position: &Self::Position) -> Option<&mut Self::Elem> {
-        <[T]>::get_mut(self, *position)
-    }
-}
-
-impl<T> ContiguousMemory for &mut [T] {
-    fn as_slice(&self) -> &[Self::Elem] {
-        self
+    fn get_mut(&mut self, position: usize) -> Option<&mut Self::Elem> {
+        <[T]>::get_mut(self, position)
     }
 }
 
 impl<T> Storage for Vec<T> {
     type Elem = T;
-    type Position = usize;
 
-    fn displace(&self, position: &Self::Position, offset: isize) -> Option<Self::Position> {
-        displace_index(*position, offset, self.len())
+    fn displace(&self, position: usize, offset: isize) -> Option<usize> {
+        displace_index(position, offset, self.len())
     }
-}
 
-impl<T> RefAccess for Vec<T> {
-    fn get(&self, position: &Self::Position) -> Option<&Self::Elem> {
-        self.as_slice().get(*position)
+    fn contains_position(&self, position: usize) -> bool {
+        position < self.len()
     }
 }
 
 impl<T> MutAccess for Vec<T> {
-    fn get_mut(&mut self, position: &Self::Position) -> Option<&mut Self::Elem> {
-        self.as_mut_slice().get_mut(*position)
-    }
-}
-
-impl<T> ContiguousMemory for Vec<T> {
-    fn as_slice(&self) -> &[Self::Elem] {
-        self.as_slice()
+    fn get_mut(&mut self, position: usize) -> Option<&mut Self::Elem> {
+        self.as_mut_slice().get_mut(position)
     }
 }
 
