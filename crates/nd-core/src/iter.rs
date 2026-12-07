@@ -27,8 +27,11 @@ impl<S: CursorStorage, L: Layout> fmt::Debug for OffsetIter<'_, S, L> {
     }
 }
 
-impl<'a, S: CursorStorage, L: Layout + 'a> Iterator for OffsetIter<'a, S, L> {
-    type Item = <S::Cursor<'a> as Cursor>::Item;
+impl<'a, S: CursorStorage, L: Layout + 'a> Iterator for OffsetIter<'a, S, L>
+where
+    S::Cursor: 'a,
+{
+    type Item = <S::Cursor as Cursor>::Item<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
         let offset = self.offsets.next()?;

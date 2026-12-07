@@ -1,7 +1,6 @@
 #![no_std]
 
 use core::fmt;
-use core::marker::PhantomData;
 use core::ptr::NonNull;
 
 use nd_storage::{Cursor, CursorStorage, Storage};
@@ -88,14 +87,17 @@ impl<'a, W: BitWord> BitSlice<'a, W> {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct BitCursor<'a, W: BitWord = usize> {
+pub struct BitCursor<W: BitWord = usize> {
     words: NonNull<W>,
     bit_index: usize,
-    _marker: PhantomData<&'a [W]>,
 }
 
-impl<W: BitWord> Cursor for BitCursor<'_, W> {
-    type Item = bool;
+impl<W: BitWord> Cursor for BitCursor<W> {
+    type Elem = bool;
+    type Item<'a>
+        = bool
+    where
+        Self: 'a;
 
     #[inline]
     unsafe fn advance(&mut self, stride: isize) {
@@ -103,7 +105,10 @@ impl<W: BitWord> Cursor for BitCursor<'_, W> {
     }
 
     #[inline]
-    unsafe fn read(&self) -> bool {
+    unsafe fn read<'a>(&self) -> bool
+    where
+        Self: 'a,
+    {
         let word_idx = self.bit_index / W::BITS;
         let bit_in_word = self.bit_index % W::BITS;
         let word_ptr = unsafe { self.words.add(word_idx) };
@@ -139,10 +144,7 @@ impl<W: BitWord> Storage for BitSlice<'_, W> {
 }
 
 unsafe impl<W: BitWord> CursorStorage for BitSlice<'_, W> {
-    type Cursor<'a>
-        = BitCursor<'a, W>
-    where
-        Self: 'a;
+    type Cursor = BitCursor<W>;
 
     #[inline]
     fn cursor_len(&self) -> usize {
@@ -150,11 +152,10 @@ unsafe impl<W: BitWord> CursorStorage for BitSlice<'_, W> {
     }
 
     #[inline]
-    unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor<'_> {
+    unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor {
         BitCursor {
             words: NonNull::from(self.words).cast::<W>(),
             bit_index: self.bit_offset + pos,
-            _marker: PhantomData,
         }
     }
 }
