@@ -126,16 +126,15 @@ fn displace_index(position: usize, offset: isize, len: usize) -> Option<usize> {
 
 impl<W: BitWord> Storage for BitSlice<'_, W> {
     type Elem = bool;
-    type Position = usize;
 
     #[inline]
-    fn displace(&self, position: &Self::Position, offset: isize) -> Option<Self::Position> {
-        displace_index(*position, offset, self.bit_len)
+    fn displace(&self, position: usize, offset: isize) -> Option<usize> {
+        displace_index(position, offset, self.bit_len)
     }
 
     #[inline]
-    fn contains_position(&self, position: &Self::Position) -> bool {
-        *position < self.bit_len
+    fn contains_position(&self, position: usize) -> bool {
+        position < self.bit_len
     }
 }
 
