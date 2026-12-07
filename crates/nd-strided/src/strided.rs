@@ -30,33 +30,41 @@ pub trait Strided: Layout {
 fn fold_fixed_ordered_runs<const N: usize, B, F>(
     dims: &[usize; N],
     strides: &[isize; N],
+    contiguous_len: Option<usize>,
     mut init: B,
     mut f: F,
 ) -> B
 where
     F: FnMut(B, isize, usize, isize) -> B,
 {
-    if N == 0 {
-        return f(init, 0, 1, 1);
-    }
-    for &d in dims {
-        if d == 0 {
+    let (inner_len, inner_stride, single_run) = if let Some(len) = contiguous_len {
+        if len == 0 {
             return init;
         }
-    }
-    let Some(&inner_len) = dims.last() else {
-        return init;
+        (len, 1_isize, true)
+    } else if N == 0 {
+        (1_usize, 1_isize, true)
+    } else {
+        for &d in dims {
+            if d == 0 {
+                return init;
+            }
+        }
+        let Some(&inner_len) = dims.last() else {
+            return init;
+        };
+        let Some(&inner_stride) = strides.last() else {
+            return init;
+        };
+        (inner_len, inner_stride, N == 1)
     };
-    let Some(&inner_stride) = strides.last() else {
-        return init;
-    };
-    if N == 1 {
-        return f(init, 0, inner_len, inner_stride);
-    }
     let mut coords = [0_usize; N];
     let mut offset = 0_isize;
     loop {
         init = f(init, offset, inner_len, inner_stride);
+        if single_run {
+            break;
+        }
         let mut axis = N - 1;
         let mut advanced = false;
         while axis > 0 {
@@ -88,58 +96,66 @@ where
 fn fold_fixed_unordered_runs<const N: usize, B, F>(
     dims: &[usize; N],
     strides: &[isize; N],
+    contiguous_len: Option<usize>,
     mut init: B,
     mut f: F,
 ) -> B
 where
     F: FnMut(B, isize, usize, isize) -> B,
 {
-    if N == 0 {
-        return f(init, 0, 1, 1);
-    }
-    for &d in dims {
-        if d == 0 {
-            return init;
-        }
-    }
-    let mut min_axis = N - 1;
-    let mut min_abs = strides
-        .get(min_axis)
-        .map_or(usize::MAX, |s| s.unsigned_abs());
-    for (idx, (&d, &s)) in dims.iter().zip(strides.iter()).enumerate() {
-        if d > 1 && s.unsigned_abs() < min_abs {
-            min_abs = s.unsigned_abs();
-            min_axis = idx;
-        }
-    }
     let mut ordered_dims = *dims;
     let mut ordered_strides = *strides;
-    ordered_dims.swap(min_axis, N - 1);
-    ordered_strides.swap(min_axis, N - 1);
-
-    let Some(&inner_len) = ordered_dims.last() else {
-        return init;
-    };
-    let Some(&raw_inner_stride) = ordered_strides.last() else {
-        return init;
-    };
-    let (base_start, inner_stride) = if raw_inner_stride < 0
-        && inner_len > 1
-        && let Some(neg) = raw_inner_stride.checked_neg()
-        && let Ok(span) = isize::try_from(inner_len - 1)
-        && let Some(start) = span.checked_mul(raw_inner_stride)
-    {
-        (start, neg)
+    let (base_start, inner_len, inner_stride, single_run) = if let Some(len) = contiguous_len {
+        if len == 0 {
+            return init;
+        }
+        (0_isize, len, 1_isize, true)
+    } else if N == 0 {
+        (0_isize, 1_usize, 1_isize, true)
     } else {
-        (0_isize, raw_inner_stride)
+        for &d in dims {
+            if d == 0 {
+                return init;
+            }
+        }
+        let mut min_axis = N - 1;
+        let mut min_abs = strides
+            .get(min_axis)
+            .map_or(usize::MAX, |s| s.unsigned_abs());
+        for (idx, (&d, &s)) in dims.iter().zip(strides.iter()).enumerate() {
+            if d > 1 && s.unsigned_abs() < min_abs {
+                min_abs = s.unsigned_abs();
+                min_axis = idx;
+            }
+        }
+        ordered_dims.swap(min_axis, N - 1);
+        ordered_strides.swap(min_axis, N - 1);
+
+        let Some(&inner_len) = ordered_dims.last() else {
+            return init;
+        };
+        let Some(&raw_inner_stride) = ordered_strides.last() else {
+            return init;
+        };
+        let (base_start, inner_stride) = if raw_inner_stride < 0
+            && inner_len > 1
+            && let Some(neg) = raw_inner_stride.checked_neg()
+            && let Ok(span) = isize::try_from(inner_len - 1)
+            && let Some(start) = span.checked_mul(raw_inner_stride)
+        {
+            (start, neg)
+        } else {
+            (0_isize, raw_inner_stride)
+        };
+        (base_start, inner_len, inner_stride, N == 1)
     };
-    if N == 1 {
-        return f(init, base_start, inner_len, inner_stride);
-    }
     let mut coords = [0_usize; N];
     let mut offset = base_start;
     loop {
         init = f(init, offset, inner_len, inner_stride);
+        if single_run {
+            break;
+        }
         let mut axis = N - 1;
         let mut advanced = false;
         while axis > 0 {
@@ -213,6 +229,7 @@ unsafe impl<const N: usize> ExactChunks for StridedLayoutN<N> {
     type Outer = Self;
     type Chunk = Self;
 
+    #[inline]
     fn exact_chunks_plan(&self, chunk_shape: &Self::Shape) -> Option<TilePlan<Self, Self>> {
         let mut outer_shape = [0_usize; N];
         let mut outer_strides = [0_isize; N];
@@ -240,11 +257,12 @@ unsafe impl<const N: usize> ExactChunks for StridedLayoutN<N> {
             }
         }
         let outer = Self::try_new(ShapeN::new(outer_shape), StridesN::new(outer_strides))?;
-        let inner = if any_empty {
-            *self
+        let inner_strides = if any_empty {
+            StridesN::new([0_isize; N])
         } else {
-            Self::try_new(*chunk_shape, self.strides)?
+            self.strides
         };
+        let inner = Self::try_new(*chunk_shape, inner_strides)?;
         Some(TilePlan::new(outer, inner))
     }
 }
@@ -296,6 +314,7 @@ unsafe impl<const N: usize> Windows for StridedLayoutN<N> {
     type Outer = Self;
     type Window = Self;
 
+    #[inline]
     fn windows_plan(&self, window_shape: &Self::Shape) -> Option<TilePlan<Self, Self>> {
         let mut outer_shape = [0_usize; N];
         let mut any_empty = false;
@@ -317,11 +336,12 @@ unsafe impl<const N: usize> Windows for StridedLayoutN<N> {
             }
         }
         let outer = Self::try_new(ShapeN::new(outer_shape), self.strides)?;
-        let inner = if any_empty {
-            *self
+        let inner_strides = if any_empty {
+            StridesN::new([0_isize; N])
         } else {
-            Self::try_new(*window_shape, self.strides)?
+            self.strides
         };
+        let inner = Self::try_new(*window_shape, inner_strides)?;
         Some(TilePlan::new(outer, inner))
     }
 }
@@ -431,6 +451,7 @@ where
     Sh: Shape,
     St: Strides<NDim = Sh::NDim>,
 {
+    #[inline]
     #[must_use]
     pub fn try_new(shape: Sh, strides: St) -> Option<Self> {
         if shape.ndim() != strides.ndim() {
@@ -1105,31 +1126,31 @@ unsafe impl<const N: usize> Layout for StridedLayoutN<N> {
     }
 
     #[inline]
-    fn fold_ordered_runs<B, F>(&self, init: B, mut f: F) -> B
+    fn fold_ordered_runs<B, F>(&self, init: B, f: F) -> B
     where
         F: FnMut(B, isize, usize, isize) -> B,
     {
-        if let Some(len) = self.forward_contiguous_len() {
-            if len == 0 {
-                return init;
-            }
-            return f(init, 0, len, 1);
-        }
-        fold_fixed_ordered_runs(self.shape.as_array(), self.strides.as_array(), init, f)
+        fold_fixed_ordered_runs(
+            self.shape.as_array(),
+            self.strides.as_array(),
+            self.forward_contiguous_len(),
+            init,
+            f,
+        )
     }
 
     #[inline]
-    fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> B
+    fn fold_unordered_runs<B, F>(&self, init: B, f: F) -> B
     where
         F: FnMut(B, isize, usize, isize) -> B,
     {
-        if let Some(len) = self.forward_contiguous_len() {
-            if len == 0 {
-                return init;
-            }
-            return f(init, 0, len, 1);
-        }
-        fold_fixed_unordered_runs(self.shape.as_array(), self.strides.as_array(), init, f)
+        fold_fixed_unordered_runs(
+            self.shape.as_array(),
+            self.strides.as_array(),
+            self.forward_contiguous_len(),
+            init,
+            f,
+        )
     }
 }
 
@@ -2528,12 +2549,12 @@ mod proofs {
         };
         let outer = *plan.outer();
         let inner = *plan.inner();
-        if layout.is_unique() {
-            assert!(inner.is_unique());
-        }
         let n0 = d0 / c0;
         let n1 = d1 / c1;
         if n0 > 0 && n1 > 0 {
+            if layout.is_unique() {
+                assert!(inner.is_unique());
+            }
             let b0: usize = kani::any();
             let b1: usize = kani::any();
             let i0: usize = kani::any();
@@ -2607,10 +2628,10 @@ mod proofs {
         };
         let outer = *plan.outer();
         let inner = *plan.inner();
-        if layout.is_unique() {
-            assert!(inner.is_unique());
-        }
         if d0 >= w0 && d1 >= w1 {
+            if layout.is_unique() {
+                assert!(inner.is_unique());
+            }
             let b0: usize = kani::any();
             let b1: usize = kani::any();
             let i0: usize = kani::any();
