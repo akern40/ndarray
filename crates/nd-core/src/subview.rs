@@ -51,7 +51,10 @@ impl<C: Cursor, L: IndexAxis> fmt::Debug for AxisIter<'_, C, L> {
     }
 }
 
-impl<'a, C: Cursor, L: IndexAxis + Clone> Iterator for AxisIter<'a, C, L> {
+impl<'a, C: Cursor, L: IndexAxis + Clone> Iterator for AxisIter<'a, C, L>
+where
+    L::Indexed: Clone,
+{
     type Item = ArrayView<'a, C, L::Indexed>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -75,6 +78,25 @@ impl<'a, C: Cursor, L: IndexAxis + Clone> Iterator for AxisIter<'a, C, L> {
     where
         F: FnMut(B, Self::Item) -> B,
     {
+        if self.front >= self.back {
+            return init;
+        }
+        if let Some((sub_layout, stride)) = self.layout.axis_uniform_step(self.axis)
+            && let Ok(start_idx) = isize::try_from(self.front)
+            && let Some(start_offset) = start_idx.checked_mul(stride)
+        {
+            let mut cursor = self.cursor;
+            unsafe { cursor.advance(start_offset) };
+            let count = self.back - self.front;
+            for i in 0..count {
+                let view = unsafe { ArrayView::from_raw_parts(cursor, sub_layout.clone()) };
+                init = f(init, view);
+                if i + 1 < count {
+                    unsafe { cursor.advance(stride) };
+                }
+            }
+            return init;
+        }
         for index in self.front..self.back {
             let Some((sub_layout, offset)) = self.layout.clone().index_axis(self.axis, index)
             else {
@@ -89,7 +111,10 @@ impl<'a, C: Cursor, L: IndexAxis + Clone> Iterator for AxisIter<'a, C, L> {
     }
 }
 
-impl<C: Cursor, L: IndexAxis + Clone> DoubleEndedIterator for AxisIter<'_, C, L> {
+impl<C: Cursor, L: IndexAxis + Clone> DoubleEndedIterator for AxisIter<'_, C, L>
+where
+    L::Indexed: Clone,
+{
     fn next_back(&mut self) -> Option<Self::Item> {
         if self.front >= self.back {
             return None;
@@ -102,9 +127,12 @@ impl<C: Cursor, L: IndexAxis + Clone> DoubleEndedIterator for AxisIter<'_, C, L>
     }
 }
 
-impl<C: Cursor, L: IndexAxis + Clone> ExactSizeIterator for AxisIter<'_, C, L> {}
+impl<C: Cursor, L: IndexAxis + Clone> ExactSizeIterator for AxisIter<'_, C, L> where
+    L::Indexed: Clone
+{
+}
 
-impl<C: Cursor, L: IndexAxis + Clone> FusedIterator for AxisIter<'_, C, L> {}
+impl<C: Cursor, L: IndexAxis + Clone> FusedIterator for AxisIter<'_, C, L> where L::Indexed: Clone {}
 
 pub struct AxisIterMut<'a, C: CursorMut, L: IndexAxis> {
     cursor: C,
@@ -157,7 +185,10 @@ impl<C: CursorMut, L: IndexAxis> fmt::Debug for AxisIterMut<'_, C, L> {
     }
 }
 
-impl<'a, C: CursorMut, L: IndexAxis + Clone> Iterator for AxisIterMut<'a, C, L> {
+impl<'a, C: CursorMut, L: IndexAxis + Clone> Iterator for AxisIterMut<'a, C, L>
+where
+    L::Indexed: Clone,
+{
     type Item = ArrayViewMut<'a, C, L::Indexed>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -181,6 +212,25 @@ impl<'a, C: CursorMut, L: IndexAxis + Clone> Iterator for AxisIterMut<'a, C, L> 
     where
         F: FnMut(B, Self::Item) -> B,
     {
+        if self.front >= self.back {
+            return init;
+        }
+        if let Some((sub_layout, stride)) = self.layout.axis_uniform_step(self.axis)
+            && let Ok(start_idx) = isize::try_from(self.front)
+            && let Some(start_offset) = start_idx.checked_mul(stride)
+        {
+            let mut cursor = self.cursor;
+            unsafe { cursor.advance(start_offset) };
+            let count = self.back - self.front;
+            for i in 0..count {
+                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, sub_layout.clone()) };
+                init = f(init, view);
+                if i + 1 < count {
+                    unsafe { cursor.advance(stride) };
+                }
+            }
+            return init;
+        }
         for index in self.front..self.back {
             let Some((sub_layout, offset)) = self.layout.clone().index_axis(self.axis, index)
             else {
@@ -195,7 +245,10 @@ impl<'a, C: CursorMut, L: IndexAxis + Clone> Iterator for AxisIterMut<'a, C, L> 
     }
 }
 
-impl<C: CursorMut, L: IndexAxis + Clone> DoubleEndedIterator for AxisIterMut<'_, C, L> {
+impl<C: CursorMut, L: IndexAxis + Clone> DoubleEndedIterator for AxisIterMut<'_, C, L>
+where
+    L::Indexed: Clone,
+{
     fn next_back(&mut self) -> Option<Self::Item> {
         if self.front >= self.back {
             return None;
@@ -208,9 +261,15 @@ impl<C: CursorMut, L: IndexAxis + Clone> DoubleEndedIterator for AxisIterMut<'_,
     }
 }
 
-impl<C: CursorMut, L: IndexAxis + Clone> ExactSizeIterator for AxisIterMut<'_, C, L> {}
+impl<C: CursorMut, L: IndexAxis + Clone> ExactSizeIterator for AxisIterMut<'_, C, L> where
+    L::Indexed: Clone
+{
+}
 
-impl<C: CursorMut, L: IndexAxis + Clone> FusedIterator for AxisIterMut<'_, C, L> {}
+impl<C: CursorMut, L: IndexAxis + Clone> FusedIterator for AxisIterMut<'_, C, L> where
+    L::Indexed: Clone
+{
+}
 
 pub struct TileIter<'a, C: Cursor, SubL: Layout> {
     cursor: C,
@@ -278,12 +337,19 @@ impl<'a, C: Cursor, SubL: Layout + Clone> Iterator for TileIter<'a, C, SubL> {
     {
         let base = self.cursor;
         let inner = self.inner;
-        self.offsets.fold(init, |acc, offset| {
-            let mut cursor = base;
-            unsafe { cursor.advance(offset) };
-            let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
-            f(acc, view)
-        })
+        self.offsets
+            .fold_runs(init, |mut acc, start_offset, run_len, stride| {
+                let mut cursor = base;
+                unsafe { cursor.advance(start_offset) };
+                for i in 0..run_len {
+                    let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
+                    acc = f(acc, view);
+                    if i + 1 < run_len {
+                        unsafe { cursor.advance(stride) };
+                    }
+                }
+                acc
+            })
     }
 }
 
@@ -355,12 +421,19 @@ impl<'a, C: CursorMut, SubL: Layout + Clone> Iterator for TileIterMut<'a, C, Sub
     {
         let base = self.cursor;
         let inner = self.inner;
-        self.offsets.fold(init, |acc, offset| {
-            let mut cursor = base;
-            unsafe { cursor.advance(offset) };
-            let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
-            f(acc, view)
-        })
+        self.offsets
+            .fold_runs(init, |mut acc, start_offset, run_len, stride| {
+                let mut cursor = base;
+                unsafe { cursor.advance(start_offset) };
+                for i in 0..run_len {
+                    let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
+                    acc = f(acc, view);
+                    if i + 1 < run_len {
+                        unsafe { cursor.advance(stride) };
+                    }
+                }
+                acc
+            })
     }
 }
 
