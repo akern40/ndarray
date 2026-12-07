@@ -1,0 +1,21 @@
+[package]
+name = "nd-cow"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+nd-core = { path = "../nd-core" }
+nd-layout = { path = "../nd-layout" }
+nd-owned = { path = "../nd-owned" }
+nd-storage = { path = "../nd-storage" }
+nd-strided = { path = "../nd-strided", features = ["alloc"] }
+
+[dev-dependencies]
+hegeltest.workspace = true
+
+[lints]
+workspace = true

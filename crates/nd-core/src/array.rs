@@ -341,6 +341,12 @@ impl<'a, C: Cursor, L: Layout> ArrayView<'a, C, L> {
             _marker: PhantomData,
         }
     }
+
+    #[inline]
+    #[must_use]
+    pub fn into_parts(self) -> (C, L) {
+        (self.parts.cursor, self.parts.layout)
+    }
 }
 
 impl<'a, T, L: Layout> ArrayView<'a, PtrCursor<T>, L> {
@@ -553,6 +559,15 @@ impl<O: StableStorage, L: Layout> Array<O, L> {
     #[must_use]
     pub const fn owner(&self) -> &O {
         &self.owner
+    }
+
+    #[inline]
+    #[must_use]
+    pub unsafe fn from_raw_parts(parts: RawArrayParts<O::Cursor, L>, owner: O) -> Self {
+        Self {
+            parts: parts.0,
+            owner,
+        }
     }
 
     #[inline]
