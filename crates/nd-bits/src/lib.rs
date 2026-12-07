@@ -4,7 +4,7 @@ use core::fmt;
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 
-use nd_storage::{CursorStorage, RawCursor, Storage};
+use nd_storage::{Cursor, CursorStorage, Storage};
 
 pub trait BitWord: Copy + Eq + fmt::Debug {
     const BITS: usize;
@@ -94,7 +94,7 @@ pub struct BitCursor<'a, W: BitWord = usize> {
     _marker: PhantomData<&'a [W]>,
 }
 
-impl<W: BitWord> RawCursor for BitCursor<'_, W> {
+impl<W: BitWord> Cursor for BitCursor<'_, W> {
     type Item = bool;
 
     #[inline]
