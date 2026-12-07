@@ -458,3 +458,179 @@ fn axis_windows_and_step_fold_match_iter(tc: TestCase) {
     };
     assert_eq!(via_iter.len(), expected_count);
 }
+
+#[test]
+fn indexed_adapter_works_on_iter_iter_mut_and_tile_iters() {
+    use nd_layout::ShapeDyn;
+    use nd_strided::StridedLayoutDyn;
+
+    let data: Vec<i32> = (0..12).collect();
+    let layout = StridedLayoutN::contiguous(ShapeN::new([3, 4]), Order::RowMajor).unwrap();
+    let view = ArrayView::try_from_slice(&data, layout, 0).unwrap();
+
+    let via_next: Vec<([usize; 2], i32)> = view
+        .iter()
+        .indexed()
+        .unwrap()
+        .map(|(idx, &v)| (idx, v))
+        .collect();
+    let via_fold = view
+        .iter()
+        .indexed()
+        .unwrap()
+        .fold(Vec::new(), |mut acc, (idx, &v)| {
+            acc.push((idx, v));
+            acc
+        });
+    assert_eq!(via_next, via_fold);
+    for (idx, v) in &via_next {
+        assert_eq!(view.get(idx), Some(v));
+    }
+
+    let mut started_iter = view.iter();
+    let _ = started_iter.next();
+    assert!(started_iter.indexed().is_none());
+
+    let win_indexed: Vec<([usize; 2], i32)> = view
+        .windows(&ShapeN::new([2, 2]))
+        .unwrap()
+        .indexed()
+        .unwrap()
+        .map(|(idx, w)| (idx, *w.get(&[0, 0]).unwrap()))
+        .collect();
+    assert_eq!(
+        win_indexed,
+        vec![
+            ([0, 0], 0),
+            ([0, 1], 1),
+            ([0, 2], 2),
+            ([1, 0], 4),
+            ([1, 1], 5),
+            ([1, 2], 6),
+        ]
+    );
+
+    let lane_indexed: Vec<([usize; 1], Vec<i32>)> = view
+        .axis(1)
+        .unwrap()
+        .lanes()
+        .unwrap()
+        .indexed()
+        .unwrap()
+        .map(|(idx, lane)| (idx, lane.iter().copied().collect()))
+        .collect();
+    assert_eq!(
+        lane_indexed,
+        vec![
+            ([0], vec![0, 1, 2, 3]),
+            ([1], vec![4, 5, 6, 7]),
+            ([2], vec![8, 9, 10, 11]),
+        ]
+    );
+
+    let axis_win_indexed: Vec<([usize; 1], i32)> = view
+        .axis(0)
+        .unwrap()
+        .windows(2)
+        .unwrap()
+        .indexed()
+        .unwrap()
+        .map(|(idx, w)| (idx, *w.get(&[0, 0]).unwrap()))
+        .collect();
+    assert_eq!(axis_win_indexed, vec![([0], 0), ([1], 4)]);
+
+    let mut started_tiles = view.windows(&ShapeN::new([2, 2])).unwrap();
+    let _ = started_tiles.next();
+    assert!(started_tiles.indexed().is_none());
+
+    let dyn_layout =
+        StridedLayoutDyn::contiguous(ShapeDyn::from(vec![3, 4]), Order::RowMajor).unwrap();
+    let dyn_view = ArrayView::try_from_slice(&data, dyn_layout, 0).unwrap();
+    let dyn_indexed: Vec<(Vec<usize>, i32)> = dyn_view
+        .iter()
+        .indexed()
+        .unwrap()
+        .map(|(idx, &v)| (idx, v))
+        .collect();
+    assert_eq!(dyn_indexed.len(), 12);
+    assert_eq!(dyn_indexed[5], (vec![1, 1], 5));
+}
+
+#[test]
+fn indexed_adapter_works_on_mut_iter_and_mut_tile_iters() {
+    let mut data: Vec<i32> = (0..12).collect();
+    let layout = StridedLayoutN::contiguous(ShapeN::new([3, 4]), Order::RowMajor).unwrap();
+    let mut view_mut = ArrayViewMut::try_from_slice(&mut data, layout, 0).unwrap();
+    view_mut
+        .try_iter_mut()
+        .unwrap()
+        .indexed()
+        .unwrap()
+        .for_each(|([r, c], cell)| {
+            *cell = i32::try_from(r * 100 + c).unwrap_or(0);
+        });
+    assert_eq!(view_mut.get(&[0, 0]), Some(&0));
+    assert_eq!(view_mut.get(&[1, 1]), Some(&101));
+    assert_eq!(view_mut.get(&[2, 3]), Some(&203));
+
+    view_mut
+        .axis_mut(1)
+        .unwrap()
+        .lanes()
+        .unwrap()
+        .indexed()
+        .unwrap()
+        .for_each(|([row], mut lane)| {
+            if let Some(first) = lane.get_mut(&[0]) {
+                *first += i32::try_from(row * 1000).unwrap_or(0);
+            }
+        });
+    assert_eq!(data[0], 0);
+    assert_eq!(data[4], 1100);
+    assert_eq!(data[8], 2200);
+}
+
+#[hegel::test]
+fn indexed_iter_and_windows_match_direct_coords(tc: TestCase) {
+    let d0: usize = tc.draw(gs::integers().min_value(1).max_value(4));
+    let d1: usize = tc.draw(gs::integers().min_value(1).max_value(4));
+    let col_major: bool = tc.draw(gs::booleans());
+    let invert_0: bool = tc.draw(gs::booleans());
+
+    let order = if col_major {
+        Order::ColMajor
+    } else {
+        Order::RowMajor
+    };
+    let mut layout = StridedLayoutN::contiguous(ShapeN::new([d0, d1]), order).unwrap();
+    let mut origin = 0_usize;
+    if invert_0 {
+        let (inv, delta) = layout.invert_axis(0).unwrap();
+        layout = inv;
+        origin = origin.checked_add_signed(delta).unwrap();
+    }
+    let data: Vec<i32> = (0..(d0 * d1))
+        .map(|i| i32::try_from(i).unwrap_or(0))
+        .collect();
+    let view = ArrayView::try_from_slice(&data, layout, origin).unwrap();
+
+    let via_next: Vec<([usize; 2], i32)> = view
+        .iter()
+        .indexed()
+        .unwrap()
+        .map(|(idx, &v)| (idx, v))
+        .collect();
+    let via_fold = view
+        .iter()
+        .indexed()
+        .unwrap()
+        .fold(Vec::new(), |mut acc, (idx, &v)| {
+            acc.push((idx, v));
+            acc
+        });
+    assert_eq!(via_next, via_fold);
+    assert_eq!(via_next.len(), d0 * d1);
+    for (idx, v) in via_next {
+        assert_eq!(view.get(&idx), Some(&v));
+    }
+}

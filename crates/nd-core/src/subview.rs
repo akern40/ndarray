@@ -4,11 +4,11 @@ use core::marker::PhantomData;
 use core::mem;
 
 use nd_layout::{
-    AxisChunkPlan, AxisChunks, AxisWindows, IndexAxis, Lanes, Layout, Shape, StepAxis,
+    AxisChunkPlan, AxisChunks, AxisWindows, IndexAxis, Indices, Lanes, Layout, Shape, StepAxis,
 };
 use nd_storage::{Cursor, CursorMut};
 
-use crate::{ArrayRef, ArrayView, ArrayViewMut};
+use crate::{ArrayRef, ArrayView, ArrayViewMut, Indexed};
 
 enum TileState<OuterL: Layout> {
     Fresh(OuterL),
@@ -591,6 +591,62 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> TileIter<'a, C, OuterL, Inne
         let (cursor, outer) = unsafe { step_tile_outer(self.cursor, self.outer, steps) }?;
         Some(Self::new(cursor, outer, self.inner))
     }
+
+    #[inline]
+    #[must_use]
+    pub fn shape(&self) -> Option<&OuterL::Shape> {
+        match &self.outer {
+            TileState::Fresh(outer) => Some(outer.shape()),
+            TileState::Iterating(_) | TileState::Done => None,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn axis_stride(&self, axis: usize) -> Option<isize> {
+        match &self.outer {
+            TileState::Fresh(outer) => outer.axis_stride(axis),
+            TileState::Iterating(_) | TileState::Done => None,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_unique(&self) -> bool {
+        match &self.outer {
+            TileState::Fresh(outer) => outer.is_unique(),
+            TileState::Iterating(_) | TileState::Done => false,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn into_raw_parts(self) -> Option<(C, OuterL, InnerL)> {
+        let TileState::Fresh(outer) = self.outer else {
+            return None;
+        };
+        Some((self.cursor, outer, self.inner))
+    }
+
+    #[inline]
+    #[must_use]
+    pub unsafe fn from_raw_parts(cursor: C, outer: OuterL, inner: InnerL) -> Self {
+        Self::new(cursor, outer, inner)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn indexed(self) -> Option<Indexed<Self, OuterL::Shape>>
+    where
+        OuterL::Shape: Clone,
+        Indices<OuterL::Shape>: From<OuterL::Shape> + Iterator,
+    {
+        let TileState::Fresh(ref outer) = self.outer else {
+            return None;
+        };
+        let indices = Indices::from(outer.shape().clone());
+        Some(Indexed::new(self, indices))
+    }
 }
 
 impl<C: Cursor, OuterL: Layout, InnerL: Layout> fmt::Debug for TileIter<'_, C, OuterL, InnerL> {
@@ -726,6 +782,62 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TileIterMut<'a, C, OuterL
     {
         let (cursor, outer) = unsafe { step_tile_outer(self.cursor, self.outer, steps) }?;
         Some(unsafe { Self::new(cursor, outer, self.inner) })
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn shape(&self) -> Option<&OuterL::Shape> {
+        match &self.outer {
+            TileState::Fresh(outer) => Some(outer.shape()),
+            TileState::Iterating(_) | TileState::Done => None,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn axis_stride(&self, axis: usize) -> Option<isize> {
+        match &self.outer {
+            TileState::Fresh(outer) => outer.axis_stride(axis),
+            TileState::Iterating(_) | TileState::Done => None,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_unique(&self) -> bool {
+        match &self.outer {
+            TileState::Fresh(outer) => outer.is_unique(),
+            TileState::Iterating(_) | TileState::Done => false,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn into_raw_parts(self) -> Option<(C, OuterL, InnerL)> {
+        let TileState::Fresh(outer) = self.outer else {
+            return None;
+        };
+        Some((self.cursor, outer, self.inner))
+    }
+
+    #[inline]
+    #[must_use]
+    pub unsafe fn from_raw_parts(cursor: C, outer: OuterL, inner: InnerL) -> Self {
+        unsafe { Self::new(cursor, outer, inner) }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn indexed(self) -> Option<Indexed<Self, OuterL::Shape>>
+    where
+        OuterL::Shape: Clone,
+        Indices<OuterL::Shape>: From<OuterL::Shape> + Iterator,
+    {
+        let TileState::Fresh(ref outer) = self.outer else {
+            return None;
+        };
+        let indices = Indices::from(outer.shape().clone());
+        Some(Indexed::new(self, indices))
     }
 }
 

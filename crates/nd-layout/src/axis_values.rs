@@ -21,6 +21,10 @@ impl<T, const N: usize> AxisValuesN<T, N> {
         &self.values
     }
 
+    pub(crate) const fn as_mut_slice(&mut self) -> &mut [T] {
+        &mut self.values
+    }
+
     #[must_use]
     pub const fn into_array(self) -> [T; N]
     where
