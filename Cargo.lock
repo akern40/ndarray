@@ -462,6 +462,7 @@ dependencies = [
  "nd-owned",
  "nd-storage",
  "nd-strided",
+ "ndarray",
 ]
 
 [[package]]

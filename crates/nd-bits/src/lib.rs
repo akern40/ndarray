@@ -152,6 +152,11 @@ unsafe impl<W: BitWord> CursorStorage for BitSlice<'_, W> {
     }
 
     #[inline]
+    fn is_dense(&self) -> bool {
+        true
+    }
+
+    #[inline]
     unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor {
         BitCursor {
             words: NonNull::from(self.words).cast::<W>(),
