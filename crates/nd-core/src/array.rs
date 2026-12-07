@@ -11,7 +11,6 @@ use nd_storage::{Cursor, CursorMut, CursorStorage, CursorStorageMut, PtrCursor, 
 use crate::traversal::{collect_mapped_array, fold_fallback, fold_plan, for_each_plan};
 use crate::{FromArray, Map, OffsetIter};
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 struct ArrayParts<C: Cursor, L: Layout, Tail: ?Sized> {
     cursor: C,
