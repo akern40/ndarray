@@ -63,6 +63,10 @@ where
         )?;
         Some(LanePlan::new(outer, lane))
     }
+
+    fn axis_stride(&self, axis: usize) -> Option<isize> {
+        self.strides.axis_stride(axis)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
