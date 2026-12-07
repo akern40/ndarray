@@ -11,7 +11,7 @@ use nd_layout::{
 };
 use nd_storage::{Cursor, CursorMut, CursorStorage, CursorStorageMut, PtrCursor, StableStorage};
 
-use crate::traversal::{collect_mapped_array, fold_fallback, for_each_plan};
+use crate::traversal::collect_mapped_array;
 use crate::{
     AxisChunksIter, AxisChunksIterMut, AxisIter, AxisIterMut, FromArray, Map, OffsetIter,
     OffsetIterMut, TileIter, TileIterMut, WindowsMut,
@@ -187,6 +187,71 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
     pub fn iter(&self) -> OffsetIter<'_, C, L> {
         OffsetIter::new(self)
     }
+
+    #[inline]
+    pub fn for_each<'a, F>(&'a self, mut f: F)
+    where
+        F: FnMut(C::Item<'a>),
+    {
+        let base = self.0.cursor;
+        self.0
+            .layout
+            .fold_unordered_runs((), |(), offset, len, stride| {
+                let mut cursor = base;
+                unsafe { cursor.advance(offset) };
+                unsafe { cursor.fold_run(len, stride, (), |(), item| f(item)) }
+            });
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn reduce<'a, B, F>(&'a self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, C::Item<'a>) -> B,
+    {
+        let base = self.0.cursor;
+        self.0
+            .layout
+            .fold_unordered_runs(init, |acc, offset, len, stride| {
+                let mut cursor = base;
+                unsafe { cursor.advance(offset) };
+                unsafe { cursor.fold_run(len, stride, acc, &mut f) }
+            })
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn fold<'a, B, F>(&'a self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, C::Item<'a>) -> B,
+    {
+        let base = self.0.cursor;
+        self.0
+            .layout
+            .fold_ordered_runs(init, |acc, offset, len, stride| {
+                let mut cursor = base;
+                unsafe { cursor.advance(offset) };
+                unsafe { cursor.fold_run(len, stride, acc, &mut f) }
+            })
+    }
+
+    #[must_use]
+    pub const fn map<'a, U, F>(&'a self, f: F) -> Map<'a, C, L, F>
+    where
+        F: FnMut(C::Item<'a>) -> U,
+    {
+        Map::new(self, f)
+    }
+
+    #[must_use]
+    pub fn collect<'a, Out>(&'a self) -> Out
+    where
+        C::Elem: Clone,
+        C::Item<'a>: Borrow<C::Elem>,
+        Out: FromArray<C::Elem>,
+    {
+        collect_mapped_array(self, |item| item.borrow().clone())
+    }
 }
 
 impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
@@ -235,76 +300,6 @@ impl<C: CursorMut, L: IndexAxis> ArrayRef<C, L> {
 }
 
 impl<C: Cursor, L: AffineTraversal> ArrayRef<C, L> {
-    pub fn for_each<'a, F>(&'a self, f: F)
-    where
-        F: FnMut(C::Item<'a>),
-    {
-        if let Some(plan) = self.0.layout.unordered_plan() {
-            for_each_plan(self.0.cursor, &plan, f);
-            return;
-        }
-        let mut f = f;
-        fold_fallback(self, (), |(), item| f(item));
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn reduce<'a, B, F>(&'a self, init: B, mut f: F) -> B
-    where
-        F: FnMut(B, C::Item<'a>) -> B,
-    {
-        let base = self.0.cursor;
-        match self
-            .0
-            .layout
-            .fold_unordered_runs(init, |acc, offset, len, stride| {
-                let mut cursor = base;
-                unsafe { cursor.advance(offset) };
-                unsafe { cursor.fold_run(len, stride, acc, &mut f) }
-            }) {
-            Ok(acc) => acc,
-            Err(init) => fold_fallback(self, init, f),
-        }
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn fold<'a, B, F>(&'a self, init: B, mut f: F) -> B
-    where
-        F: FnMut(B, C::Item<'a>) -> B,
-    {
-        let base = self.0.cursor;
-        match self
-            .0
-            .layout
-            .fold_ordered_runs(init, |acc, offset, len, stride| {
-                let mut cursor = base;
-                unsafe { cursor.advance(offset) };
-                unsafe { cursor.fold_run(len, stride, acc, &mut f) }
-            }) {
-            Ok(acc) => acc,
-            Err(init) => fold_fallback(self, init, f),
-        }
-    }
-
-    #[must_use]
-    pub const fn map<'a, U, F>(&'a self, f: F) -> Map<'a, C, L, F>
-    where
-        F: FnMut(C::Item<'a>) -> U,
-    {
-        Map::new(self, f)
-    }
-
-    #[must_use]
-    pub fn collect<'a, Out>(&'a self) -> Out
-    where
-        C::Elem: Clone,
-        C::Item<'a>: Borrow<C::Elem>,
-        Out: FromArray<C::Elem>,
-    {
-        collect_mapped_array(self, |item| item.borrow().clone())
-    }
-
     #[must_use]
     pub fn lanes(&self, axis: usize) -> Option<TileIter<'_, C, LaneLayout>> {
         let (outer, lane) = self.0.layout.lane_plan(axis)?.into_parts();

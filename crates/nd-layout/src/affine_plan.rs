@@ -364,32 +364,6 @@ pub unsafe trait AffineTraversal: Layout {
     fn lane_plan(&self, _axis: usize) -> Option<LanePlan> {
         None
     }
-
-    fn axis_stride(&self, _axis: usize) -> Option<isize> {
-        None
-    }
-
-    #[inline]
-    fn fold_ordered_runs<B, F>(&self, init: B, mut f: F) -> Result<B, B>
-    where
-        F: FnMut(B, isize, usize, isize) -> B,
-    {
-        let Some(plan) = self.ordered_plan() else {
-            return Err(init);
-        };
-        Ok(plan.fold_runs(init, &mut f))
-    }
-
-    #[inline]
-    fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> Result<B, B>
-    where
-        F: FnMut(B, isize, usize, isize) -> B,
-    {
-        let Some(plan) = self.unordered_plan() else {
-            return Err(init);
-        };
-        Ok(plan.fold_runs(init, &mut f))
-    }
 }
 
 fn coalesce_axes(axes: &mut PlanAxes) {

@@ -22,5 +22,27 @@ pub unsafe trait Layout: IndexSpace {
         None
     }
 
+    #[must_use]
+    fn axis_stride(&self, _axis: usize) -> Option<isize> {
+        None
+    }
+
     fn offsets(&self) -> Self::Offsets<'_>;
+
+    #[inline]
+    fn fold_ordered_runs<B, F>(&self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        self.offsets()
+            .fold(init, |acc, offset| f(acc, offset, 1, 1))
+    }
+
+    #[inline]
+    fn fold_unordered_runs<B, F>(&self, init: B, f: F) -> B
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        self.fold_ordered_runs(init, f)
+    }
 }
