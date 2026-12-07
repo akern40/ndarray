@@ -495,6 +495,7 @@ impl<'a> AffinePlanOffsets<'a> {
         }
     }
 
+    #[inline]
     fn advance_outer(&mut self) -> bool {
         let outer = self.plan.outer();
         let coords = self.outer_coords.as_mut_slice();
@@ -509,6 +510,7 @@ impl<'a> AffinePlanOffsets<'a> {
         false
     }
 
+    #[inline]
     fn recompute_outer_offset(&mut self) {
         let mut offset = self.plan.base_offset();
         for (&coord, axis) in self
@@ -613,6 +615,7 @@ impl IntoAffinePlanOffsets {
         }
     }
 
+    #[inline]
     fn advance_outer(&mut self) -> bool {
         let outer = self.plan.outer();
         let coords = self.outer_coords.as_mut_slice();
@@ -627,6 +630,7 @@ impl IntoAffinePlanOffsets {
         false
     }
 
+    #[inline]
     fn recompute_outer_offset(&mut self) {
         let mut offset = self.plan.base_offset();
         for (&coord, axis) in self

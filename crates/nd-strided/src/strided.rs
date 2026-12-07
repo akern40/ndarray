@@ -1070,6 +1070,7 @@ unsafe impl<const N: usize> Layout for StridedLayoutN<N> {
         conservative_uniqueness_fixed(&self.shape, self.strides.as_array())
     }
 
+    #[inline]
     fn forward_contiguous_len(&self) -> Option<usize> {
         forward_contiguous_len(&self.shape, self.strides.as_slice())
     }
@@ -1102,6 +1103,7 @@ unsafe impl Layout for StridedLayoutDyn {
         conservative_uniqueness_dyn(self.shape.as_slice(), self.strides.as_slice())
     }
 
+    #[inline]
     fn forward_contiguous_len(&self) -> Option<usize> {
         forward_contiguous_len(&self.shape, self.strides.as_slice())
     }
