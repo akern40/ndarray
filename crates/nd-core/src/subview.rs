@@ -39,18 +39,6 @@ impl<OuterL: Layout> TileState<OuterL> {
             Self::Done => None,
         }
     }
-
-    #[inline]
-    fn fold_runs<B, F>(self, init: B, mut f: F) -> B
-    where
-        F: FnMut(B, isize, usize, isize) -> B,
-    {
-        match self {
-            Self::Fresh(outer) => outer.fold_ordered_runs(init, f),
-            Self::Iterating(offsets) => offsets.fold(init, |acc, offset| f(acc, offset, 1, 1)),
-            Self::Done => init,
-        }
-    }
 }
 
 pub struct AxisIter<'a, C: Cursor, L: IndexAxis> {
@@ -346,6 +334,7 @@ where
 }
 
 impl<C: Cursor, OuterL: Layout, InnerL: Layout> TileIter<'_, C, OuterL, InnerL> {
+    #[inline]
     pub(crate) fn new(cursor: C, outer: OuterL, inner: InnerL) -> Self {
         let remaining = outer.shape().size();
         Self {
@@ -392,19 +381,29 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout + Clone> Iterator
     {
         let base = self.cursor;
         let inner = self.inner;
-        self.outer
-            .fold_runs(init, |mut acc, start_offset, run_len, stride| {
-                let mut cursor = base;
-                unsafe { cursor.advance(start_offset) };
-                for i in 0..run_len {
-                    let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
-                    acc = f(acc, view);
-                    if i + 1 < run_len {
-                        unsafe { cursor.advance(stride) };
+        match self.outer {
+            TileState::Fresh(outer) => {
+                outer.fold_ordered_runs(init, |mut acc, start_offset, run_len, stride| {
+                    let mut cursor = base;
+                    unsafe { cursor.advance(start_offset) };
+                    for i in 0..run_len {
+                        let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
+                        acc = f(acc, view);
+                        if i + 1 < run_len {
+                            unsafe { cursor.advance(stride) };
+                        }
                     }
-                }
-                acc
-            })
+                    acc
+                })
+            }
+            TileState::Iterating(offsets) => offsets.fold(init, |acc, offset| {
+                let mut cursor = base;
+                unsafe { cursor.advance(offset) };
+                let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
+                f(acc, view)
+            }),
+            TileState::Done => init,
+        }
     }
 }
 
@@ -442,6 +441,7 @@ where
 }
 
 impl<C: CursorMut, OuterL: Layout, InnerL: Layout> TileIterMut<'_, C, OuterL, InnerL> {
+    #[inline]
     pub(crate) unsafe fn new(cursor: C, outer: OuterL, inner: InnerL) -> Self {
         let remaining = outer.shape().size();
         Self {
@@ -490,19 +490,29 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout + Clone> Iterator
     {
         let base = self.cursor;
         let inner = self.inner;
-        self.outer
-            .fold_runs(init, |mut acc, start_offset, run_len, stride| {
-                let mut cursor = base;
-                unsafe { cursor.advance(start_offset) };
-                for i in 0..run_len {
-                    let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
-                    acc = f(acc, view);
-                    if i + 1 < run_len {
-                        unsafe { cursor.advance(stride) };
+        match self.outer {
+            TileState::Fresh(outer) => {
+                outer.fold_ordered_runs(init, |mut acc, start_offset, run_len, stride| {
+                    let mut cursor = base;
+                    unsafe { cursor.advance(start_offset) };
+                    for i in 0..run_len {
+                        let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
+                        acc = f(acc, view);
+                        if i + 1 < run_len {
+                            unsafe { cursor.advance(stride) };
+                        }
                     }
-                }
-                acc
-            })
+                    acc
+                })
+            }
+            TileState::Iterating(offsets) => offsets.fold(init, |acc, offset| {
+                let mut cursor = base;
+                unsafe { cursor.advance(offset) };
+                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
+                f(acc, view)
+            }),
+            TileState::Done => init,
+        }
     }
 }
 
@@ -538,6 +548,7 @@ where
 }
 
 impl<C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'_, C, OuterL, InnerL> {
+    #[inline]
     pub(crate) unsafe fn new(cursor: C, outer: OuterL, inner: InnerL) -> Self {
         let remaining = outer.shape().size();
         Self {
@@ -576,18 +587,30 @@ impl<C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'_, C, OuterL, Inn
     {
         let base = self.cursor;
         let inner = &self.inner;
-        let state = mem::replace(&mut self.outer, TileState::Done);
-        state.fold_runs((), |(), start_offset, run_len, stride| {
-            let mut cursor = base;
-            unsafe { cursor.advance(start_offset) };
-            for i in 0..run_len {
-                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
-                f(view);
-                if i + 1 < run_len {
-                    unsafe { cursor.advance(stride) };
-                }
+        match mem::replace(&mut self.outer, TileState::Done) {
+            TileState::Fresh(outer) => {
+                outer.fold_ordered_runs((), |(), start_offset, run_len, stride| {
+                    let mut cursor = base;
+                    unsafe { cursor.advance(start_offset) };
+                    for i in 0..run_len {
+                        let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
+                        f(view);
+                        if i + 1 < run_len {
+                            unsafe { cursor.advance(stride) };
+                        }
+                    }
+                });
             }
-        });
+            TileState::Iterating(offsets) => {
+                offsets.fold((), |(), offset| {
+                    let mut cursor = base;
+                    unsafe { cursor.advance(offset) };
+                    let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
+                    f(view);
+                });
+            }
+            TileState::Done => {}
+        }
         self.remaining = Some(0);
     }
 }
