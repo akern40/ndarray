@@ -380,13 +380,11 @@ fn contiguous_exact_chunks_fold_sum(bencher: Bencher<'_, '_>) {
     let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
-    let chunk_shape = ShapeN::new([8, 8]);
-
     bench_with(
         bencher,
         || &array,
         |array| {
-            let Some(chunks) = array.exact_chunks(&chunk_shape) else {
+            let Some(chunks) = array.exact_chunks(&ShapeN::new([8, 8])) else {
                 return 0_u64;
             };
             chunks.fold(0_u64, |acc, chunk| {
@@ -408,13 +406,11 @@ fn contiguous_windows_fold_sum(bencher: Bencher<'_, '_>) {
     let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
-    let window_shape = ShapeN::new([4, 4]);
-
     bench_with(
         bencher,
         || &array,
         |array| {
-            let Some(windows) = array.windows(&window_shape) else {
+            let Some(windows) = array.windows(&ShapeN::new([4, 4])) else {
                 return 0_u64;
             };
             windows.fold(0_u64, |acc, win| {

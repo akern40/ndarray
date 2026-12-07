@@ -299,6 +299,7 @@ impl<C: CursorMut, L: IndexAxis> ArrayRef<C, L> {
 }
 
 impl<C: Cursor, L: Lanes> ArrayRef<C, L> {
+    #[inline]
     #[must_use]
     pub fn lanes(&self, axis: usize) -> Option<TileIter<'_, C, L::Outer, L::Lane>> {
         let (outer, lane) = self.0.layout.lanes_plan(axis)?.into_parts();
@@ -307,6 +308,7 @@ impl<C: Cursor, L: Lanes> ArrayRef<C, L> {
 }
 
 impl<C: CursorMut, L: Lanes> ArrayRef<C, L> {
+    #[inline]
     #[must_use]
     pub fn lanes_mut(&mut self, axis: usize) -> Option<TileIterMut<'_, C, L::Outer, L::Lane>> {
         if !self.0.layout.is_unique() {
@@ -318,6 +320,7 @@ impl<C: CursorMut, L: Lanes> ArrayRef<C, L> {
 }
 
 impl<C: Cursor, L: ExactChunks> ArrayRef<C, L> {
+    #[inline]
     #[must_use]
     pub fn exact_chunks(
         &self,
@@ -329,6 +332,7 @@ impl<C: Cursor, L: ExactChunks> ArrayRef<C, L> {
 }
 
 impl<C: CursorMut, L: ExactChunks> ArrayRef<C, L> {
+    #[inline]
     #[must_use]
     pub fn exact_chunks_mut(
         &mut self,
@@ -343,6 +347,7 @@ impl<C: CursorMut, L: ExactChunks> ArrayRef<C, L> {
 }
 
 impl<C: Cursor, L: Windows> ArrayRef<C, L> {
+    #[inline]
     #[must_use]
     pub fn windows(&self, window_shape: &L::Shape) -> Option<TileIter<'_, C, L::Outer, L::Window>> {
         let (outer, inner) = self.0.layout.windows_plan(window_shape)?.into_parts();
@@ -351,6 +356,7 @@ impl<C: Cursor, L: Windows> ArrayRef<C, L> {
 }
 
 impl<C: CursorMut, L: Windows> ArrayRef<C, L> {
+    #[inline]
     #[must_use]
     pub fn windows_mut(
         &mut self,
