@@ -60,6 +60,7 @@ pub unsafe trait CursorStorageMut: CursorStorage
 where
     Self::Cursor: CursorMut,
 {
+    unsafe fn cursor_at_mut(&mut self, pos: usize) -> Self::Cursor;
 }
 
 pub unsafe trait StableStorage: CursorStorage {}
@@ -201,4 +202,11 @@ unsafe impl<T> CursorStorage for &mut [T] {
     }
 }
 
-unsafe impl<T> CursorStorageMut for &mut [T] {}
+unsafe impl<T> CursorStorageMut for &mut [T] {
+    #[inline]
+    unsafe fn cursor_at_mut(&mut self, pos: usize) -> Self::Cursor {
+        let base = unsafe { NonNull::new_unchecked(self.as_mut_ptr()) };
+        let ptr = unsafe { base.add(pos) };
+        PtrCursor::from_ptr(ptr)
+    }
+}

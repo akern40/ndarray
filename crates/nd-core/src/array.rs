@@ -58,6 +58,20 @@ impl<C: Cursor + fmt::Debug, L: Layout + fmt::Debug> fmt::Debug for ArrayPartsSi
 #[repr(transparent)]
 pub struct ArrayRef<C: Cursor, L: Layout>(ArrayPartsUnsized<C, L>);
 
+unsafe impl<C: Cursor, L: Layout> Send for ArrayRef<C, L>
+where
+    C::Elem: Send,
+    L: Send,
+{
+}
+
+unsafe impl<C: Cursor, L: Layout> Sync for ArrayRef<C, L>
+where
+    C::Elem: Sync,
+    L: Sync,
+{
+}
+
 impl<C: Cursor + fmt::Debug, L: Layout + fmt::Debug> fmt::Debug for ArrayRef<C, L> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ArrayRef")
@@ -221,6 +235,20 @@ pub struct ArrayView<'a, C: Cursor, L: Layout> {
     _marker: PhantomData<&'a ()>,
 }
 
+unsafe impl<C: Cursor, L: Layout> Send for ArrayView<'_, C, L>
+where
+    C::Elem: Sync,
+    L: Send,
+{
+}
+
+unsafe impl<C: Cursor, L: Layout> Sync for ArrayView<'_, C, L>
+where
+    C::Elem: Sync,
+    L: Sync,
+{
+}
+
 impl<C: Cursor + fmt::Debug, L: Layout + fmt::Debug> fmt::Debug for ArrayView<'_, C, L> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ArrayView")
@@ -307,7 +335,21 @@ impl<C: Cursor, L: Layout> IndexSpace for ArrayView<'_, C, L> {
 
 pub struct ArrayViewMut<'a, C: CursorMut, L: Layout> {
     parts: ArrayPartsSized<C, L>,
-    _marker: PhantomData<&'a mut ()>,
+    _marker: PhantomData<&'a mut C>,
+}
+
+unsafe impl<C: CursorMut, L: Layout> Send for ArrayViewMut<'_, C, L>
+where
+    C::Elem: Send,
+    L: Send,
+{
+}
+
+unsafe impl<C: CursorMut, L: Layout> Sync for ArrayViewMut<'_, C, L>
+where
+    C::Elem: Sync,
+    L: Sync,
+{
 }
 
 impl<C: CursorMut + fmt::Debug, L: Layout + fmt::Debug> fmt::Debug for ArrayViewMut<'_, C, L> {
@@ -326,7 +368,7 @@ impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
         S: CursorStorageMut<Cursor = C>,
     {
         validate_cursor_storage_layout(storage, &layout, zero_position)?;
-        let cursor = unsafe { storage.cursor_at(zero_position) };
+        let cursor = unsafe { storage.cursor_at_mut(zero_position) };
         Some(Self {
             parts: ArrayPartsSized::new(cursor, layout),
             _marker: PhantomData,
@@ -345,9 +387,9 @@ impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
 
 impl<'a, T, L: Layout> ArrayViewMut<'a, PtrCursor<T>, L> {
     #[must_use]
-    pub fn try_from_slice(slice: &'a mut [T], layout: L, zero_position: usize) -> Option<Self> {
+    pub fn try_from_slice(mut slice: &'a mut [T], layout: L, zero_position: usize) -> Option<Self> {
         validate_cursor_storage_layout(&slice, &layout, zero_position)?;
-        let cursor = unsafe { slice.cursor_at(zero_position) };
+        let cursor = unsafe { slice.cursor_at_mut(zero_position) };
         Some(Self {
             parts: ArrayPartsSized::new(cursor, layout),
             _marker: PhantomData,
@@ -404,6 +446,20 @@ impl<C: CursorMut, L: Layout> IndexSpace for ArrayViewMut<'_, C, L> {
 pub struct Array<O: StableStorage, L: Layout> {
     parts: ArrayPartsSized<O::Cursor, L>,
     owner: O,
+}
+
+unsafe impl<O: StableStorage, L: Layout> Send for Array<O, L>
+where
+    O: Send,
+    L: Send,
+{
+}
+
+unsafe impl<O: StableStorage, L: Layout> Sync for Array<O, L>
+where
+    O: Sync,
+    L: Sync,
+{
 }
 
 impl<O, L> fmt::Debug for Array<O, L>

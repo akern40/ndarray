@@ -362,3 +362,30 @@ fn owned_array_and_views_erase_to_same_array_ref() {
     let (owner_back, _) = moved.into_parts();
     assert_eq!(owner_back.into_vec(), vec![21, 2, 3, 4, 5, 6]);
 }
+
+#[test]
+fn mut_slice_view_and_send_sync_bounds() {
+    fn assert_send<T: Send + ?Sized>() {}
+    fn assert_sync<T: Sync + ?Sized>() {}
+
+    assert_send::<ArrayRef<PtrCursor<u64>, StridedLayoutN<2>>>();
+    assert_sync::<ArrayRef<PtrCursor<u64>, StridedLayoutN<2>>>();
+    assert_send::<ArrayView<'_, PtrCursor<u64>, StridedLayoutN<2>>>();
+    assert_sync::<ArrayView<'_, PtrCursor<u64>, StridedLayoutN<2>>>();
+    assert_send::<ArrayViewMut<'_, PtrCursor<u64>, StridedLayoutN<2>>>();
+    assert_sync::<ArrayViewMut<'_, PtrCursor<u64>, StridedLayoutN<2>>>();
+    assert_send::<Array<OwnedBuf<u64>, StridedLayoutN<2>>>();
+    assert_sync::<Array<OwnedBuf<u64>, StridedLayoutN<2>>>();
+
+    let mut data = [1_u64, 2, 3, 4];
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 2]), StridesN::new([2, 1])) else {
+        unreachable!()
+    };
+    let Some(mut view) = ArrayViewMut::try_from_slice(&mut data, layout, 0) else {
+        unreachable!()
+    };
+    if let Some(cell) = view.get_mut(&[1, 0]) {
+        *cell = 99;
+    }
+    assert_eq!(data, [1, 2, 99, 4]);
+}

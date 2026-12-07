@@ -169,7 +169,13 @@ unsafe impl<T> CursorStorage for OwnedBuf<T> {
     }
 }
 
-unsafe impl<T> CursorStorageMut for OwnedBuf<T> {}
+unsafe impl<T> CursorStorageMut for OwnedBuf<T> {
+    #[inline]
+    unsafe fn cursor_at_mut(&mut self, pos: usize) -> Self::Cursor {
+        let ptr = unsafe { self.ptr.add(pos) };
+        PtrCursor::from_ptr(ptr)
+    }
+}
 
 unsafe impl<T> StableStorage for OwnedBuf<T> {}
 
