@@ -72,7 +72,7 @@ pub trait SplitAt: Layout {
     fn split_at(self, axis: usize, index: usize) -> Option<SplitLayouts<Self::Part>>;
 }
 
-pub trait StepAxis: Layout {
+pub unsafe trait StepAxis: Layout {
     type Stepped: Layout<NDim = Self::NDim>;
 
     #[must_use]

@@ -12,6 +12,7 @@ pub use array::{
 };
 pub use iter::{OffsetIter, OffsetIterMut};
 pub use subview::{
-    AxisChunksIter, AxisChunksIterMut, AxisIter, AxisIterMut, TileIter, TileIterMut, WindowsMut,
+    AxisChunksIter, AxisChunksIterMut, AxisIter, AxisIterMut, AxisView, AxisViewMut, TileIter,
+    TileIterMut, WindowsMut,
 };
 pub use traversal::{FromArray, Map, SliceWriter};

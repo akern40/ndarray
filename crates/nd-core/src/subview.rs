@@ -3,7 +3,9 @@ use core::iter::FusedIterator;
 use core::marker::PhantomData;
 use core::mem;
 
-use nd_layout::{AxisChunkPlan, IndexAxis, Layout, Shape};
+use nd_layout::{
+    AxisChunkPlan, AxisChunks, AxisWindows, IndexAxis, Lanes, Layout, Shape, StepAxis,
+};
 use nd_storage::{Cursor, CursorMut};
 
 use crate::{ArrayRef, ArrayView, ArrayViewMut};
@@ -41,6 +43,199 @@ impl<OuterL: Layout> TileState<OuterL> {
     }
 }
 
+pub struct AxisView<'a, C: Cursor, L: Layout> {
+    array: &'a ArrayRef<C, L>,
+    axis: usize,
+    len: usize,
+}
+
+impl<C: Cursor, L: Layout> Clone for AxisView<'_, C, L> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C: Cursor, L: Layout> Copy for AxisView<'_, C, L> {}
+
+impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
+    #[inline]
+    pub(crate) fn new(array: &'a ArrayRef<C, L>, axis: usize) -> Option<Self> {
+        let len = array.layout().shape().axis_len(axis)?;
+        Some(Self { array, axis, len })
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn axis(&self) -> usize {
+        self.axis
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn iter(self) -> AxisIter<'a, C, L>
+    where
+        L: IndexAxis + Clone,
+        L::Indexed: Clone,
+    {
+        AxisIter::new_with_len(self.array, self.axis, self.len)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn lanes(self) -> Option<TileIter<'a, C, L::Outer, L::Lane>>
+    where
+        L: Lanes,
+    {
+        let (outer, lane) = self.array.layout().lanes_plan(self.axis)?.into_parts();
+        Some(TileIter::new(self.array.cursor(), outer, lane))
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn chunks(self, chunk_size: usize) -> Option<AxisChunksIter<'a, C, L>>
+    where
+        L: AxisChunks,
+    {
+        let plan = self
+            .array
+            .layout()
+            .axis_chunks_plan(self.axis, chunk_size)?;
+        Some(AxisChunksIter::new(self.array.cursor(), plan))
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn windows(self, window_size: usize) -> Option<TileIter<'a, C, L::Outer, L::Window>>
+    where
+        L: AxisWindows,
+    {
+        let (outer, inner) = self
+            .array
+            .layout()
+            .axis_windows_plan(self.axis, window_size)?
+            .into_parts();
+        Some(TileIter::new(self.array.cursor(), outer, inner))
+    }
+}
+
+impl<C: Cursor, L: Layout> fmt::Debug for AxisView<'_, C, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AxisView")
+            .field("axis", &self.axis)
+            .field("len", &self.len)
+            .finish_non_exhaustive()
+    }
+}
+
+pub struct AxisViewMut<'a, C: CursorMut, L: Layout> {
+    array: &'a mut ArrayRef<C, L>,
+    axis: usize,
+    len: usize,
+}
+
+impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
+    #[inline]
+    pub(crate) fn new(array: &'a mut ArrayRef<C, L>, axis: usize) -> Option<Self> {
+        let len = array.layout().shape().axis_len(axis)?;
+        Some(Self { array, axis, len })
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn axis(&self) -> usize {
+        self.axis
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn try_iter(self) -> Option<AxisIterMut<'a, C, L>>
+    where
+        L: IndexAxis + Clone,
+        L::Indexed: Clone,
+    {
+        AxisIterMut::new_with_len(self.array, self.axis, self.len)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn lanes(self) -> Option<TileIterMut<'a, C, L::Outer, L::Lane>>
+    where
+        L: Lanes,
+    {
+        if !self.array.layout().is_unique() {
+            return None;
+        }
+        let (outer, lane) = self.array.layout().lanes_plan(self.axis)?.into_parts();
+        Some(unsafe { TileIterMut::new(self.array.cursor(), outer, lane) })
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn chunks(self, chunk_size: usize) -> Option<AxisChunksIterMut<'a, C, L>>
+    where
+        L: AxisChunks,
+    {
+        if !self.array.layout().is_unique() {
+            return None;
+        }
+        let plan = self
+            .array
+            .layout()
+            .axis_chunks_plan(self.axis, chunk_size)?;
+        Some(unsafe { AxisChunksIterMut::new(self.array.cursor(), plan) })
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn windows(self, window_size: usize) -> Option<WindowsMut<'a, C, L::Outer, L::Window>>
+    where
+        L: AxisWindows,
+    {
+        if !self.array.layout().is_unique() {
+            return None;
+        }
+        let (outer, inner) = self
+            .array
+            .layout()
+            .axis_windows_plan(self.axis, window_size)?
+            .into_parts();
+        Some(unsafe { WindowsMut::new(self.array.cursor(), outer, inner) })
+    }
+}
+
+impl<C: CursorMut, L: Layout> fmt::Debug for AxisViewMut<'_, C, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AxisViewMut")
+            .field("axis", &self.axis)
+            .field("len", &self.len)
+            .finish_non_exhaustive()
+    }
+}
+
 pub struct AxisIter<'a, C: Cursor, L: IndexAxis> {
     cursor: C,
     layout: &'a L,
@@ -64,15 +259,15 @@ where
 }
 
 impl<'a, C: Cursor, L: IndexAxis> AxisIter<'a, C, L> {
-    pub(crate) fn new(array: &'a ArrayRef<C, L>, axis: usize) -> Option<Self> {
-        let len = array.layout().shape().axis_len(axis)?;
-        Some(Self {
+    #[inline]
+    pub(crate) fn new_with_len(array: &'a ArrayRef<C, L>, axis: usize, len: usize) -> Self {
+        Self {
             cursor: array.cursor(),
             layout: array.layout(),
             axis,
             front: 0,
             back: len,
-        })
+        }
     }
 }
 
@@ -193,11 +388,15 @@ where
 }
 
 impl<'a, C: CursorMut, L: IndexAxis> AxisIterMut<'a, C, L> {
-    pub(crate) fn new(array: &'a mut ArrayRef<C, L>, axis: usize) -> Option<Self> {
+    #[inline]
+    pub(crate) fn new_with_len(
+        array: &'a mut ArrayRef<C, L>,
+        axis: usize,
+        len: usize,
+    ) -> Option<Self> {
         if !array.layout().is_unique() {
             return None;
         }
-        let len = array.layout().shape().axis_len(axis)?;
         let cursor = array.cursor();
         let layout = array.layout();
         Some(Self {
@@ -333,7 +532,7 @@ where
 {
 }
 
-impl<C: Cursor, OuterL: Layout, InnerL: Layout> TileIter<'_, C, OuterL, InnerL> {
+impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> TileIter<'a, C, OuterL, InnerL> {
     #[inline]
     pub(crate) fn new(cursor: C, outer: OuterL, inner: InnerL) -> Self {
         let remaining = outer.shape().size();
@@ -344,6 +543,45 @@ impl<C: Cursor, OuterL: Layout, InnerL: Layout> TileIter<'_, C, OuterL, InnerL> 
             remaining,
             _marker: PhantomData,
         }
+    }
+    #[inline]
+    #[must_use]
+    pub fn step_axis(
+        self,
+        axis: usize,
+        step: isize,
+    ) -> Option<TileIter<'a, C, OuterL::Stepped, InnerL>>
+    where
+        OuterL: StepAxis,
+    {
+        let TileState::Fresh(outer) = self.outer else {
+            return None;
+        };
+        let (stepped, translation) = outer.step_axis(axis, step)?;
+        let mut cursor = self.cursor;
+        unsafe { cursor.advance(translation) };
+        Some(TileIter::new(cursor, stepped, self.inner))
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn step(self, steps: &[isize]) -> Option<Self>
+    where
+        OuterL: StepAxis<Stepped = OuterL>,
+    {
+        let TileState::Fresh(mut outer) = self.outer else {
+            return None;
+        };
+        if steps.len() != outer.ndim() {
+            return None;
+        }
+        let mut cursor = self.cursor;
+        for (axis, &step) in steps.iter().enumerate() {
+            let (stepped, translation) = outer.step_axis(axis, step)?;
+            unsafe { cursor.advance(translation) };
+            outer = stepped;
+        }
+        Some(Self::new(cursor, outer, self.inner))
     }
 }
 
@@ -440,7 +678,7 @@ where
 {
 }
 
-impl<C: CursorMut, OuterL: Layout, InnerL: Layout> TileIterMut<'_, C, OuterL, InnerL> {
+impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TileIterMut<'a, C, OuterL, InnerL> {
     #[inline]
     pub(crate) unsafe fn new(cursor: C, outer: OuterL, inner: InnerL) -> Self {
         let remaining = outer.shape().size();
@@ -451,6 +689,46 @@ impl<C: CursorMut, OuterL: Layout, InnerL: Layout> TileIterMut<'_, C, OuterL, In
             remaining,
             _marker: PhantomData,
         }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn step_axis(
+        self,
+        axis: usize,
+        step: isize,
+    ) -> Option<TileIterMut<'a, C, OuterL::Stepped, InnerL>>
+    where
+        OuterL: StepAxis,
+    {
+        let TileState::Fresh(outer) = self.outer else {
+            return None;
+        };
+        let (stepped, translation) = outer.step_axis(axis, step)?;
+        let mut cursor = self.cursor;
+        unsafe { cursor.advance(translation) };
+        Some(unsafe { TileIterMut::new(cursor, stepped, self.inner) })
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn step(self, steps: &[isize]) -> Option<Self>
+    where
+        OuterL: StepAxis<Stepped = OuterL>,
+    {
+        let TileState::Fresh(mut outer) = self.outer else {
+            return None;
+        };
+        if steps.len() != outer.ndim() {
+            return None;
+        }
+        let mut cursor = self.cursor;
+        for (axis, &step) in steps.iter().enumerate() {
+            let (stepped, translation) = outer.step_axis(axis, step)?;
+            unsafe { cursor.advance(translation) };
+            outer = stepped;
+        }
+        Some(unsafe { Self::new(cursor, outer, self.inner) })
     }
 }
 
@@ -547,7 +825,7 @@ where
 {
 }
 
-impl<C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'_, C, OuterL, InnerL> {
+impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL, InnerL> {
     #[inline]
     pub(crate) unsafe fn new(cursor: C, outer: OuterL, inner: InnerL) -> Self {
         let remaining = outer.shape().size();
@@ -558,6 +836,46 @@ impl<C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'_, C, OuterL, Inn
             remaining,
             _marker: PhantomData,
         }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn step_axis(
+        self,
+        axis: usize,
+        step: isize,
+    ) -> Option<WindowsMut<'a, C, OuterL::Stepped, InnerL>>
+    where
+        OuterL: StepAxis,
+    {
+        let TileState::Fresh(outer) = self.outer else {
+            return None;
+        };
+        let (stepped, translation) = outer.step_axis(axis, step)?;
+        let mut cursor = self.cursor;
+        unsafe { cursor.advance(translation) };
+        Some(unsafe { WindowsMut::new(cursor, stepped, self.inner) })
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn step(self, steps: &[isize]) -> Option<Self>
+    where
+        OuterL: StepAxis<Stepped = OuterL>,
+    {
+        let TileState::Fresh(mut outer) = self.outer else {
+            return None;
+        };
+        if steps.len() != outer.ndim() {
+            return None;
+        }
+        let mut cursor = self.cursor;
+        for (axis, &step) in steps.iter().enumerate() {
+            let (stepped, translation) = outer.step_axis(axis, step)?;
+            unsafe { cursor.advance(translation) };
+            outer = stepped;
+        }
+        Some(unsafe { Self::new(cursor, outer, self.inner) })
     }
 
     #[must_use]
@@ -871,7 +1189,8 @@ mod kani_proofs {
             return;
         };
 
-        if let Some(mut lanes) = view.lanes_mut(0)
+        if let Some(axis_mut) = view.axis_mut(0)
+            && let Some(mut lanes) = axis_mut.lanes()
             && let Some(mut lane) = lanes.next()
             && let Some(iter) = lane.try_iter_mut()
         {
@@ -882,9 +1201,9 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(4)]
+    #[kani::unwind(5)]
     fn windows_mut_and_axis_chunks_mut_stay_in_bounds() {
-        use nd_layout::{AffinePlan, AxisChunkPlan, Layout};
+        use nd_layout::{AxisChunkPlan, Layout};
 
         let mut buf = [0_u8; 3];
         let len: usize = kani::any();
@@ -912,14 +1231,17 @@ mod kani_proofs {
             }
         });
 
-        let Some(outer) = AffinePlan::try_from_axes(0, &[]) else {
-            return;
-        };
-        let mut windows = unsafe { crate::WindowsMut::new(cursor, outer, layout) };
-        windows.for_each(|mut win| {
-            if let Some(cell) = win.get_mut(&[0]) {
-                *cell = cell.wrapping_add(1);
-            }
-        });
+        let step: isize = kani::any();
+        kani::assume((-2..=2).contains(&step));
+        if let Some(axis_mut) = view.axis_mut(0)
+            && let Some(windows) = axis_mut.windows(1)
+            && let Some(mut stepped) = windows.step(&[step])
+        {
+            stepped.for_each(|mut win| {
+                if let Some(cell) = win.get_mut(&[0]) {
+                    *cell = cell.wrapping_add(1);
+                }
+            });
+        }
     }
 }

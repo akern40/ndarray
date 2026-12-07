@@ -5,15 +5,13 @@ use core::mem::size_of;
 use core::ops::{Deref, DerefMut};
 use core::ptr;
 
-use nd_layout::{
-    AxisChunks, ExactChunks, IndexAxis, IndexSpace, Lanes, Layout, Ranked, Shape, Windows,
-};
+use nd_layout::{ExactChunks, IndexSpace, Layout, Ranked, Shape, Windows};
 use nd_storage::{Cursor, CursorMut, CursorStorage, CursorStorageMut, PtrCursor, StableStorage};
 
 use crate::traversal::collect_mapped_array;
 use crate::{
-    AxisChunksIter, AxisChunksIterMut, AxisIter, AxisIterMut, FromArray, Map, OffsetIter,
-    OffsetIterMut, TileIter, TileIterMut, WindowsMut,
+    AxisView, AxisViewMut, FromArray, Map, OffsetIter, OffsetIterMut, TileIter, TileIterMut,
+    WindowsMut,
 };
 
 #[derive(Clone, Copy)]
@@ -280,42 +278,19 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
     pub fn try_iter_mut(&mut self) -> Option<OffsetIterMut<'_, C, L>> {
         OffsetIterMut::new(self)
     }
-}
 
-impl<C: Cursor, L: IndexAxis> ArrayRef<C, L> {
     #[inline]
     #[must_use]
-    pub fn axis_iter(&self, axis: usize) -> Option<AxisIter<'_, C, L>> {
-        AxisIter::new(self, axis)
+    pub fn axis_mut(&mut self, axis: usize) -> Option<AxisViewMut<'_, C, L>> {
+        AxisViewMut::new(self, axis)
     }
 }
 
-impl<C: CursorMut, L: IndexAxis> ArrayRef<C, L> {
+impl<C: Cursor, L: Layout> ArrayRef<C, L> {
     #[inline]
     #[must_use]
-    pub fn axis_iter_mut(&mut self, axis: usize) -> Option<AxisIterMut<'_, C, L>> {
-        AxisIterMut::new(self, axis)
-    }
-}
-
-impl<C: Cursor, L: Lanes> ArrayRef<C, L> {
-    #[inline]
-    #[must_use]
-    pub fn lanes(&self, axis: usize) -> Option<TileIter<'_, C, L::Outer, L::Lane>> {
-        let (outer, lane) = self.0.layout.lanes_plan(axis)?.into_parts();
-        Some(TileIter::new(self.0.cursor, outer, lane))
-    }
-}
-
-impl<C: CursorMut, L: Lanes> ArrayRef<C, L> {
-    #[inline]
-    #[must_use]
-    pub fn lanes_mut(&mut self, axis: usize) -> Option<TileIterMut<'_, C, L::Outer, L::Lane>> {
-        if !self.0.layout.is_unique() {
-            return None;
-        }
-        let (outer, lane) = self.0.layout.lanes_plan(axis)?.into_parts();
-        Some(unsafe { TileIterMut::new(self.0.cursor, outer, lane) })
+    pub fn axis(&self, axis: usize) -> Option<AxisView<'_, C, L>> {
+        AxisView::new(self, axis)
     }
 }
 
@@ -367,33 +342,6 @@ impl<C: CursorMut, L: Windows> ArrayRef<C, L> {
         }
         let (outer, inner) = self.0.layout.windows_plan(window_shape)?.into_parts();
         Some(unsafe { WindowsMut::new(self.0.cursor, outer, inner) })
-    }
-}
-
-impl<C: Cursor, L: AxisChunks> ArrayRef<C, L> {
-    #[must_use]
-    pub fn axis_chunks_iter(
-        &self,
-        axis: usize,
-        chunk_size: usize,
-    ) -> Option<AxisChunksIter<'_, C, L>> {
-        let plan = self.0.layout.axis_chunks_plan(axis, chunk_size)?;
-        Some(AxisChunksIter::new(self.0.cursor, plan))
-    }
-}
-
-impl<C: CursorMut, L: AxisChunks> ArrayRef<C, L> {
-    #[must_use]
-    pub fn axis_chunks_iter_mut(
-        &mut self,
-        axis: usize,
-        chunk_size: usize,
-    ) -> Option<AxisChunksIterMut<'_, C, L>> {
-        if !self.0.layout.is_unique() {
-            return None;
-        }
-        let plan = self.0.layout.axis_chunks_plan(axis, chunk_size)?;
-        Some(unsafe { AxisChunksIterMut::new(self.0.cursor, plan) })
     }
 }
 
