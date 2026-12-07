@@ -451,6 +451,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nd-zip"
+version = "0.0.0"
+dependencies = [
+ "hegeltest",
+ "nd-bits",
+ "nd-core",
+ "nd-layout",
+ "nd-owned",
+ "nd-storage",
+ "nd-strided",
+]
+
+[[package]]
 name = "ndarray"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
