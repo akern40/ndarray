@@ -121,7 +121,7 @@ where
     #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.ensure_unique();
-        self.parts.as_array_ref_mut()
+        unsafe { self.parts.as_array_ref_mut() }
     }
 }
 
@@ -278,7 +278,7 @@ where
     #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.ensure_unique();
-        self.parts.as_array_ref_mut()
+        unsafe { self.parts.as_array_ref_mut() }
     }
 }
 

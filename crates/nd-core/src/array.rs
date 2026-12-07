@@ -96,7 +96,7 @@ impl<C: Cursor, L: Layout> RawArrayParts<C, L> {
 
     #[inline]
     #[must_use]
-    pub const fn as_array_ref_mut(&mut self) -> &mut ArrayRef<C, L> {
+    pub const unsafe fn as_array_ref_mut(&mut self) -> &mut ArrayRef<C, L> {
         self.0.as_array_ref_mut()
     }
 
