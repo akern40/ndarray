@@ -9,9 +9,8 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use nd_core::{ArrayView, ArrayViewMut};
-use nd_layout::{IndexSpace, LaneLayout, Layout, Shape, SplitAt};
+use nd_layout::{AffineTraversal, IndexSpace, Shape, SplitAt};
 use nd_storage::{Cursor, CursorMut};
-use nd_strided::{Strided, StridedLayout, Strides};
 
 const INLINE_CAP: usize = 12;
 
@@ -42,22 +41,20 @@ pub unsafe trait Producer: Sized {
     unsafe fn advance_cursor(cursor: &mut Self::Cursor, offset: isize);
 
     unsafe fn read_cursor(cursor: Self::Cursor) -> Self::Item;
-
-    #[must_use]
-    fn split_at(self, _axis: usize, _index: usize) -> Option<(Self, Self)> {
-        None
-    }
 }
 
-unsafe impl<'a, C, Sh, St> Producer for ArrayView<'a, C, StridedLayout<Sh, St>>
+pub unsafe trait SplitProducer: Producer {
+    #[must_use]
+    fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)>;
+}
+
+unsafe impl<'a, C, L> Producer for ArrayView<'a, C, L>
 where
     C: Cursor + 'a,
-    StridedLayout<Sh, St>: Strided<Shape = Sh> + SplitAt<Part = StridedLayout<Sh, St>>,
-    Sh: Shape,
-    St: Strides<NDim = Sh::NDim>,
+    L: AffineTraversal,
 {
     type Item = C::Item<'a>;
-    type Shape = Sh;
+    type Shape = <L as IndexSpace>::Shape;
     type Cursor = C;
 
     fn shape(&self) -> &Self::Shape {
@@ -65,7 +62,7 @@ where
     }
 
     fn axis_stride(&self, axis: usize) -> Option<isize> {
-        self.layout().strides().axis_stride(axis)
+        self.layout().axis_stride(axis)
     }
 
     fn is_unique(&self) -> bool {
@@ -83,7 +80,13 @@ where
     unsafe fn read_cursor(cursor: Self::Cursor) -> Self::Item {
         unsafe { cursor.read() }
     }
+}
 
+unsafe impl<'a, C, L> SplitProducer for ArrayView<'a, C, L>
+where
+    C: Cursor + 'a,
+    L: AffineTraversal + SplitAt<Part = L>,
+{
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
         let (cursor, layout) = self.into_parts();
         let (left_layout, right_layout, delta) = layout.split_at(axis, index)?.into_parts();
@@ -95,15 +98,13 @@ where
     }
 }
 
-unsafe impl<'a, C, Sh, St> Producer for ArrayViewMut<'a, C, StridedLayout<Sh, St>>
+unsafe impl<'a, C, L> Producer for ArrayViewMut<'a, C, L>
 where
     C: CursorMut + 'a,
-    StridedLayout<Sh, St>: Strided<Shape = Sh> + SplitAt<Part = StridedLayout<Sh, St>>,
-    Sh: Shape,
-    St: Strides<NDim = Sh::NDim>,
+    L: AffineTraversal,
 {
     type Item = C::ItemMut<'a>;
-    type Shape = Sh;
+    type Shape = <L as IndexSpace>::Shape;
     type Cursor = C;
 
     fn shape(&self) -> &Self::Shape {
@@ -111,7 +112,7 @@ where
     }
 
     fn axis_stride(&self, axis: usize) -> Option<isize> {
-        self.layout().strides().axis_stride(axis)
+        self.layout().axis_stride(axis)
     }
 
     fn is_mutable(&self) -> bool {
@@ -133,7 +134,13 @@ where
     unsafe fn read_cursor(mut cursor: Self::Cursor) -> Self::Item {
         unsafe { cursor.read_mut() }
     }
+}
 
+unsafe impl<'a, C, L> SplitProducer for ArrayViewMut<'a, C, L>
+where
+    C: CursorMut + 'a,
+    L: AffineTraversal + SplitAt<Part = L>,
+{
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
         if !self.layout().is_unique() {
             return None;
@@ -148,94 +155,50 @@ where
     }
 }
 
-unsafe impl<'a, C: Cursor + 'a> Producer for ArrayView<'a, C, LaneLayout> {
-    type Item = C::Item<'a>;
-    type Shape = <LaneLayout as IndexSpace>::Shape;
-    type Cursor = C;
-
-    fn shape(&self) -> &Self::Shape {
-        self.layout().shape()
-    }
-
-    fn axis_stride(&self, axis: usize) -> Option<isize> {
-        (axis == 0).then_some(self.layout().stride())
-    }
-
-    fn is_unique(&self) -> bool {
-        self.layout().is_unique()
-    }
-
-    fn into_cursor(self) -> Self::Cursor {
-        self.into_parts().0
-    }
-
-    unsafe fn advance_cursor(cursor: &mut Self::Cursor, offset: isize) {
-        unsafe { cursor.advance(offset) };
-    }
-
-    unsafe fn read_cursor(cursor: Self::Cursor) -> Self::Item {
-        unsafe { cursor.read() }
-    }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ZipError {
+    ShapeMismatch,
+    AliasedMutableProducer,
+    UnsupportedRank,
+    UnsupportedStrides,
 }
 
-unsafe impl<'a, C: CursorMut + 'a> Producer for ArrayViewMut<'a, C, LaneLayout> {
-    type Item = C::ItemMut<'a>;
-    type Shape = <LaneLayout as IndexSpace>::Shape;
-    type Cursor = C;
-
-    fn shape(&self) -> &Self::Shape {
-        self.layout().shape()
-    }
-
-    fn axis_stride(&self, axis: usize) -> Option<isize> {
-        (axis == 0).then_some(self.layout().stride())
-    }
-
-    fn is_mutable(&self) -> bool {
-        true
-    }
-
-    fn is_unique(&self) -> bool {
-        self.layout().is_unique()
-    }
-
-    fn into_cursor(self) -> Self::Cursor {
-        self.into_parts().0
-    }
-
-    unsafe fn advance_cursor(cursor: &mut Self::Cursor, offset: isize) {
-        unsafe { cursor.advance(offset) };
-    }
-
-    unsafe fn read_cursor(mut cursor: Self::Cursor) -> Self::Item {
-        unsafe { cursor.read_mut() }
+impl fmt::Display for ZipError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ShapeMismatch => f.write_str("zip producer shapes do not match"),
+            Self::AliasedMutableProducer => {
+                f.write_str("mutable zip producer does not have unique offsets")
+            }
+            Self::UnsupportedRank => {
+                f.write_str("zip rank exceeds inline capacity without alloc feature")
+            }
+            Self::UnsupportedStrides => {
+                f.write_str("zip producer does not expose affine axis strides")
+            }
+        }
     }
 }
 
 #[derive(Clone, Copy, Debug)]
-struct LockstepAxis<const K: usize> {
+struct ZipAxis<const K: usize> {
     len: usize,
     strides: [isize; K],
 }
 
-enum LockstepAxes<const K: usize> {
+enum ZipAxesStorage<const K: usize> {
     Inline {
-        buf: [LockstepAxis<K>; INLINE_CAP],
+        buf: [ZipAxis<K>; INLINE_CAP],
         len: usize,
     },
     #[cfg(feature = "alloc")]
-    Heap(Vec<LockstepAxis<K>>),
+    Heap(Vec<ZipAxis<K>>),
 }
 
-impl<const K: usize> LockstepAxes<K> {
-    fn new(capacity: usize) -> Self {
-        #[cfg(feature = "alloc")]
-        if capacity > INLINE_CAP {
-            return Self::Heap(Vec::with_capacity(capacity));
-        }
-        let _ = capacity;
+impl<const K: usize> ZipAxesStorage<K> {
+    fn new_empty() -> Self {
         Self::Inline {
-            buf: [LockstepAxis {
+            buf: [ZipAxis {
                 len: 0,
                 strides: [0; K],
             }; INLINE_CAP],
@@ -243,39 +206,7 @@ impl<const K: usize> LockstepAxes<K> {
         }
     }
 
-    fn push(&mut self, axis: LockstepAxis<K>) -> bool {
-        match self {
-            Self::Inline { buf, len } => {
-                if let Some(slot) = buf.get_mut(*len) {
-                    *slot = axis;
-                    *len += 1;
-                    true
-                } else {
-                    #[cfg(feature = "alloc")]
-                    {
-                        let mut heap = Vec::with_capacity(INLINE_CAP + 1);
-                        if let Some(prefix) = buf.get(..*len) {
-                            heap.extend_from_slice(prefix);
-                        }
-                        heap.push(axis);
-                        *self = Self::Heap(heap);
-                        true
-                    }
-                    #[cfg(not(feature = "alloc"))]
-                    {
-                        false
-                    }
-                }
-            }
-            #[cfg(feature = "alloc")]
-            Self::Heap(vec) => {
-                vec.push(axis);
-                true
-            }
-        }
-    }
-
-    fn as_slice(&self) -> &[LockstepAxis<K>] {
+    fn as_slice(&self) -> &[ZipAxis<K>] {
         match self {
             Self::Inline { buf, len } => buf.get(..*len).unwrap_or(&[]),
             #[cfg(feature = "alloc")]
@@ -283,7 +214,7 @@ impl<const K: usize> LockstepAxes<K> {
         }
     }
 
-    fn as_mut_slice(&mut self) -> &mut [LockstepAxis<K>] {
+    fn as_mut_slice(&mut self) -> &mut [ZipAxis<K>] {
         match self {
             Self::Inline { buf, len } => buf.get_mut(..*len).unwrap_or(&mut []),
             #[cfg(feature = "alloc")]
@@ -291,12 +222,40 @@ impl<const K: usize> LockstepAxes<K> {
         }
     }
 
+    #[cfg(feature = "alloc")]
+    fn push(&mut self, axis: ZipAxis<K>) {
+        match self {
+            Self::Inline { buf, len } => {
+                if let Some(slot) = buf.get_mut(*len) {
+                    *slot = axis;
+                    *len += 1;
+                } else {
+                    let mut vec = Vec::with_capacity(*len + 1);
+                    vec.extend_from_slice(buf.as_slice());
+                    vec.push(axis);
+                    *self = Self::Heap(vec);
+                }
+            }
+            Self::Heap(vec) => vec.push(axis),
+        }
+    }
+
+    #[cfg(not(feature = "alloc"))]
+    fn push(&mut self, axis: ZipAxis<K>) -> Result<(), ZipError> {
+        let Self::Inline { buf, len } = self;
+        if let Some(slot) = buf.get_mut(*len) {
+            *slot = axis;
+            *len += 1;
+            Ok(())
+        } else {
+            Err(ZipError::UnsupportedRank)
+        }
+    }
+
     fn truncate(&mut self, new_len: usize) {
         match self {
             Self::Inline { len, .. } => {
-                if new_len < *len {
-                    *len = new_len;
-                }
+                *len = (*len).min(new_len);
             }
             #[cfg(feature = "alloc")]
             Self::Heap(vec) => vec.truncate(new_len),
@@ -304,335 +263,392 @@ impl<const K: usize> LockstepAxes<K> {
     }
 }
 
-fn shapes_equal<S1: Shape, S2: Shape>(a: &S1, b: &S2) -> bool {
-    a.ndim() == b.ndim() && a.iter_lens().eq(b.iter_lens())
+struct ZipPlan<const K: usize> {
+    empty: bool,
+    axes: ZipAxesStorage<K>,
 }
 
-fn build_lockstep_axes<const K: usize, S: Shape>(
-    shape: &S,
-    stride_fn: impl Fn(usize) -> [isize; K],
-) -> Option<LockstepAxes<K>> {
-    let ndim = shape.ndim();
-    let mut axes = LockstepAxes::new(ndim);
-    let mut is_empty = false;
-
-    for (axis_idx, len) in shape.iter_lens().enumerate() {
-        if len == 0 {
-            is_empty = true;
-            break;
+impl<const K: usize> ZipPlan<K> {
+    fn build<Sh: Shape>(
+        shape: &Sh,
+        mut stride_at: impl FnMut(usize) -> Result<[isize; K], ZipError>,
+    ) -> Result<Self, ZipError> {
+        let rank = shape.ndim();
+        let mut axes = ZipAxesStorage::new_empty();
+        for axis in 0..rank {
+            let len = shape.axis_len(axis).ok_or(ZipError::ShapeMismatch)?;
+            if len == 0 {
+                return Ok(Self {
+                    empty: true,
+                    axes: ZipAxesStorage::new_empty(),
+                });
+            }
+            if len == 1 {
+                continue;
+            }
+            let strides = stride_at(axis)?;
+            #[cfg(feature = "alloc")]
+            axes.push(ZipAxis { len, strides });
+            #[cfg(not(feature = "alloc"))]
+            axes.push(ZipAxis { len, strides })?;
         }
-        if len == 1 {
-            continue;
-        }
-        let strides = stride_fn(axis_idx);
-        if !axes.push(LockstepAxis { len, strides }) {
-            return None;
-        }
+        coalesce_zip_axes(&mut axes);
+        Ok(Self { empty: false, axes })
     }
 
-    if is_empty {
-        axes.truncate(0);
-        return Some(axes);
+    fn run<B>(&self, init: B, mut step: impl FnMut(B, [isize; K]) -> B) -> B {
+        if self.empty {
+            return init;
+        }
+        let axes = self.axes.as_slice();
+        let Some((inner, outer)) = axes.split_last() else {
+            return step(init, [0; K]);
+        };
+        if outer.is_empty() {
+            let mut acc = init;
+            let mut offsets = [0_isize; K];
+            for _ in 0..inner.len {
+                acc = step(acc, offsets);
+                for k in 0..K {
+                    if let (Some(off), Some(&stride)) = (offsets.get_mut(k), inner.strides.get(k)) {
+                        *off = off.wrapping_add(stride);
+                    }
+                }
+            }
+            return acc;
+        }
+        #[cfg(feature = "alloc")]
+        let mut coords = OuterCoords::new(outer.len());
+        #[cfg(not(feature = "alloc"))]
+        let Some(mut coords) = OuterCoords::new(outer.len()) else {
+            return init;
+        };
+        let mut acc = init;
+        let mut outer_offsets = [0_isize; K];
+        loop {
+            let mut offsets = outer_offsets;
+            for _ in 0..inner.len {
+                acc = step(acc, offsets);
+                for k in 0..K {
+                    if let (Some(off), Some(&stride)) = (offsets.get_mut(k), inner.strides.get(k)) {
+                        *off = off.wrapping_add(stride);
+                    }
+                }
+            }
+            if !advance_outer(outer, coords.as_mut_slice(), &mut outer_offsets) {
+                break;
+            }
+        }
+        acc
     }
+}
 
-    if axes.as_slice().is_empty() {
-        let _ = axes.push(LockstepAxis {
-            len: 1,
-            strides: [0; K],
-        });
-        return Some(axes);
-    }
-
+fn coalesce_zip_axes<const K: usize>(axes: &mut ZipAxesStorage<K>) {
     let slice = axes.as_mut_slice();
+    if slice.len() <= 1 {
+        return;
+    }
     let mut write = 0_usize;
-    for read in 1..slice.len() {
-        let Some(&outer) = slice.get(write) else {
+    let mut read = 1_usize;
+    while read < slice.len() {
+        let Some(&prev) = slice.get(write) else {
             break;
         };
-        let Some(&inner) = slice.get(read) else {
+        let Some(&curr) = slice.get(read) else {
             break;
         };
-        let can_coalesce = isize::try_from(inner.len).is_ok_and(|inner_len| {
-            inner
-                .strides
-                .iter()
-                .zip(outer.strides.iter())
-                .all(|(&in_s, &out_s)| in_s.checked_mul(inner_len).is_some_and(|exp| exp == out_s))
-        });
-        if can_coalesce && let Some(merged_len) = outer.len.checked_mul(inner.len) {
+        let mut can_merge = true;
+        if let Ok(curr_len_isize) = isize::try_from(curr.len) {
+            for k in 0..K {
+                let expected = curr
+                    .strides
+                    .get(k)
+                    .and_then(|s| s.checked_mul(curr_len_isize));
+                if expected != prev.strides.get(k).copied() {
+                    can_merge = false;
+                    break;
+                }
+            }
+        } else {
+            can_merge = false;
+        }
+        if can_merge && let Some(merged_len) = prev.len.checked_mul(curr.len) {
             if let Some(slot) = slice.get_mut(write) {
-                *slot = LockstepAxis {
+                *slot = ZipAxis {
                     len: merged_len,
-                    strides: inner.strides,
+                    strides: curr.strides,
                 };
             }
         } else {
             write += 1;
             if let Some(slot) = slice.get_mut(write) {
-                *slot = inner;
+                *slot = curr;
+            }
+        }
+        read += 1;
+    }
+    axes.truncate(write + 1);
+}
+
+enum OuterCoords {
+    Inline {
+        buf: [usize; INLINE_CAP],
+        len: usize,
+    },
+    #[cfg(feature = "alloc")]
+    Heap(Vec<usize>),
+}
+
+impl OuterCoords {
+    #[cfg(feature = "alloc")]
+    fn new(len: usize) -> Self {
+        if len <= INLINE_CAP {
+            Self::Inline {
+                buf: [0; INLINE_CAP],
+                len,
+            }
+        } else {
+            Self::Heap(alloc::vec![0; len])
+        }
+    }
+
+    #[cfg(not(feature = "alloc"))]
+    const fn new(len: usize) -> Option<Self> {
+        if len <= INLINE_CAP {
+            Some(Self::Inline {
+                buf: [0; INLINE_CAP],
+                len,
+            })
+        } else {
+            None
+        }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [usize] {
+        match self {
+            Self::Inline { buf, len } => buf.get_mut(..*len).unwrap_or(&mut []),
+            #[cfg(feature = "alloc")]
+            Self::Heap(vec) => vec.as_mut_slice(),
+        }
+    }
+}
+
+fn advance_outer<const K: usize>(
+    outer: &[ZipAxis<K>],
+    coords: &mut [usize],
+    offsets: &mut [isize; K],
+) -> bool {
+    let mut axis = outer.len();
+    while axis > 0 {
+        axis -= 1;
+        let Some(&ax) = outer.get(axis) else {
+            return false;
+        };
+        let Some(coord) = coords.get_mut(axis) else {
+            return false;
+        };
+        if *coord + 1 < ax.len {
+            *coord += 1;
+            recompute_outer_offsets(outer, coords, offsets);
+            return true;
+        }
+        *coord = 0;
+    }
+    false
+}
+
+fn recompute_outer_offsets<const K: usize>(
+    outer: &[ZipAxis<K>],
+    coords: &[usize],
+    offsets: &mut [isize; K],
+) {
+    *offsets = [0; K];
+    for (ax, &coord) in outer.iter().zip(coords.iter()) {
+        if coord == 0 {
+            continue;
+        }
+        if let Ok(coord_isize) = isize::try_from(coord) {
+            for k in 0..K {
+                if let (Some(off), Some(&stride)) = (offsets.get_mut(k), ax.strides.get(k)) {
+                    *off = off.wrapping_add(coord_isize.wrapping_mul(stride));
+                }
             }
         }
     }
-    axes.truncate(write + 1);
-    Some(axes)
 }
 
+fn shapes_equal<A: Shape, B: Shape>(a: &A, b: &B) -> bool {
+    let rank = a.ndim();
+    if rank != b.ndim() {
+        return false;
+    }
+    for axis in 0..rank {
+        if a.axis_len(axis) != b.axis_len(axis) {
+            return false;
+        }
+    }
+    true
+}
+
+fn check_producer<P: Producer>(producer: &P) -> Result<(), ZipError> {
+    if producer.is_mutable() && !producer.is_unique() {
+        return Err(ZipError::AliasedMutableProducer);
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
 pub struct Zip<P> {
     producers: P,
 }
 
-impl<P: fmt::Debug> fmt::Debug for Zip<P> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Zip")
-            .field("producers", &self.producers)
-            .finish()
+impl<P0: Producer> Zip<(P0,)> {
+    pub fn try_from(p0: P0) -> Result<Self, ZipError> {
+        check_producer(&p0)?;
+        Ok(Self { producers: (p0,) })
     }
 }
 
-impl<P1: Producer> Zip<(P1,)> {
-    #[must_use]
-    pub fn try_from(p1: P1) -> Option<Self> {
-        if p1.is_mutable() && !p1.is_unique() {
-            return None;
-        }
-        Some(Self { producers: (p1,) })
-    }
-
-    #[must_use]
-    pub fn try_and<P2: Producer>(self, p2: P2) -> Option<Zip<(P1, P2)>> {
-        if p2.is_mutable() && !p2.is_unique() {
-            return None;
-        }
-        if !shapes_equal(self.producers.0.shape(), p2.shape()) {
-            return None;
-        }
-        Some(Zip {
-            producers: (self.producers.0, p2),
-        })
-    }
-
-    #[must_use]
-    pub fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (l1, r1) = self.producers.0.split_at(axis, index)?;
-        Some((Self { producers: (l1,) }, Self { producers: (r1,) }))
-    }
-
-    pub fn for_each<F>(self, mut f: F)
-    where
-        F: FnMut(P1::Item),
-    {
-        let () = self.fold((), |(), a| f(a));
-    }
-
-    #[must_use]
-    pub fn fold<B, F>(self, init: B, mut f: F) -> B
-    where
-        F: FnMut(B, P1::Item) -> B,
-    {
-        let p1 = self.producers.0;
-        let Some(axes) =
-            build_lockstep_axes::<1, _>(p1.shape(), |axis| [p1.axis_stride(axis).unwrap_or(0)])
-        else {
-            return init;
-        };
-        let c1 = p1.into_cursor();
-        fold_lockstep_1::<P1, B, F>(axes.as_slice(), c1, init, &mut f)
-    }
-}
-
-fn fold_lockstep_1<P1: Producer, B, F>(
-    axes: &[LockstepAxis<1>],
-    mut c1: P1::Cursor,
-    mut acc: B,
-    f: &mut F,
-) -> B
-where
-    F: FnMut(B, P1::Item) -> B,
-{
-    let Some((first, rest)) = axes.split_first() else {
-        return acc;
+macro_rules! first_ident {
+    ($first:ident $(, $rest:ident)*) => {
+        $first
     };
-    if rest.is_empty() {
-        let s1 = first.strides[0];
-        for _ in 0..first.len {
-            let v1 = unsafe { P1::read_cursor(c1) };
-            acc = f(acc, v1);
-            unsafe { P1::advance_cursor(&mut c1, s1) };
-        }
-        return acc;
-    }
-    let s1 = first.strides[0];
-    for _ in 0..first.len {
-        acc = fold_lockstep_1::<P1, B, F>(rest, c1, acc, f);
-        unsafe { P1::advance_cursor(&mut c1, s1) };
-    }
-    acc
 }
 
-impl<P1: Producer, P2: Producer> Zip<(P1, P2)> {
-    #[must_use]
-    pub fn try_and<P3: Producer>(self, p3: P3) -> Option<Zip<(P1, P2, P3)>> {
-        if p3.is_mutable() && !p3.is_unique() {
-            return None;
+macro_rules! impl_zip_arity {
+    ($k:expr; $(($P:ident, $p:ident, $c:ident, $l:ident, $r:ident, $i:tt)),+) => {
+        impl<$($P: Producer),+> Zip<($($P,)+)> {
+            #[must_use]
+            pub fn shape(&self) -> &P0::Shape {
+                self.producers.0.shape()
+            }
+
+            pub fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)>
+            where
+                $($P: SplitProducer,)+
+            {
+                let ($($p,)+) = self.producers;
+                $(let ($l, $r) = $p.split_at(axis, index)?;)+
+                Some((
+                    Zip { producers: ($($l,)+) },
+                    Zip { producers: ($($r,)+) },
+                ))
+            }
+
+            pub fn for_each<F>(self, mut f: F) -> Result<(), ZipError>
+            where
+                F: FnMut($($P::Item),+),
+            {
+                self.fold((), |(), $($p),+| f($($p),+))
+            }
+
+            pub fn fold<B, F>(self, init: B, mut f: F) -> Result<B, ZipError>
+            where
+                F: FnMut(B, $($P::Item),+) -> B,
+            {
+                let ($($p,)+) = self.producers;
+                let plan = ZipPlan::<$k>::build(first_ident!($($p),+).shape(), |axis| {
+                    Ok([$(
+                        $p.axis_stride(axis).ok_or(ZipError::UnsupportedStrides)?
+                    ),+])
+                })?;
+                $(let $c = $p.into_cursor();)+
+                Ok(plan.run(init, |acc, offsets| {
+                    $(
+                        let mut $p = $c;
+                        let offset = offsets.get($i).copied().unwrap_or(0);
+                        unsafe { $P::advance_cursor(&mut $p, offset) };
+                        let $p = unsafe { $P::read_cursor($p) };
+                    )+
+                    f(acc, $($p),+)
+                }))
+            }
         }
-        if !shapes_equal(self.producers.0.shape(), p3.shape()) {
-            return None;
-        }
-        Some(Zip {
-            producers: (self.producers.0, self.producers.1, p3),
-        })
-    }
-
-    #[must_use]
-    pub fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (l1, r1) = self.producers.0.split_at(axis, index)?;
-        let (l2, r2) = self.producers.1.split_at(axis, index)?;
-        Some((
-            Self {
-                producers: (l1, l2),
-            },
-            Self {
-                producers: (r1, r2),
-            },
-        ))
-    }
-
-    pub fn for_each<F>(self, mut f: F)
-    where
-        F: FnMut(P1::Item, P2::Item),
-    {
-        let () = self.fold((), |(), a, b| f(a, b));
-    }
-
-    #[must_use]
-    pub fn fold<B, F>(self, init: B, mut f: F) -> B
-    where
-        F: FnMut(B, P1::Item, P2::Item) -> B,
-    {
-        let (p1, p2) = self.producers;
-        let Some(axes) = build_lockstep_axes::<2, _>(p1.shape(), |axis| {
-            [
-                p1.axis_stride(axis).unwrap_or(0),
-                p2.axis_stride(axis).unwrap_or(0),
-            ]
-        }) else {
-            return init;
-        };
-        let c1 = p1.into_cursor();
-        let c2 = p2.into_cursor();
-        fold_lockstep_2::<P1, P2, B, F>(axes.as_slice(), c1, c2, init, &mut f)
-    }
-}
-
-fn fold_lockstep_2<P1: Producer, P2: Producer, B, F>(
-    axes: &[LockstepAxis<2>],
-    mut c1: P1::Cursor,
-    mut c2: P2::Cursor,
-    mut acc: B,
-    f: &mut F,
-) -> B
-where
-    F: FnMut(B, P1::Item, P2::Item) -> B,
-{
-    let Some((first, rest)) = axes.split_first() else {
-        return acc;
     };
-    let [s1, s2] = first.strides;
-    if rest.is_empty() {
-        for _ in 0..first.len {
-            let v1 = unsafe { P1::read_cursor(c1) };
-            let v2 = unsafe { P2::read_cursor(c2) };
-            acc = f(acc, v1, v2);
-            unsafe { P1::advance_cursor(&mut c1, s1) };
-            unsafe { P2::advance_cursor(&mut c2, s2) };
+}
+
+macro_rules! impl_zip_and {
+    ($($P:ident : $p:ident),+ => $Q:ident) => {
+        impl<$($P: Producer),+> Zip<($($P,)+)> {
+            pub fn try_and<$Q: Producer>(self, next: $Q) -> Result<Zip<($($P,)+ $Q,)>, ZipError> {
+                check_producer(&next)?;
+                if !shapes_equal(self.producers.0.shape(), next.shape()) {
+                    return Err(ZipError::ShapeMismatch);
+                }
+                let ($($p,)+) = self.producers;
+                Ok(Zip {
+                    producers: ($($p,)+ next,),
+                })
+            }
         }
-        return acc;
-    }
-    for _ in 0..first.len {
-        acc = fold_lockstep_2::<P1, P2, B, F>(rest, c1, c2, acc, f);
-        unsafe { P1::advance_cursor(&mut c1, s1) };
-        unsafe { P2::advance_cursor(&mut c2, s2) };
-    }
-    acc
-}
-
-impl<P1: Producer, P2: Producer, P3: Producer> Zip<(P1, P2, P3)> {
-    #[must_use]
-    pub fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (l1, r1) = self.producers.0.split_at(axis, index)?;
-        let (l2, r2) = self.producers.1.split_at(axis, index)?;
-        let (l3, r3) = self.producers.2.split_at(axis, index)?;
-        Some((
-            Self {
-                producers: (l1, l2, l3),
-            },
-            Self {
-                producers: (r1, r2, r3),
-            },
-        ))
-    }
-
-    pub fn for_each<F>(self, mut f: F)
-    where
-        F: FnMut(P1::Item, P2::Item, P3::Item),
-    {
-        let () = self.fold((), |(), a, b, c| f(a, b, c));
-    }
-
-    #[must_use]
-    pub fn fold<B, F>(self, init: B, mut f: F) -> B
-    where
-        F: FnMut(B, P1::Item, P2::Item, P3::Item) -> B,
-    {
-        let (p1, p2, p3) = self.producers;
-        let Some(axes) = build_lockstep_axes::<3, _>(p1.shape(), |axis| {
-            [
-                p1.axis_stride(axis).unwrap_or(0),
-                p2.axis_stride(axis).unwrap_or(0),
-                p3.axis_stride(axis).unwrap_or(0),
-            ]
-        }) else {
-            return init;
-        };
-        let c1 = p1.into_cursor();
-        let c2 = p2.into_cursor();
-        let c3 = p3.into_cursor();
-        fold_lockstep_3::<P1, P2, P3, B, F>(axes.as_slice(), c1, c2, c3, init, &mut f)
-    }
-}
-
-fn fold_lockstep_3<P1: Producer, P2: Producer, P3: Producer, B, F>(
-    axes: &[LockstepAxis<3>],
-    mut c1: P1::Cursor,
-    mut c2: P2::Cursor,
-    mut c3: P3::Cursor,
-    mut acc: B,
-    f: &mut F,
-) -> B
-where
-    F: FnMut(B, P1::Item, P2::Item, P3::Item) -> B,
-{
-    let Some((first, rest)) = axes.split_first() else {
-        return acc;
     };
-    let [s1, s2, s3] = first.strides;
-    if rest.is_empty() {
-        for _ in 0..first.len {
-            let v1 = unsafe { P1::read_cursor(c1) };
-            let v2 = unsafe { P2::read_cursor(c2) };
-            let v3 = unsafe { P3::read_cursor(c3) };
-            acc = f(acc, v1, v2, v3);
-            unsafe { P1::advance_cursor(&mut c1, s1) };
-            unsafe { P2::advance_cursor(&mut c2, s2) };
-            unsafe { P3::advance_cursor(&mut c3, s3) };
-        }
-        return acc;
+}
+
+impl_zip_arity!(1; (P0, p0, c0, l0, r0, 0));
+impl_zip_arity!(2; (P0, p0, c0, l0, r0, 0), (P1, p1, c1, l1, r1, 1));
+impl_zip_arity!(3; (P0, p0, c0, l0, r0, 0), (P1, p1, c1, l1, r1, 1), (P2, p2, c2, l2, r2, 2));
+impl_zip_arity!(4; (P0, p0, c0, l0, r0, 0), (P1, p1, c1, l1, r1, 1), (P2, p2, c2, l2, r2, 2), (P3, p3, c3, l3, r3, 3));
+impl_zip_arity!(5; (P0, p0, c0, l0, r0, 0), (P1, p1, c1, l1, r1, 1), (P2, p2, c2, l2, r2, 2), (P3, p3, c3, l3, r3, 3), (P4, p4, c4, l4, r4, 4));
+impl_zip_arity!(6; (P0, p0, c0, l0, r0, 0), (P1, p1, c1, l1, r1, 1), (P2, p2, c2, l2, r2, 2), (P3, p3, c3, l3, r3, 3), (P4, p4, c4, l4, r4, 4), (P5, p5, c5, l5, r5, 5));
+impl_zip_arity!(7; (P0, p0, c0, l0, r0, 0), (P1, p1, c1, l1, r1, 1), (P2, p2, c2, l2, r2, 2), (P3, p3, c3, l3, r3, 3), (P4, p4, c4, l4, r4, 4), (P5, p5, c5, l5, r5, 5), (P6, p6, c6, l6, r6, 6));
+impl_zip_arity!(8; (P0, p0, c0, l0, r0, 0), (P1, p1, c1, l1, r1, 1), (P2, p2, c2, l2, r2, 2), (P3, p3, c3, l3, r3, 3), (P4, p4, c4, l4, r4, 4), (P5, p5, c5, l5, r5, 5), (P6, p6, c6, l6, r6, 6), (P7, p7, c7, l7, r7, 7));
+impl_zip_arity!(9; (P0, p0, c0, l0, r0, 0), (P1, p1, c1, l1, r1, 1), (P2, p2, c2, l2, r2, 2), (P3, p3, c3, l3, r3, 3), (P4, p4, c4, l4, r4, 4), (P5, p5, c5, l5, r5, 5), (P6, p6, c6, l6, r6, 6), (P7, p7, c7, l7, r7, 7), (P8, p8, c8, l8, r8, 8));
+impl_zip_arity!(10; (P0, p0, c0, l0, r0, 0), (P1, p1, c1, l1, r1, 1), (P2, p2, c2, l2, r2, 2), (P3, p3, c3, l3, r3, 3), (P4, p4, c4, l4, r4, 4), (P5, p5, c5, l5, r5, 5), (P6, p6, c6, l6, r6, 6), (P7, p7, c7, l7, r7, 7), (P8, p8, c8, l8, r8, 8), (P9, p9, c9, l9, r9, 9));
+impl_zip_arity!(11; (P0, p0, c0, l0, r0, 0), (P1, p1, c1, l1, r1, 1), (P2, p2, c2, l2, r2, 2), (P3, p3, c3, l3, r3, 3), (P4, p4, c4, l4, r4, 4), (P5, p5, c5, l5, r5, 5), (P6, p6, c6, l6, r6, 6), (P7, p7, c7, l7, r7, 7), (P8, p8, c8, l8, r8, 8), (P9, p9, c9, l9, r9, 9), (P10, p10, c10, l10, r10, 10));
+impl_zip_arity!(12; (P0, p0, c0, l0, r0, 0), (P1, p1, c1, l1, r1, 1), (P2, p2, c2, l2, r2, 2), (P3, p3, c3, l3, r3, 3), (P4, p4, c4, l4, r4, 4), (P5, p5, c5, l5, r5, 5), (P6, p6, c6, l6, r6, 6), (P7, p7, c7, l7, r7, 7), (P8, p8, c8, l8, r8, 8), (P9, p9, c9, l9, r9, 9), (P10, p10, c10, l10, r10, 10), (P11, p11, c11, l11, r11, 11));
+
+impl_zip_and!(P0: p0 => P1);
+impl_zip_and!(P0: p0, P1: p1 => P2);
+impl_zip_and!(P0: p0, P1: p1, P2: p2 => P3);
+impl_zip_and!(P0: p0, P1: p1, P2: p2, P3: p3 => P4);
+impl_zip_and!(P0: p0, P1: p1, P2: p2, P3: p3, P4: p4 => P5);
+impl_zip_and!(P0: p0, P1: p1, P2: p2, P3: p3, P4: p4, P5: p5 => P6);
+impl_zip_and!(P0: p0, P1: p1, P2: p2, P3: p3, P4: p4, P5: p5, P6: p6 => P7);
+impl_zip_and!(P0: p0, P1: p1, P2: p2, P3: p3, P4: p4, P5: p5, P6: p6, P7: p7 => P8);
+impl_zip_and!(P0: p0, P1: p1, P2: p2, P3: p3, P4: p4, P5: p5, P6: p6, P7: p7, P8: p8 => P9);
+impl_zip_and!(P0: p0, P1: p1, P2: p2, P3: p3, P4: p4, P5: p5, P6: p6, P7: p7, P8: p8, P9: p9 => P10);
+impl_zip_and!(P0: p0, P1: p1, P2: p2, P3: p3, P4: p4, P5: p5, P6: p6, P7: p7, P8: p8, P9: p9, P10: p10 => P11);
+
+#[cfg(kani)]
+mod kani_proofs {
+    use nd_core::{ArrayView, ArrayViewMut};
+    use nd_layout::LaneLayout;
+
+    use crate::Zip;
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn zip_two_lanes_mut_stays_in_bounds() {
+        let mut dst = [0_u8; 2];
+        let src = [1_u8, 2];
+        let len: usize = kani::any();
+        let s0: isize = kani::any();
+        let s1: isize = kani::any();
+        let z0: usize = kani::any();
+        let z1: usize = kani::any();
+        kani::assume(len <= 2);
+        kani::assume((-1..=1).contains(&s0) && (-1..=1).contains(&s1));
+        kani::assume(z0 <= 2 && z1 <= 2);
+
+        let Some(l0) = LaneLayout::try_new(len, s0) else {
+            return;
+        };
+        let Some(l1) = LaneLayout::try_new(len, s1) else {
+            return;
+        };
+        let Some(dst_view) = ArrayViewMut::try_from_slice(&mut dst, l0, z0) else {
+            return;
+        };
+        let Some(src_view) = ArrayView::try_from_slice(&src, l1, z1) else {
+            return;
+        };
+
+        let Ok(zip) = Zip::try_from(dst_view).and_then(|z| z.try_and(src_view)) else {
+            return;
+        };
+        let res = zip.for_each(|out, &val| {
+            *out = out.wrapping_add(val);
+        });
+        assert!(res.is_ok());
     }
-    for _ in 0..first.len {
-        acc = fold_lockstep_3::<P1, P2, P3, B, F>(rest, c1, c2, c3, acc, f);
-        unsafe { P1::advance_cursor(&mut c1, s1) };
-        unsafe { P2::advance_cursor(&mut c2, s2) };
-        unsafe { P3::advance_cursor(&mut c3, s3) };
-    }
-    acc
 }
