@@ -92,6 +92,12 @@ pub unsafe trait IndexAxis: Layout {
 
     #[must_use]
     fn index_axis(self, axis: usize, index: usize) -> Option<(Self::Indexed, isize)>;
+
+    #[inline]
+    #[must_use]
+    fn axis_uniform_step(&self, _axis: usize) -> Option<(Self::Indexed, isize)> {
+        None
+    }
 }
 
 pub trait InsertAxis: Layout {
