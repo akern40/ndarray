@@ -1,0 +1,26 @@
+[package]
+name = "nd-zip"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["alloc"]
+alloc = ["nd-layout/alloc", "nd-strided/alloc"]
+
+[dependencies]
+nd-core = { path = "../nd-core" }
+nd-layout = { path = "../nd-layout" }
+nd-storage = { path = "../nd-storage" }
+nd-strided = { path = "../nd-strided" }
+
+[dev-dependencies]
+hegeltest.workspace = true
+nd-bits = { path = "../nd-bits" }
+nd-owned = { path = "../nd-owned" }
+
+[lints]
+workspace = true
