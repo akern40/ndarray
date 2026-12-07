@@ -767,6 +767,9 @@ pub fn validate_cursor_storage_layout<S: CursorStorage, L: Layout>(
         if min_pos >= cursor_len || max_pos >= cursor_len {
             return None;
         }
+        if storage.is_dense() {
+            return Some(());
+        }
     }
 
     if layout.shape().iter_lens().any(|len| len == 0) {

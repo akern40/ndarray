@@ -423,3 +423,79 @@ fn contiguous_windows_fold_sum(bencher: Bencher<'_, '_>) {
         },
     );
 }
+
+#[divan::bench]
+fn ndarray_contiguous_lanes_fold_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Ok(view) = ArrayView2::from_shape((ROWS, COLS), &data) else {
+        unreachable!()
+    };
+
+    bench_with(
+        bencher,
+        || view,
+        |view| {
+            view.lanes(ndarray::Axis(1))
+                .into_iter()
+                .fold(0_u64, |acc, lane| {
+                    acc.wrapping_add(lane.fold(0_u64, |s, &x| s.wrapping_add(x)))
+                })
+        },
+    );
+}
+
+#[divan::bench]
+fn ndarray_contiguous_axis_iter_fold_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Ok(view) = ArrayView2::from_shape((ROWS, COLS), &data) else {
+        unreachable!()
+    };
+
+    bench_with(
+        bencher,
+        || view,
+        |view| {
+            view.axis_iter(ndarray::Axis(0)).fold(0_u64, |acc, row| {
+                acc.wrapping_add(row.fold(0_u64, |s, &x| s.wrapping_add(x)))
+            })
+        },
+    );
+}
+
+#[divan::bench]
+fn ndarray_contiguous_exact_chunks_fold_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Ok(view) = ArrayView2::from_shape((ROWS, COLS), &data) else {
+        unreachable!()
+    };
+
+    bench_with(
+        bencher,
+        || view,
+        |view| {
+            view.exact_chunks((8, 8))
+                .into_iter()
+                .fold(0_u64, |acc, chunk| {
+                    acc.wrapping_add(chunk.fold(0_u64, |s, &x| s.wrapping_add(x)))
+                })
+        },
+    );
+}
+
+#[divan::bench]
+fn ndarray_contiguous_windows_fold_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Ok(view) = ArrayView2::from_shape((ROWS, COLS), &data) else {
+        unreachable!()
+    };
+
+    bench_with(
+        bencher,
+        || view,
+        |view| {
+            view.windows((4, 4)).into_iter().fold(0_u64, |acc, win| {
+                acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
+            })
+        },
+    );
+}
