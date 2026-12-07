@@ -160,7 +160,8 @@ pub(crate) fn fold_validated<'a, S, B, F>(
 ) -> B
 where
     S: CursorStorage,
-    F: FnMut(B, <S::Cursor<'a> as Cursor>::Item) -> B,
+    S::Cursor: 'a,
+    F: FnMut(B, <S::Cursor as Cursor>::Item<'a>) -> B,
 {
     if validated.total_len == 0 {
         return init;
@@ -187,7 +188,8 @@ where
 pub(crate) fn for_each_validated<'a, S, F>(storage: &'a S, validated: ValidatedPlan<'_>, mut f: F)
 where
     S: CursorStorage,
-    F: FnMut(<S::Cursor<'a> as Cursor>::Item),
+    S::Cursor: 'a,
+    F: FnMut(<S::Cursor as Cursor>::Item<'a>),
 {
     fold_validated(storage, validated, (), |(), elem| f(elem));
 }
@@ -195,8 +197,9 @@ where
 pub(crate) fn fold_fallback<'a, S, L, B, F>(array: &'a ArrayBase<S, L>, mut init: B, mut f: F) -> B
 where
     S: CursorStorage,
+    S::Cursor: 'a,
     L: Layout,
-    F: FnMut(B, <S::Cursor<'a> as Cursor>::Item) -> B,
+    F: FnMut(B, <S::Cursor as Cursor>::Item<'a>) -> B,
 {
     let storage = array.storage();
     let zero_position = array.zero_position();
@@ -269,7 +272,7 @@ impl<'a, T> SliceWriter<'a, T> {
         true
     }
 
-    unsafe fn write_mapped_cursor<C, F>(
+    unsafe fn write_mapped_cursor<'b, C, F>(
         &mut self,
         cursor: C,
         len: usize,
@@ -277,8 +280,8 @@ impl<'a, T> SliceWriter<'a, T> {
         mut f: F,
     ) -> bool
     where
-        C: Cursor,
-        F: FnMut(C::Item) -> T,
+        C: Cursor + 'b,
+        F: FnMut(C::Item<'b>) -> T,
     {
         let Some(end) = self.written.checked_add(len) else {
             return false;
@@ -327,9 +330,10 @@ impl<T> FromArray<T> for Vec<T> {
 pub(crate) fn collect_mapped_array<'a, S, L, U, C, F>(array: &'a ArrayBase<S, L>, mut f: F) -> C
 where
     S: CursorStorage,
+    S::Cursor: 'a,
     L: AffineTraversal,
     C: FromArray<U>,
-    F: FnMut(<S::Cursor<'a> as Cursor>::Item) -> U,
+    F: FnMut(<S::Cursor as Cursor>::Item<'a>) -> U,
 {
     let storage = array.storage();
     let zero_position = array.zero_position();
@@ -384,8 +388,9 @@ impl<'a, S: Storage, L: Layout, F> Map<'a, S, L, F> {
 impl<'a, S, L, U, F> Map<'a, S, L, F>
 where
     S: CursorStorage,
+    S::Cursor: 'a,
     L: AffineTraversal,
-    F: FnMut(<S::Cursor<'a> as Cursor>::Item) -> U,
+    F: FnMut(<S::Cursor as Cursor>::Item<'a>) -> U,
 {
     #[must_use]
     pub fn collect<C: FromArray<U>>(self) -> C {

@@ -1,21 +1,26 @@
 use alloc::vec::Vec;
 use core::fmt;
-use core::marker::PhantomData;
 use core::ptr::NonNull;
 
 use crate::Storage;
 
 pub trait Cursor: Copy {
-    type Item;
+    type Elem;
+    type Item<'a>
+    where
+        Self: 'a;
 
     unsafe fn advance(&mut self, stride: isize);
 
-    unsafe fn read(&self) -> Self::Item;
+    unsafe fn read<'a>(&self) -> Self::Item<'a>
+    where
+        Self: 'a;
 
     #[inline]
-    unsafe fn fold_run<B, F>(mut self, len: usize, stride: isize, mut init: B, mut f: F) -> B
+    unsafe fn fold_run<'a, B, F>(mut self, len: usize, stride: isize, mut init: B, mut f: F) -> B
     where
-        F: FnMut(B, Self::Item) -> B,
+        Self: 'a,
+        F: FnMut(B, Self::Item<'a>) -> B,
     {
         if len == 0 {
             return init;
@@ -35,43 +40,37 @@ pub trait Cursor: Copy {
 }
 
 pub unsafe trait CursorStorage: Storage {
-    type Cursor<'a>: Cursor
-    where
-        Self: 'a;
+    type Cursor: Cursor<Elem = Self::Elem>;
 
     fn cursor_len(&self) -> usize;
 
-    unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor<'_>;
+    unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor;
 }
 
-pub struct PtrCursor<'a, T> {
+pub struct PtrCursor<T> {
     ptr: NonNull<T>,
-    _marker: PhantomData<&'a T>,
 }
 
-impl<T> Clone for PtrCursor<'_, T> {
+impl<T> Clone for PtrCursor<T> {
     #[inline]
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<T> Copy for PtrCursor<'_, T> {}
+impl<T> Copy for PtrCursor<T> {}
 
-impl<T> fmt::Debug for PtrCursor<'_, T> {
+impl<T> fmt::Debug for PtrCursor<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PtrCursor").field("ptr", &self.ptr).finish()
     }
 }
 
-impl<'a, T> PtrCursor<'a, T> {
+impl<T> PtrCursor<T> {
     #[inline]
     #[must_use]
     pub const fn from_ptr(ptr: NonNull<T>) -> Self {
-        Self {
-            ptr,
-            _marker: PhantomData,
-        }
+        Self { ptr }
     }
 
     #[inline]
@@ -82,13 +81,20 @@ impl<'a, T> PtrCursor<'a, T> {
 
     #[inline]
     #[must_use]
-    pub unsafe fn as_slice(self, len: usize) -> &'a [T] {
+    pub unsafe fn as_slice<'a>(self, len: usize) -> &'a [T]
+    where
+        T: 'a,
+    {
         unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), len) }
     }
 }
 
-impl<'a, T> Cursor for PtrCursor<'a, T> {
-    type Item = &'a T;
+impl<T> Cursor for PtrCursor<T> {
+    type Elem = T;
+    type Item<'a>
+        = &'a T
+    where
+        Self: 'a;
 
     #[inline]
     unsafe fn advance(&mut self, stride: isize) {
@@ -96,13 +102,17 @@ impl<'a, T> Cursor for PtrCursor<'a, T> {
     }
 
     #[inline]
-    unsafe fn read(&self) -> &'a T {
+    unsafe fn read<'a>(&self) -> &'a T
+    where
+        Self: 'a,
+    {
         unsafe { self.ptr.as_ref() }
     }
 
     #[inline]
-    unsafe fn fold_run<B, F>(self, len: usize, stride: isize, mut init: B, mut f: F) -> B
+    unsafe fn fold_run<'a, B, F>(self, len: usize, stride: isize, mut init: B, mut f: F) -> B
     where
+        Self: 'a,
         F: FnMut(B, &'a T) -> B,
     {
         if len == 0 {
@@ -128,10 +138,7 @@ impl<'a, T> Cursor for PtrCursor<'a, T> {
 }
 
 unsafe impl<T> CursorStorage for &[T] {
-    type Cursor<'a>
-        = PtrCursor<'a, T>
-    where
-        Self: 'a;
+    type Cursor = PtrCursor<T>;
 
     #[inline]
     fn cursor_len(&self) -> usize {
@@ -139,7 +146,7 @@ unsafe impl<T> CursorStorage for &[T] {
     }
 
     #[inline]
-    unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor<'_> {
+    unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor {
         let base = NonNull::from(*self).cast::<T>();
         let ptr = unsafe { base.add(pos) };
         PtrCursor::from_ptr(ptr)
@@ -147,10 +154,7 @@ unsafe impl<T> CursorStorage for &[T] {
 }
 
 unsafe impl<T> CursorStorage for &mut [T] {
-    type Cursor<'a>
-        = PtrCursor<'a, T>
-    where
-        Self: 'a;
+    type Cursor = PtrCursor<T>;
 
     #[inline]
     fn cursor_len(&self) -> usize {
@@ -158,7 +162,7 @@ unsafe impl<T> CursorStorage for &mut [T] {
     }
 
     #[inline]
-    unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor<'_> {
+    unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor {
         let base = NonNull::from(&**self).cast::<T>();
         let ptr = unsafe { base.add(pos) };
         PtrCursor::from_ptr(ptr)
@@ -166,10 +170,7 @@ unsafe impl<T> CursorStorage for &mut [T] {
 }
 
 unsafe impl<T> CursorStorage for Vec<T> {
-    type Cursor<'a>
-        = PtrCursor<'a, T>
-    where
-        Self: 'a;
+    type Cursor = PtrCursor<T>;
 
     #[inline]
     fn cursor_len(&self) -> usize {
@@ -177,7 +178,7 @@ unsafe impl<T> CursorStorage for Vec<T> {
     }
 
     #[inline]
-    unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor<'_> {
+    unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor {
         let base = NonNull::from(self.as_slice()).cast::<T>();
         let ptr = unsafe { base.add(pos) };
         PtrCursor::from_ptr(ptr)
