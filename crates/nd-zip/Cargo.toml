@@ -9,18 +9,23 @@ publish.workspace = true
 
 [features]
 default = ["alloc"]
-alloc = ["nd-layout/alloc", "nd-strided/alloc"]
+alloc = ["nd-layout/alloc"]
 
 [dependencies]
 nd-core = { path = "../nd-core" }
 nd-layout = { path = "../nd-layout" }
 nd-storage = { path = "../nd-storage" }
-nd-strided = { path = "../nd-strided" }
 
 [dev-dependencies]
+divan.workspace = true
 hegeltest.workspace = true
 nd-bits = { path = "../nd-bits" }
 nd-owned = { path = "../nd-owned" }
+nd-strided = { path = "../nd-strided" }
+
+[[bench]]
+name = "zip"
+harness = false
 
 [lints]
 workspace = true
