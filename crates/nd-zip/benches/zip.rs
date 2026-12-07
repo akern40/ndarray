@@ -92,3 +92,57 @@ fn zip3_contiguous_axpy(bencher: Bencher<'_, '_>) {
         },
     );
 }
+
+#[divan::bench]
+fn ndarray_zip2_contiguous_dot_product(bencher: Bencher<'_, '_>) {
+    let n = ROWS * COLS;
+    let a: Vec<u64> = (0..n).map(|i| i as u64 + 1).collect();
+    let b: Vec<u64> = (0..n).map(|i| (i as u64).wrapping_mul(3) + 1).collect();
+    let Ok(va) = ndarray::ArrayView2::from_shape((ROWS, COLS), &a) else {
+        unreachable!()
+    };
+    let Ok(vb) = ndarray::ArrayView2::from_shape((ROWS, COLS), &b) else {
+        unreachable!()
+    };
+
+    bench_with(
+        bencher,
+        || (va, vb),
+        |(va, vb)| {
+            ndarray::Zip::from(&va)
+                .and(&vb)
+                .fold(0_u64, |acc, &x, &y| acc.wrapping_add(x.wrapping_mul(y)))
+        },
+    );
+}
+
+#[divan::bench]
+fn ndarray_zip3_contiguous_axpy(bencher: Bencher<'_, '_>) {
+    let n = ROWS * COLS;
+    let x: Vec<u64> = (0..n).map(|i| i as u64 + 1).collect();
+    let y: Vec<u64> = (0..n).map(|i| (i as u64).wrapping_mul(5)).collect();
+    let mut out = vec![0_u64; n];
+    let Ok(vx) = ndarray::ArrayView2::from_shape((ROWS, COLS), &x) else {
+        unreachable!()
+    };
+    let Ok(vy) = ndarray::ArrayView2::from_shape((ROWS, COLS), &y) else {
+        unreachable!()
+    };
+
+    bench_with(
+        bencher,
+        || (vx, vy),
+        |(vx, vy)| {
+            let Ok(mut vo) = ndarray::ArrayViewMut2::from_shape((ROWS, COLS), &mut out) else {
+                return 0_u64;
+            };
+            ndarray::Zip::from(&mut vo)
+                .and(&vx)
+                .and(&vy)
+                .for_each(|dst, &a, &b| {
+                    *dst = a.wrapping_mul(2).wrapping_add(b);
+                });
+            out.first().copied().unwrap_or(0)
+        },
+    );
+}

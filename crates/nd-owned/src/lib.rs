@@ -163,6 +163,11 @@ unsafe impl<T> CursorStorage for OwnedBuf<T> {
     }
 
     #[inline]
+    fn is_dense(&self) -> bool {
+        true
+    }
+
+    #[inline]
     unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor {
         let ptr = unsafe { self.ptr.add(pos) };
         PtrCursor::from_ptr(ptr)
