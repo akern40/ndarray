@@ -5,11 +5,13 @@ use core::mem::size_of;
 use core::ops::{Deref, DerefMut};
 use core::ptr;
 
-use nd_layout::{AffineTraversal, IndexSpace, Layout, Ranked, Shape};
+use nd_layout::{AffineTraversal, IndexAxis, IndexSpace, LaneLayout, Layout, Ranked, Shape};
 use nd_storage::{Cursor, CursorMut, CursorStorage, CursorStorageMut, PtrCursor, StableStorage};
 
 use crate::traversal::{collect_mapped_array, fold_fallback, fold_plan, for_each_plan};
-use crate::{FromArray, Map, OffsetIter};
+use crate::{
+    AxisIter, AxisIterMut, FromArray, Map, OffsetIter, OffsetIterMut, TileIter, TileIterMut,
+};
 
 #[derive(Clone, Copy)]
 struct ArrayParts<C: Cursor, L: Layout, Tail: ?Sized> {
@@ -204,6 +206,28 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
         unsafe { cursor.advance(offset) };
         Some(unsafe { cursor.read_mut() })
     }
+
+    #[inline]
+    #[must_use]
+    pub fn try_iter_mut(&mut self) -> Option<OffsetIterMut<'_, C, L>> {
+        OffsetIterMut::new(self)
+    }
+}
+
+impl<C: Cursor, L: IndexAxis> ArrayRef<C, L> {
+    #[inline]
+    #[must_use]
+    pub fn axis_iter(&self, axis: usize) -> Option<AxisIter<'_, C, L>> {
+        AxisIter::new(self, axis)
+    }
+}
+
+impl<C: CursorMut, L: IndexAxis> ArrayRef<C, L> {
+    #[inline]
+    #[must_use]
+    pub fn axis_iter_mut(&mut self, axis: usize) -> Option<AxisIterMut<'_, C, L>> {
+        AxisIterMut::new(self, axis)
+    }
 }
 
 impl<C: Cursor, L: AffineTraversal> ArrayRef<C, L> {
@@ -257,6 +281,23 @@ impl<C: Cursor, L: AffineTraversal> ArrayRef<C, L> {
         Out: FromArray<C::Elem>,
     {
         collect_mapped_array(self, |item| item.borrow().clone())
+    }
+
+    #[must_use]
+    pub fn lanes(&self, axis: usize) -> Option<TileIter<'_, C, LaneLayout>> {
+        let (outer, lane) = self.0.layout.lane_plan(axis)?.into_parts();
+        Some(TileIter::new(self.0.cursor, outer, lane))
+    }
+}
+
+impl<C: CursorMut, L: AffineTraversal> ArrayRef<C, L> {
+    #[must_use]
+    pub fn lanes_mut(&mut self, axis: usize) -> Option<TileIterMut<'_, C, LaneLayout>> {
+        if !self.0.layout.is_unique() {
+            return None;
+        }
+        let (outer, lane) = self.0.layout.lane_plan(axis)?.into_parts();
+        Some(unsafe { TileIterMut::new(self.0.cursor, outer, lane) })
     }
 }
 
