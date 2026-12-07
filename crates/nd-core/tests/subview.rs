@@ -1,0 +1,120 @@
+extern crate alloc;
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use nd_core::{
+    Array, ArrayView, ArrayViewMut, AxisIter, AxisIterMut, OffsetIterMut, TileIter, TileIterMut,
+};
+use nd_layout::{InvertAxis, LaneLayout, Order, ShapeN};
+use nd_owned::OwnedBuf;
+use nd_storage::PtrCursor;
+use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
+
+const fn assert_send<T: Send>() {}
+const fn assert_sync<T: Sync>() {}
+
+#[test]
+fn iter_mut_updates_unique_layout_and_rejects_aliased_layout() {
+    let layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), Order::RowMajor).unwrap();
+    let mut data = [1_i32, 2, 3, 4, 5, 6];
+    let mut view = ArrayViewMut::try_from_slice(&mut data, layout, 0).unwrap();
+
+    for value in view.try_iter_mut().unwrap() {
+        *value *= 10;
+    }
+    assert_eq!(data, [10, 20, 30, 40, 50, 60]);
+
+    let aliased = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([0, 1])).unwrap();
+    let mut aliased_view = ArrayViewMut::try_from_slice(&mut data, aliased, 0).unwrap();
+    assert!(aliased_view.try_iter_mut().is_none());
+
+    assert_send::<OffsetIterMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
+    assert_sync::<OffsetIterMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
+}
+
+#[test]
+fn axis_iter_and_axis_iter_mut_cover_rows_and_cols_both_directions() {
+    let layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), Order::RowMajor).unwrap();
+    let mut array = Array::try_new(OwnedBuf::from(vec![1_i32, 2, 3, 4, 5, 6]), layout, 0).unwrap();
+
+    let rows: Vec<Vec<i32>> = array
+        .axis_iter(0)
+        .unwrap()
+        .map(|row| row.iter().copied().collect())
+        .collect();
+    assert_eq!(rows, vec![vec![1, 2, 3], vec![4, 5, 6]]);
+
+    let rev_cols: Vec<Vec<i32>> = array
+        .axis_iter(1)
+        .unwrap()
+        .rev()
+        .map(|col| col.iter().copied().collect())
+        .collect();
+    assert_eq!(rev_cols, vec![vec![3, 6], vec![2, 5], vec![1, 4]]);
+    assert!(array.axis_iter(2).is_none());
+
+    for (row_idx, mut row) in array.axis_iter_mut(0).unwrap().enumerate() {
+        let delta = i32::try_from(row_idx + 1).unwrap() * 100;
+        for elem in row.try_iter_mut().unwrap() {
+            *elem += delta;
+        }
+    }
+    assert_eq!(
+        array.iter().copied().collect::<Vec<_>>(),
+        vec![101, 102, 103, 204, 205, 206]
+    );
+
+    let aliased = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([0, 1])).unwrap();
+    let mut buf = [1_i32, 2, 3];
+    let mut aliased_view = ArrayViewMut::try_from_slice(&mut buf, aliased, 0).unwrap();
+    assert!(aliased_view.axis_iter_mut(0).is_none());
+
+    assert_send::<AxisIter<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
+    assert_sync::<AxisIter<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
+    assert_send::<AxisIterMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
+    assert_sync::<AxisIterMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
+}
+
+#[test]
+fn lanes_and_lanes_mut_work_with_negative_strides_and_reject_aliasing() {
+    let layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), Order::RowMajor).unwrap();
+    let (rev_layout, delta) = layout.invert_axis(1).unwrap();
+    let zero = usize::try_from(delta).unwrap();
+    let mut data = [1_i32, 2, 3, 4, 5, 6];
+
+    let view = ArrayView::try_from_slice(&data, rev_layout, zero).unwrap();
+    let lanes_axis1: Vec<Vec<i32>> = view
+        .lanes(1)
+        .unwrap()
+        .map(|lane| lane.iter().copied().collect())
+        .collect();
+    assert_eq!(lanes_axis1, vec![vec![3, 2, 1], vec![6, 5, 4]]);
+
+    let lanes_axis0: Vec<Vec<i32>> = view
+        .lanes(0)
+        .unwrap()
+        .map(|lane| lane.iter().copied().collect())
+        .collect();
+    assert_eq!(lanes_axis0, vec![vec![3, 6], vec![2, 5], vec![1, 4]]);
+    assert!(view.lanes(2).is_none());
+
+    let mut view_mut = ArrayViewMut::try_from_slice(&mut data, rev_layout, zero).unwrap();
+    for (idx, mut lane) in view_mut.lanes_mut(1).unwrap().enumerate() {
+        let scale = i32::try_from(idx + 1).unwrap() * 10;
+        for elem in lane.try_iter_mut().unwrap() {
+            *elem *= scale;
+        }
+    }
+    assert_eq!(data, [10, 20, 30, 80, 100, 120]);
+
+    let aliased = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([0, 1])).unwrap();
+    let mut aliased_buf = [1_i32, 2, 3];
+    let mut aliased_view = ArrayViewMut::try_from_slice(&mut aliased_buf, aliased, 0).unwrap();
+    assert!(aliased_view.lanes_mut(1).is_none());
+
+    assert_send::<TileIter<'_, PtrCursor<i32>, LaneLayout>>();
+    assert_sync::<TileIter<'_, PtrCursor<i32>, LaneLayout>>();
+    assert_send::<TileIterMut<'_, PtrCursor<i32>, LaneLayout>>();
+    assert_sync::<TileIterMut<'_, PtrCursor<i32>, LaneLayout>>();
+}
