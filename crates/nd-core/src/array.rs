@@ -2,7 +2,7 @@ use core::borrow::Borrow;
 use core::mem::size_of;
 
 use nd_layout::{AffineTraversal, IndexSpace, Layout, Ranked, Shape};
-use nd_storage::{CursorStorage, MutAccess, RawCursor, RefAccess, Storage};
+use nd_storage::{CursorStorage, MutAccess, RawCursor, Storage};
 
 use crate::traversal::{
     collect_mapped_array, fold_fallback, fold_validated, for_each_validated, validate_plan,
@@ -53,12 +53,16 @@ impl<S: Storage, L: Layout> ArrayBase<S, L> {
     }
 }
 
-impl<S: RefAccess, L: Layout> ArrayBase<S, L> {
+impl<S: CursorStorage, L: Layout> ArrayBase<S, L> {
     #[must_use]
-    pub fn get(&self, index: &L::Index) -> Option<&S::Elem> {
+    pub fn get(&self, index: &L::Index) -> Option<<S::Cursor<'_> as RawCursor>::Item> {
         let offset = self.layout.offset(index)?;
         let position = self.storage.displace(&self.zero_position, offset)?;
-        self.storage.get(&position)
+        if position >= self.storage.cursor_len() {
+            return None;
+        }
+        let cursor = unsafe { self.storage.cursor_at(position) };
+        Some(unsafe { cursor.read() })
     }
 
     #[must_use]
@@ -129,8 +133,8 @@ impl<S: CursorStorage, L: AffineTraversal> ArrayBase<S, L> {
     }
 }
 
-impl<'a, S: RefAccess, L: Layout> IntoIterator for &'a ArrayBase<S, L> {
-    type Item = &'a S::Elem;
+impl<'a, S: CursorStorage, L: Layout> IntoIterator for &'a ArrayBase<S, L> {
+    type Item = <S::Cursor<'a> as RawCursor>::Item;
     type IntoIter = OffsetIter<'a, S, L>;
 
     fn into_iter(self) -> Self::IntoIter {

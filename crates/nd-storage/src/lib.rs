@@ -17,11 +17,7 @@ pub trait Storage {
     fn contains_position(&self, position: &Self::Position) -> bool;
 }
 
-pub trait RefAccess: Storage {
-    fn get(&self, position: &Self::Position) -> Option<&Self::Elem>;
-}
-
-pub trait MutAccess: RefAccess {
+pub trait MutAccess: Storage {
     fn get_mut(&mut self, position: &Self::Position) -> Option<&mut Self::Elem>;
 }
 
@@ -56,12 +52,6 @@ impl<T> Storage for &[T] {
     }
 }
 
-impl<T> RefAccess for &[T] {
-    fn get(&self, position: &Self::Position) -> Option<&Self::Elem> {
-        <[T]>::get(self, *position)
-    }
-}
-
 impl<T> Storage for &mut [T] {
     type Elem = T;
     type Position = usize;
@@ -72,12 +62,6 @@ impl<T> Storage for &mut [T] {
 
     fn contains_position(&self, position: &Self::Position) -> bool {
         *position < self.len()
-    }
-}
-
-impl<T> RefAccess for &mut [T] {
-    fn get(&self, position: &Self::Position) -> Option<&Self::Elem> {
-        <[T]>::get(self, *position)
     }
 }
 
@@ -97,12 +81,6 @@ impl<T> Storage for Vec<T> {
 
     fn contains_position(&self, position: &Self::Position) -> bool {
         *position < self.len()
-    }
-}
-
-impl<T> RefAccess for Vec<T> {
-    fn get(&self, position: &Self::Position) -> Option<&Self::Elem> {
-        self.as_slice().get(*position)
     }
 }
 
