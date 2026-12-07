@@ -34,7 +34,7 @@ pub trait Cursor: Copy {
     }
 }
 
-pub unsafe trait CursorStorage: Storage<Position = usize> {
+pub unsafe trait CursorStorage: Storage {
     type Cursor<'a>: Cursor
     where
         Self: 'a;

@@ -7,7 +7,7 @@ use crate::ArrayBase;
 
 pub struct OffsetIter<'a, S: CursorStorage, L: Layout + 'a> {
     storage: &'a S,
-    zero_position: &'a S::Position,
+    zero_position: usize,
     offsets: L::Offsets<'a>,
 }
 

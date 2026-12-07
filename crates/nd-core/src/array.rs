@@ -13,13 +13,13 @@ use crate::{FromArray, Map, OffsetIter};
 pub struct ArrayBase<S: Storage, L: Layout> {
     storage: S,
     layout: L,
-    zero_position: S::Position,
+    zero_position: usize,
 }
 
 impl<S: Storage, L: Layout> ArrayBase<S, L> {
     #[must_use]
-    pub fn try_compose(storage: S, layout: L, zero_position: S::Position) -> Option<Self> {
-        validate_storage_layout(&storage, &layout, &zero_position)?;
+    pub fn try_compose(storage: S, layout: L, zero_position: usize) -> Option<Self> {
+        validate_storage_layout(&storage, &layout, zero_position)?;
         Some(Self {
             storage,
             layout,
@@ -43,12 +43,12 @@ impl<S: Storage, L: Layout> ArrayBase<S, L> {
     }
 
     #[must_use]
-    pub const fn zero_position(&self) -> &S::Position {
-        &self.zero_position
+    pub const fn zero_position(&self) -> usize {
+        self.zero_position
     }
 
     #[must_use]
-    pub fn into_parts(self) -> (S, L, S::Position) {
+    pub fn into_parts(self) -> (S, L, usize) {
         (self.storage, self.layout, self.zero_position)
     }
 }
@@ -57,7 +57,7 @@ impl<S: CursorStorage, L: Layout> ArrayBase<S, L> {
     #[must_use]
     pub fn get(&self, index: &L::Index) -> Option<<S::Cursor<'_> as Cursor>::Item> {
         let offset = self.layout.offset(index)?;
-        let position = self.storage.displace(&self.zero_position, offset)?;
+        let position = self.storage.displace(self.zero_position, offset)?;
         if position >= self.storage.cursor_len() {
             return None;
         }
@@ -146,8 +146,8 @@ impl<S: MutAccess, L: Layout> ArrayBase<S, L> {
     #[must_use]
     pub fn get_mut(&mut self, index: &L::Index) -> Option<&mut S::Elem> {
         let offset = self.layout.offset(index)?;
-        let position = self.storage.displace(&self.zero_position, offset)?;
-        self.storage.get_mut(&position)
+        let position = self.storage.displace(self.zero_position, offset)?;
+        self.storage.get_mut(position)
     }
 }
 
@@ -175,7 +175,7 @@ impl<S: Storage, L: Layout> IndexSpace for ArrayBase<S, L> {
 fn validate_storage_layout<S: Storage, L: Layout>(
     storage: &S,
     layout: &L,
-    zero_position: &S::Position,
+    zero_position: usize,
 ) -> Option<()> {
     validate_nonzero_axis_product(layout.shape())?;
 
@@ -191,7 +191,7 @@ fn validate_storage_layout<S: Storage, L: Layout>(
 
     for offset in layout.offsets() {
         let position = storage.displace(zero_position, offset)?;
-        if !storage.contains_position(&position) {
+        if !storage.contains_position(position) {
             return None;
         }
     }

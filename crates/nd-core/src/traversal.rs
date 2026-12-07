@@ -199,11 +199,11 @@ where
     F: FnMut(B, <S::Cursor<'a> as Cursor>::Item) -> B,
 {
     let storage = array.storage();
-    let zero_position = *array.zero_position();
+    let zero_position = array.zero_position();
     let storage_len = storage.cursor_len();
 
     for offset in array.layout().offsets() {
-        if let Some(pos) = storage.displace(&zero_position, offset)
+        if let Some(pos) = storage.displace(zero_position, offset)
             && pos < storage_len
         {
             let cursor = unsafe { storage.cursor_at(pos) };
@@ -332,7 +332,7 @@ where
     F: FnMut(<S::Cursor<'a> as Cursor>::Item) -> U,
 {
     let storage = array.storage();
-    let zero_position = *array.zero_position();
+    let zero_position = array.zero_position();
 
     if let Some(plan) = array.layout().ordered_plan()
         && let Some(validated) = validate_plan(storage.cursor_len(), zero_position, &plan)

@@ -10,15 +10,14 @@ pub use cursor::{Cursor, CursorStorage, PtrCursor};
 
 pub trait Storage {
     type Elem;
-    type Position;
 
-    fn displace(&self, position: &Self::Position, offset: isize) -> Option<Self::Position>;
+    fn displace(&self, position: usize, offset: isize) -> Option<usize>;
 
-    fn contains_position(&self, position: &Self::Position) -> bool;
+    fn contains_position(&self, position: usize) -> bool;
 }
 
 pub trait MutAccess: Storage {
-    fn get_mut(&mut self, position: &Self::Position) -> Option<&mut Self::Elem>;
+    fn get_mut(&mut self, position: usize) -> Option<&mut Self::Elem>;
 }
 
 pub trait IntoElements: Storage + Sized {
@@ -41,52 +40,49 @@ fn displace_index(position: usize, offset: isize, len: usize) -> Option<usize> {
 
 impl<T> Storage for &[T] {
     type Elem = T;
-    type Position = usize;
 
-    fn displace(&self, position: &Self::Position, offset: isize) -> Option<Self::Position> {
-        displace_index(*position, offset, self.len())
+    fn displace(&self, position: usize, offset: isize) -> Option<usize> {
+        displace_index(position, offset, self.len())
     }
 
-    fn contains_position(&self, position: &Self::Position) -> bool {
-        *position < self.len()
+    fn contains_position(&self, position: usize) -> bool {
+        position < self.len()
     }
 }
 
 impl<T> Storage for &mut [T] {
     type Elem = T;
-    type Position = usize;
 
-    fn displace(&self, position: &Self::Position, offset: isize) -> Option<Self::Position> {
-        displace_index(*position, offset, self.len())
+    fn displace(&self, position: usize, offset: isize) -> Option<usize> {
+        displace_index(position, offset, self.len())
     }
 
-    fn contains_position(&self, position: &Self::Position) -> bool {
-        *position < self.len()
+    fn contains_position(&self, position: usize) -> bool {
+        position < self.len()
     }
 }
 
 impl<T> MutAccess for &mut [T] {
-    fn get_mut(&mut self, position: &Self::Position) -> Option<&mut Self::Elem> {
-        <[T]>::get_mut(self, *position)
+    fn get_mut(&mut self, position: usize) -> Option<&mut Self::Elem> {
+        <[T]>::get_mut(self, position)
     }
 }
 
 impl<T> Storage for Vec<T> {
     type Elem = T;
-    type Position = usize;
 
-    fn displace(&self, position: &Self::Position, offset: isize) -> Option<Self::Position> {
-        displace_index(*position, offset, self.len())
+    fn displace(&self, position: usize, offset: isize) -> Option<usize> {
+        displace_index(position, offset, self.len())
     }
 
-    fn contains_position(&self, position: &Self::Position) -> bool {
-        *position < self.len()
+    fn contains_position(&self, position: usize) -> bool {
+        position < self.len()
     }
 }
 
 impl<T> MutAccess for Vec<T> {
-    fn get_mut(&mut self, position: &Self::Position) -> Option<&mut Self::Elem> {
-        self.as_mut_slice().get_mut(*position)
+    fn get_mut(&mut self, position: usize) -> Option<&mut Self::Elem> {
+        self.as_mut_slice().get_mut(position)
     }
 }
 
