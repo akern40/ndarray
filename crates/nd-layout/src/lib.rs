@@ -9,6 +9,7 @@ mod axis_values;
 #[cfg(feature = "alloc")]
 mod axis_values_dyn;
 mod index_space;
+mod lane_layout;
 mod layout;
 mod order;
 mod rank;
@@ -16,7 +17,9 @@ mod shape;
 #[cfg(feature = "alloc")]
 mod shape_dyn;
 
-pub use affine_plan::{AffineAxis, AffinePlan, AffinePlanOffsets, AffineTraversal};
+pub use affine_plan::{
+    AffineAxis, AffinePlan, AffinePlanOffsets, AffineTraversal, IntoAffinePlanOffsets,
+};
 pub use axis::{
     AxisSelection, Broadcast, IndexAxis, InsertAxis, InvertAxis, MergeAxes, ReorderAxes, Reshape,
     SelectAxis, SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis,
@@ -25,6 +28,7 @@ pub use axis_values::AxisValuesN;
 #[cfg(feature = "alloc")]
 pub use axis_values_dyn::AxisValuesDyn;
 pub use index_space::IndexSpace;
+pub use lane_layout::{LaneLayout, LaneOffsets, LanePlan};
 pub use layout::Layout;
 pub use order::Order;
 pub use rank::{ConstRank, DynRank, Rank, Ranked};
