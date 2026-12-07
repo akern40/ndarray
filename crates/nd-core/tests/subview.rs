@@ -3,6 +3,7 @@ extern crate alloc;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use hegel::{TestCase, generators as gs};
 use nd_core::{
     Array, ArrayView, ArrayViewMut, AxisIter, AxisIterMut, OffsetIterMut, TileIter, TileIterMut,
 };
@@ -117,4 +118,53 @@ fn lanes_and_lanes_mut_work_with_negative_strides_and_reject_aliasing() {
     assert_sync::<TileIter<'_, PtrCursor<i32>, LaneLayout>>();
     assert_send::<TileIterMut<'_, PtrCursor<i32>, LaneLayout>>();
     assert_sync::<TileIterMut<'_, PtrCursor<i32>, LaneLayout>>();
+}
+
+#[hegel::test]
+fn axis_iter_lanes_and_iter_mut_fold_match_elements_across_orders(tc: TestCase) {
+    let d0: usize = tc.draw(gs::integers().min_value(0).max_value(4));
+    let d1: usize = tc.draw(gs::integers().min_value(0).max_value(4));
+    let d2: usize = tc.draw(gs::integers().min_value(0).max_value(4));
+    let col_major: bool = tc.draw(gs::booleans());
+    let invert_axis: usize = tc.draw(gs::integers().min_value(0).max_value(2));
+    let do_invert: bool = tc.draw(gs::booleans());
+    let axis: usize = tc.draw(gs::integers().min_value(0).max_value(2));
+
+    let order = if col_major {
+        Order::ColMajor
+    } else {
+        Order::RowMajor
+    };
+    let base = StridedLayoutN::contiguous(ShapeN::new([d0, d1, d2]), order).unwrap();
+    let (layout, zero) = if do_invert {
+        let (inv, delta) = base.invert_axis(invert_axis).unwrap();
+        (inv, usize::try_from(delta).unwrap())
+    } else {
+        (base, 0)
+    };
+
+    let n = d0 * d1 * d2;
+    let mut data: Vec<i32> = (0..n).map(|i| i32::try_from(i).unwrap_or(0) + 1).collect();
+    let expected_sum: i32 = data.iter().copied().sum();
+
+    let view = ArrayView::try_from_slice(&data, layout, zero).unwrap();
+    let lane_sum = view
+        .lanes(axis)
+        .unwrap()
+        .fold(0_i32, |acc, lane| acc + lane.fold(0_i32, |s, &x| s + x));
+    let axis_sum = view
+        .axis_iter(axis)
+        .unwrap()
+        .fold(0_i32, |acc, sub| acc + sub.fold(0_i32, |s, &x| s + x));
+    assert_eq!(lane_sum, expected_sum);
+    assert_eq!(axis_sum, expected_sum);
+
+    let mut view_mut = ArrayViewMut::try_from_slice(&mut data, layout, zero).unwrap();
+    view_mut.lanes_mut(axis).unwrap().fold((), |(), mut lane| {
+        for elem in lane.try_iter_mut().unwrap() {
+            *elem += 1;
+        }
+    });
+    let expected_after = expected_sum + i32::try_from(n).unwrap();
+    assert_eq!(data.iter().copied().sum::<i32>(), expected_after);
 }
