@@ -120,3 +120,85 @@ fn shared_arrays_isolate_writes_across_clones(tc: TestCase) {
     assert_eq!(rc_b.collect::<Vec<_>>(), values);
     assert_eq!(rc_a.get(&[idx]).copied(), Some(values[idx] + delta));
 }
+
+#[test]
+fn ensure_unique_is_panic_safe_on_old_owner_drop_and_arc_is_send_sync() {
+    extern crate alloc;
+    use alloc::rc::Rc;
+    use alloc::sync::Arc;
+    use core::panic::AssertUnwindSafe;
+    use core::sync::atomic::{AtomicBool, Ordering};
+    use std::panic::catch_unwind;
+
+    fn assert_send<T: Send>() {}
+    fn assert_sync<T: Sync>() {}
+
+    struct PanicOnDrop {
+        value: i32,
+        armed: Arc<AtomicBool>,
+    }
+
+    impl Clone for PanicOnDrop {
+        fn clone(&self) -> Self {
+            Self {
+                value: self.value,
+                armed: Arc::clone(&self.armed),
+            }
+        }
+    }
+
+    impl Drop for PanicOnDrop {
+        fn drop(&mut self) {
+            assert!(!self.armed.swap(false, Ordering::SeqCst), "drop panic");
+        }
+    }
+
+    assert_send::<ArcArray<OwnedBuf<i32>, StridedLayoutN<2>>>();
+    assert_sync::<ArcArray<OwnedBuf<i32>, StridedLayoutN<2>>>();
+
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2]), StridesN::new([1])) else {
+        unreachable!();
+    };
+
+    {
+        let armed = Arc::new(AtomicBool::new(false));
+        let buf = OwnedBuf::from(vec![
+            PanicOnDrop {
+                value: 10,
+                armed: Arc::clone(&armed),
+            },
+            PanicOnDrop {
+                value: 20,
+                armed: Arc::clone(&armed),
+            },
+        ]);
+        let Some(mut arr) = RcArray::try_new(buf, layout, 0) else {
+            unreachable!();
+        };
+        let _weak = Rc::downgrade(arr.owner());
+        armed.store(true, Ordering::SeqCst);
+        assert!(catch_unwind(AssertUnwindSafe(|| arr.ensure_unique())).is_err());
+        assert_eq!(arr.get(&[1]).map(|x| x.value), Some(20));
+    }
+
+    {
+        let armed = Arc::new(AtomicBool::new(false));
+        let buf = OwnedBuf::from(vec![
+            PanicOnDrop {
+                value: 30,
+                armed: Arc::clone(&armed),
+            },
+            PanicOnDrop {
+                value: 40,
+                armed: Arc::clone(&armed),
+            },
+        ]);
+        let Some(mut arr) = ArcArray::try_new(buf, layout, 0) else {
+            unreachable!();
+        };
+        let _weak = Arc::downgrade(arr.owner());
+        armed.store(true, Ordering::SeqCst);
+        assert!(catch_unwind(AssertUnwindSafe(|| arr.ensure_unique())).is_err());
+        assert_eq!(arr.get(&[1]).map(|x| x.value), Some(40));
+    }
+}

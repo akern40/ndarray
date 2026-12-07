@@ -5,6 +5,7 @@ extern crate alloc;
 use alloc::rc::Rc;
 use alloc::sync::Arc;
 use core::fmt;
+use core::mem;
 use core::ops::{Deref, DerefMut};
 
 use nd_core::{Array, ArrayRef, OffsetIter, RawArrayParts, validate_cursor_storage_layout};
@@ -15,6 +16,20 @@ pub struct ArcArray<O: StableStorage, L: Layout> {
     parts: RawArrayParts<O::Cursor, L>,
     owner: Arc<O>,
     zero_position: usize,
+}
+
+unsafe impl<O: StableStorage, L: Layout> Send for ArcArray<O, L>
+where
+    O: Send + Sync,
+    L: Send,
+{
+}
+
+unsafe impl<O: StableStorage, L: Layout> Sync for ArcArray<O, L>
+where
+    O: Send + Sync,
+    L: Sync,
+{
 }
 
 impl<O: StableStorage, L: Layout> ArcArray<O, L> {
@@ -89,8 +104,9 @@ impl<O: StableStorage + Clone, L: Layout> ArcArray<O, L> {
         }
         let cloned = Arc::new((*self.owner).clone());
         let cursor = unsafe { cloned.cursor_at(self.zero_position) };
-        self.owner = cloned;
+        let old = mem::replace(&mut self.owner, cloned);
         unsafe { self.parts.set_cursor(cursor) };
+        drop(old);
     }
 }
 
@@ -246,8 +262,9 @@ impl<O: StableStorage + Clone, L: Layout> RcArray<O, L> {
         }
         let cloned = Rc::new((*self.owner).clone());
         let cursor = unsafe { cloned.cursor_at(self.zero_position) };
-        self.owner = cloned;
+        let old = mem::replace(&mut self.owner, cloned);
         unsafe { self.parts.set_cursor(cursor) };
+        drop(old);
     }
 }
 
