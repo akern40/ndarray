@@ -74,6 +74,7 @@ where
         (remaining, Some(remaining))
     }
 
+    #[inline]
     fn fold<B, F>(self, mut init: B, mut f: F) -> B
     where
         F: FnMut(B, Self::Item) -> B,
@@ -208,6 +209,7 @@ where
         (remaining, Some(remaining))
     }
 
+    #[inline]
     fn fold<B, F>(self, mut init: B, mut f: F) -> B
     where
         F: FnMut(B, Self::Item) -> B,
@@ -331,6 +333,7 @@ impl<'a, C: Cursor, SubL: Layout + Clone> Iterator for TileIter<'a, C, SubL> {
         self.remaining.map_or((0, None), |rem| (rem, Some(rem)))
     }
 
+    #[inline]
     fn fold<B, F>(self, init: B, mut f: F) -> B
     where
         F: FnMut(B, Self::Item) -> B,
@@ -415,6 +418,7 @@ impl<'a, C: CursorMut, SubL: Layout + Clone> Iterator for TileIterMut<'a, C, Sub
         self.remaining.map_or((0, None), |rem| (rem, Some(rem)))
     }
 
+    #[inline]
     fn fold<B, F>(self, init: B, mut f: F) -> B
     where
         F: FnMut(B, Self::Item) -> B,
