@@ -621,19 +621,32 @@ impl<const N: usize> StridedOffsets<N> {
 impl<const N: usize> Iterator for StridedOffsets<N> {
     type Item = isize;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let mut index = self.index?;
+        let index = self.index.as_mut()?;
         let current = self.offset;
-        self.index = advance_offsets(
+        if let (Some(last_idx), Some(&last_len), Some(&last_stride)) = (
+            index.last_mut(),
+            self.shape.as_array().last(),
+            self.strides.last(),
+        ) && *last_idx + 1 < last_len
+        {
+            *last_idx += 1;
+            self.offset += last_stride;
+            return Some(current);
+        }
+        if !advance_offsets(
             self.shape.as_slice(),
             &self.strides,
-            &mut index,
+            index,
             &mut self.offset,
-        )
-        .then_some(index);
+        ) {
+            self.index = None;
+        }
         Some(current)
     }
 
+    #[inline]
     fn fold<Acc, G>(self, init: Acc, f: G) -> Acc
     where
         G: FnMut(Acc, Self::Item) -> Acc,

@@ -93,6 +93,7 @@ fn lanes_and_lanes_mut_work_with_negative_strides_and_reject_aliasing() {
         .unwrap()
         .lanes()
         .unwrap()
+        .into_iter()
         .map(|lane| lane.iter().copied().collect())
         .collect();
     assert_eq!(lanes_axis1, vec![vec![3, 2, 1], vec![6, 5, 4]]);
@@ -102,13 +103,21 @@ fn lanes_and_lanes_mut_work_with_negative_strides_and_reject_aliasing() {
         .unwrap()
         .lanes()
         .unwrap()
+        .into_iter()
         .map(|lane| lane.iter().copied().collect())
         .collect();
     assert_eq!(lanes_axis0, vec![vec![3, 6], vec![2, 5], vec![1, 4]]);
     assert!(view.axis(2).is_none());
 
     let mut view_mut = ArrayViewMut::try_from_slice(&mut data, rev_layout, zero).unwrap();
-    for (idx, mut lane) in view_mut.axis_mut(1).unwrap().lanes().unwrap().enumerate() {
+    for (idx, mut lane) in view_mut
+        .axis_mut(1)
+        .unwrap()
+        .lanes()
+        .unwrap()
+        .into_iter()
+        .enumerate()
+    {
         let scale = i32::try_from(idx + 1).unwrap() * 10;
         for elem in lane.try_iter_mut().unwrap() {
             *elem *= scale;
@@ -121,6 +130,10 @@ fn lanes_and_lanes_mut_work_with_negative_strides_and_reject_aliasing() {
     let mut aliased_view = ArrayViewMut::try_from_slice(&mut aliased_buf, aliased, 0).unwrap();
     assert!(aliased_view.axis_mut(1).unwrap().lanes().is_none());
 
+    assert_send::<nd_core::Tiles<'_, PtrCursor<i32>, StridedLayoutN<1>, LaneLayout>>();
+    assert_sync::<nd_core::Tiles<'_, PtrCursor<i32>, StridedLayoutN<1>, LaneLayout>>();
+    assert_send::<nd_core::TilesMut<'_, PtrCursor<i32>, StridedLayoutN<1>, LaneLayout>>();
+    assert_sync::<nd_core::TilesMut<'_, PtrCursor<i32>, StridedLayoutN<1>, LaneLayout>>();
     assert_send::<TileIter<'_, PtrCursor<i32>, StridedLayoutN<1>, LaneLayout>>();
     assert_sync::<TileIter<'_, PtrCursor<i32>, StridedLayoutN<1>, LaneLayout>>();
     assert_send::<TileIterMut<'_, PtrCursor<i32>, StridedLayoutN<1>, LaneLayout>>();
@@ -160,6 +173,7 @@ fn axis_iter_lanes_and_iter_mut_fold_match_elements_across_orders(tc: TestCase) 
         .unwrap()
         .lanes()
         .unwrap()
+        .into_iter()
         .fold(0_i32, |acc, lane| acc + lane.fold(0_i32, |s, &x| s + x));
     let axis_sum = view
         .axis(axis)
@@ -175,6 +189,7 @@ fn axis_iter_lanes_and_iter_mut_fold_match_elements_across_orders(tc: TestCase) 
         .unwrap()
         .lanes()
         .unwrap()
+        .into_iter()
         .fold((), |(), mut lane| {
             for elem in lane.try_iter_mut().unwrap() {
                 *elem += 1;
@@ -193,6 +208,7 @@ fn exact_chunks_windows_and_axis_chunks_iter_and_mut() {
     let chunk_sums: Vec<i32> = array
         .exact_chunks(&ShapeN::new([2, 2]))
         .unwrap()
+        .into_iter()
         .map(|chunk| chunk.iter().copied().sum())
         .collect();
     assert_eq!(chunk_sums, vec![12, 20, 52, 60]);
@@ -200,6 +216,7 @@ fn exact_chunks_windows_and_axis_chunks_iter_and_mut() {
     for (idx, mut chunk) in array
         .exact_chunks_mut(&ShapeN::new([2, 2]))
         .unwrap()
+        .into_iter()
         .enumerate()
     {
         let tag = i32::try_from(idx + 1).unwrap() * 100;
@@ -214,7 +231,11 @@ fn exact_chunks_windows_and_axis_chunks_iter_and_mut() {
     assert_eq!(array.get(&[2, 2]), Some(&412));
 
     let view = ArrayView::try_from_slice(&data, layout, 0).unwrap();
-    let window_count = view.windows(&ShapeN::new([2, 3])).unwrap().count();
+    let window_count = view
+        .windows(&ShapeN::new([2, 3]))
+        .unwrap()
+        .into_iter()
+        .count();
     assert_eq!(window_count, 9);
 
     let chunk_lens: Vec<usize> = view
@@ -299,7 +320,11 @@ fn chunks_windows_and_axis_chunks_fold_match_elements(tc: TestCase) {
         .fold(0_i32, |acc, chunk| acc + chunk.fold(0_i32, |s, &x| s + x));
     assert_eq!(axis_chunks_sum, total_sum);
 
-    let exact_chunks_count = view.exact_chunks(&ShapeN::new([c0, c1])).unwrap().count();
+    let exact_chunks_count = view
+        .exact_chunks(&ShapeN::new([c0, c1]))
+        .unwrap()
+        .into_iter()
+        .count();
     assert_eq!(exact_chunks_count, (d0 / c0) * (d1 / c1));
 
     let expected_windows = if d0 >= c0 && d1 >= c1 {
@@ -307,7 +332,11 @@ fn chunks_windows_and_axis_chunks_fold_match_elements(tc: TestCase) {
     } else {
         0
     };
-    let windows_count = view.windows(&ShapeN::new([c0, c1])).unwrap().count();
+    let windows_count = view
+        .windows(&ShapeN::new([c0, c1]))
+        .unwrap()
+        .into_iter()
+        .count();
     assert_eq!(windows_count, expected_windows);
 
     let mut view_mut = ArrayViewMut::try_from_slice(&mut data, layout, zero).unwrap();
@@ -341,6 +370,7 @@ fn axis_windows_and_stepped_windows_cover_expected_tiles() {
         .unwrap()
         .step(&[2])
         .unwrap()
+        .into_iter()
         .map(|w| w.iter().copied().collect())
         .collect();
     assert_eq!(
@@ -358,6 +388,7 @@ fn axis_windows_and_stepped_windows_cover_expected_tiles() {
         .unwrap()
         .step_axis(0, -2)
         .unwrap()
+        .into_iter()
         .map(|w| *w.get(&[0, 0]).unwrap())
         .collect();
     assert_eq!(rev_axis_wins, vec![3, 1]);
@@ -367,6 +398,7 @@ fn axis_windows_and_stepped_windows_cover_expected_tiles() {
         .unwrap()
         .step(&[2, 2])
         .unwrap()
+        .into_iter()
         .map(|w| *w.get(&[0, 0]).unwrap())
         .collect();
     assert_eq!(stepped_2d, vec![0, 2, 10, 12]);
@@ -430,6 +462,7 @@ fn axis_windows_and_step_fold_match_iter(tc: TestCase) {
         .unwrap()
         .step_axis(0, signed_step)
         .unwrap()
+        .into_iter()
         .map(|w| w.iter().copied().sum())
         .collect();
     let via_fold = view
@@ -439,6 +472,7 @@ fn axis_windows_and_step_fold_match_iter(tc: TestCase) {
         .unwrap()
         .step_axis(0, signed_step)
         .unwrap()
+        .into_iter()
         .fold(Vec::new(), |mut acc, w| {
             acc.push(w.fold(0_i32, |s, &x| s + x));
             acc
@@ -457,4 +491,144 @@ fn axis_windows_and_step_fold_match_iter(tc: TestCase) {
         expected_unstepped.div_ceil(step.unsigned_abs())
     };
     assert_eq!(via_iter.len(), expected_count);
+}
+
+#[test]
+fn indexed_adapter_works_on_iter_iter_mut_and_tile_iters() {
+    use nd_layout::ShapeDyn;
+    use nd_strided::StridedLayoutDyn;
+
+    let data: Vec<i32> = (0..12).collect();
+    let layout = StridedLayoutN::contiguous(ShapeN::new([3, 4]), Order::RowMajor).unwrap();
+    let view = ArrayView::try_from_slice(&data, layout, 0).unwrap();
+
+    let via_next: Vec<([usize; 2], i32)> = view.indexed_iter().map(|(idx, &v)| (idx, v)).collect();
+    let via_fold = view.indexed_iter().fold(Vec::new(), |mut acc, (idx, &v)| {
+        acc.push((idx, v));
+        acc
+    });
+    assert_eq!(via_next, via_fold);
+    for (idx, v) in &via_next {
+        assert_eq!(view.get(idx), Some(v));
+    }
+
+    let win_indexed: Vec<([usize; 2], i32)> = view
+        .windows(&ShapeN::new([2, 2]))
+        .unwrap()
+        .indexed()
+        .map(|(idx, w)| (idx, *w.get(&[0, 0]).unwrap()))
+        .collect();
+    assert_eq!(
+        win_indexed,
+        vec![
+            ([0, 0], 0),
+            ([0, 1], 1),
+            ([0, 2], 2),
+            ([1, 0], 4),
+            ([1, 1], 5),
+            ([1, 2], 6),
+        ]
+    );
+
+    let lane_indexed: Vec<([usize; 1], Vec<i32>)> = view
+        .axis(1)
+        .unwrap()
+        .lanes()
+        .unwrap()
+        .indexed()
+        .map(|(idx, lane)| (idx, lane.iter().copied().collect()))
+        .collect();
+    assert_eq!(
+        lane_indexed,
+        vec![
+            ([0], vec![0, 1, 2, 3]),
+            ([1], vec![4, 5, 6, 7]),
+            ([2], vec![8, 9, 10, 11]),
+        ]
+    );
+
+    let axis_win_indexed: Vec<([usize; 1], i32)> = view
+        .axis(0)
+        .unwrap()
+        .windows(2)
+        .unwrap()
+        .indexed()
+        .map(|(idx, w)| (idx, *w.get(&[0, 0]).unwrap()))
+        .collect();
+    assert_eq!(axis_win_indexed, vec![([0], 0), ([1], 4)]);
+
+    let dyn_layout =
+        StridedLayoutDyn::contiguous(ShapeDyn::from(vec![3, 4]), Order::RowMajor).unwrap();
+    let dyn_view = ArrayView::try_from_slice(&data, dyn_layout, 0).unwrap();
+    let dyn_indexed: Vec<(Vec<usize>, i32)> =
+        dyn_view.indexed_iter().map(|(idx, &v)| (idx, v)).collect();
+    assert_eq!(dyn_indexed.len(), 12);
+    assert_eq!(dyn_indexed[5], (vec![1, 1], 5));
+}
+
+#[test]
+fn indexed_adapter_works_on_mut_iter_and_mut_tile_iters() {
+    let mut data: Vec<i32> = (0..12).collect();
+    let layout = StridedLayoutN::contiguous(ShapeN::new([3, 4]), Order::RowMajor).unwrap();
+    let mut view_mut = ArrayViewMut::try_from_slice(&mut data, layout, 0).unwrap();
+    view_mut
+        .try_indexed_iter_mut()
+        .unwrap()
+        .for_each(|([r, c], cell)| {
+            *cell = i32::try_from(r * 100 + c).unwrap_or(0);
+        });
+    assert_eq!(view_mut.get(&[0, 0]), Some(&0));
+    assert_eq!(view_mut.get(&[1, 1]), Some(&101));
+    assert_eq!(view_mut.get(&[2, 3]), Some(&203));
+
+    view_mut
+        .axis_mut(1)
+        .unwrap()
+        .lanes()
+        .unwrap()
+        .indexed()
+        .for_each(|([row], mut lane)| {
+            if let Some(first) = lane.get_mut(&[0]) {
+                *first += i32::try_from(row * 1000).unwrap_or(0);
+            }
+        });
+    assert_eq!(data[0], 0);
+    assert_eq!(data[4], 1100);
+    assert_eq!(data[8], 2200);
+}
+
+#[hegel::test]
+fn indexed_iter_and_windows_match_direct_coords(tc: TestCase) {
+    let d0: usize = tc.draw(gs::integers().min_value(1).max_value(4));
+    let d1: usize = tc.draw(gs::integers().min_value(1).max_value(4));
+    let col_major: bool = tc.draw(gs::booleans());
+    let invert_0: bool = tc.draw(gs::booleans());
+
+    let order = if col_major {
+        Order::ColMajor
+    } else {
+        Order::RowMajor
+    };
+    let mut layout = StridedLayoutN::contiguous(ShapeN::new([d0, d1]), order).unwrap();
+    let mut origin = 0_usize;
+    if invert_0 {
+        let (inv, delta) = layout.invert_axis(0).unwrap();
+        layout = inv;
+        origin = origin.checked_add_signed(delta).unwrap();
+    }
+    let data: Vec<i32> = (0..(d0 * d1))
+        .map(|i| i32::try_from(i).unwrap_or(0))
+        .collect();
+    let view = ArrayView::try_from_slice(&data, layout, origin).unwrap();
+
+    let via_next: Vec<([usize; 2], i32)> = view.indexed_iter().map(|(idx, &v)| (idx, v)).collect();
+    let via_fold = view.indexed_iter().fold(Vec::new(), |mut acc, (idx, &v)| {
+        acc.push((idx, v));
+        acc
+    });
+    assert_eq!(via_next, via_fold);
+    assert_eq!(via_next.len(), d0 * d1);
+    for (idx, v) in via_next {
+        assert_eq!(view.get(&idx), Some(&v));
+    }
 }

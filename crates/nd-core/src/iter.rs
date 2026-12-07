@@ -1,10 +1,81 @@
 use core::fmt;
+use core::iter::FusedIterator;
 use core::marker::PhantomData;
 
-use nd_layout::Layout;
+use nd_layout::{Indices, IndicesIter, Layout};
 use nd_storage::{Cursor, CursorMut};
 
 use crate::ArrayRef;
+
+#[derive(Clone, Debug)]
+pub struct Indexed<I, Sh> {
+    iter: I,
+    indices: IndicesIter<Sh>,
+}
+
+impl<I, Sh> Indexed<I, Sh> {
+    #[inline]
+    pub(crate) fn new(iter: I, indices: Indices<Sh>) -> Self
+    where
+        Indices<Sh>: IntoIterator<IntoIter = IndicesIter<Sh>>,
+    {
+        Self {
+            iter,
+            indices: indices.into_iter(),
+        }
+    }
+}
+
+impl<I, Sh> Iterator for Indexed<I, Sh>
+where
+    I: Iterator,
+    IndicesIter<Sh>: Iterator,
+{
+    type Item = (<IndicesIter<Sh> as Iterator>::Item, I::Item);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let index = self.indices.next()?;
+        let item = self.iter.next()?;
+        Some((index, item))
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let (a_lo, a_hi) = self.indices.size_hint();
+        let (b_lo, b_hi) = self.iter.size_hint();
+        let lo = a_lo.min(b_lo);
+        let hi = match (a_hi, b_hi) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        (lo, hi)
+    }
+
+    #[inline]
+    fn fold<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        let mut indices = self.indices;
+        self.iter.fold(init, |acc, item| {
+            if let Some(index) = indices.next() {
+                f(acc, (index, item))
+            } else {
+                acc
+            }
+        })
+    }
+}
+
+impl<I, Sh> FusedIterator for Indexed<I, Sh>
+where
+    I: FusedIterator,
+    IndicesIter<Sh>: FusedIterator,
+{
+}
 
 pub struct OffsetIter<'a, C: Cursor, L: Layout + 'a> {
     cursor: C,
@@ -43,6 +114,7 @@ impl<C: Cursor, L: Layout> fmt::Debug for OffsetIter<'_, C, L> {
 impl<'a, C: Cursor + 'a, L: Layout + 'a> Iterator for OffsetIter<'a, C, L> {
     type Item = C::Item<'a>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let offset = self.offsets.next()?;
         let mut cursor = self.cursor;
@@ -50,10 +122,12 @@ impl<'a, C: Cursor + 'a, L: Layout + 'a> Iterator for OffsetIter<'a, C, L> {
         Some(unsafe { cursor.read() })
     }
 
+    #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.offsets.size_hint()
     }
 
+    #[inline]
     fn fold<Acc, G>(self, init: Acc, mut f: G) -> Acc
     where
         G: FnMut(Acc, Self::Item) -> Acc,
@@ -83,7 +157,7 @@ where
 
 unsafe impl<'a, C: CursorMut, L: Layout + 'a> Sync for OffsetIterMut<'a, C, L>
 where
-    C::Elem: Sync,
+    C::Elem: Send,
     L::Offsets<'a>: Sync,
 {
 }
@@ -112,6 +186,7 @@ impl<C: CursorMut, L: Layout> fmt::Debug for OffsetIterMut<'_, C, L> {
 impl<'a, C: CursorMut + 'a, L: Layout + 'a> Iterator for OffsetIterMut<'a, C, L> {
     type Item = C::ItemMut<'a>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let offset = self.offsets.next()?;
         let mut cursor = self.cursor;
@@ -119,10 +194,12 @@ impl<'a, C: CursorMut + 'a, L: Layout + 'a> Iterator for OffsetIterMut<'a, C, L>
         Some(unsafe { cursor.read_mut() })
     }
 
+    #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.offsets.size_hint()
     }
 
+    #[inline]
     fn fold<Acc, G>(self, init: Acc, mut f: G) -> Acc
     where
         G: FnMut(Acc, Self::Item) -> Acc,

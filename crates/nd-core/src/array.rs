@@ -5,12 +5,12 @@ use core::mem::size_of;
 use core::ops::{Deref, DerefMut};
 use core::ptr;
 
-use nd_layout::{ExactChunks, IndexSpace, Layout, Ranked, Shape, Windows};
+use nd_layout::{ExactChunks, IndexSpace, Indices, IndicesIter, Layout, Ranked, Shape, Windows};
 use nd_storage::{Cursor, CursorMut, CursorStorage, CursorStorageMut, PtrCursor, StableStorage};
 
 use crate::traversal::collect_mapped_array;
 use crate::{
-    AxisView, AxisViewMut, FromArray, Map, OffsetIter, OffsetIterMut, TileIter, TileIterMut,
+    AxisView, AxisViewMut, FromArray, Indexed, Map, OffsetIter, OffsetIterMut, Tiles, TilesMut,
     WindowsMut,
 };
 
@@ -186,6 +186,17 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
     }
 
     #[inline]
+    #[must_use]
+    pub fn indexed_iter(&self) -> Indexed<OffsetIter<'_, C, L>, L::Shape>
+    where
+        L::Shape: Clone,
+        Indices<L::Shape>: From<L::Shape> + IntoIterator<IntoIter = IndicesIter<L::Shape>>,
+    {
+        let indices = Indices::from(self.0.layout.shape().clone());
+        Indexed::new(self.iter(), indices)
+    }
+
+    #[inline]
     pub fn for_each<'a, F>(&'a self, mut f: F)
     where
         F: FnMut(C::Item<'a>),
@@ -281,6 +292,17 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
 
     #[inline]
     #[must_use]
+    pub fn try_indexed_iter_mut(&mut self) -> Option<Indexed<OffsetIterMut<'_, C, L>, L::Shape>>
+    where
+        L::Shape: Clone,
+        Indices<L::Shape>: From<L::Shape> + IntoIterator<IntoIter = IndicesIter<L::Shape>>,
+    {
+        let indices = Indices::from(self.0.layout.shape().clone());
+        Some(Indexed::new(self.try_iter_mut()?, indices))
+    }
+
+    #[inline]
+    #[must_use]
     pub fn axis_mut(&mut self, axis: usize) -> Option<AxisViewMut<'_, C, L>> {
         AxisViewMut::new(self, axis)
     }
@@ -297,12 +319,9 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
 impl<C: Cursor, L: ExactChunks> ArrayRef<C, L> {
     #[inline]
     #[must_use]
-    pub fn exact_chunks(
-        &self,
-        chunk_shape: &L::Shape,
-    ) -> Option<TileIter<'_, C, L::Outer, L::Chunk>> {
+    pub fn exact_chunks(&self, chunk_shape: &L::Shape) -> Option<Tiles<'_, C, L::Outer, L::Chunk>> {
         let (outer, inner) = self.0.layout.exact_chunks_plan(chunk_shape)?.into_parts();
-        Some(TileIter::new(self.0.cursor, outer, inner))
+        Some(Tiles::new(self.0.cursor, outer, inner))
     }
 }
 
@@ -312,21 +331,21 @@ impl<C: CursorMut, L: ExactChunks> ArrayRef<C, L> {
     pub fn exact_chunks_mut(
         &mut self,
         chunk_shape: &L::Shape,
-    ) -> Option<TileIterMut<'_, C, L::Outer, L::Chunk>> {
+    ) -> Option<TilesMut<'_, C, L::Outer, L::Chunk>> {
         if !self.0.layout.is_unique() {
             return None;
         }
         let (outer, inner) = self.0.layout.exact_chunks_plan(chunk_shape)?.into_parts();
-        Some(unsafe { TileIterMut::new(self.0.cursor, outer, inner) })
+        Some(unsafe { TilesMut::new(self.0.cursor, outer, inner) })
     }
 }
 
 impl<C: Cursor, L: Windows> ArrayRef<C, L> {
     #[inline]
     #[must_use]
-    pub fn windows(&self, window_shape: &L::Shape) -> Option<TileIter<'_, C, L::Outer, L::Window>> {
+    pub fn windows(&self, window_shape: &L::Shape) -> Option<Tiles<'_, C, L::Outer, L::Window>> {
         let (outer, inner) = self.0.layout.windows_plan(window_shape)?.into_parts();
-        Some(TileIter::new(self.0.cursor, outer, inner))
+        Some(Tiles::new(self.0.cursor, outer, inner))
     }
 }
 

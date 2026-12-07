@@ -60,6 +60,7 @@ fn zip_supports_2_and_3_way_mut_views_bits_lanes_and_split_at() {
         .unwrap()
         .lanes()
         .unwrap()
+        .into_iter()
         .zip(va.axis(1).unwrap().lanes().unwrap())
     {
         Zip::try_from(dst_lane)
@@ -303,4 +304,212 @@ fn zip_works_with_non_affine_custom_layout() {
         .fold(0_i32, |acc, &x, &y| acc + x * y)
         .unwrap();
     assert_eq!(dot, 60 * 20 + 10 * 30 + 40 * 50 + 20 * 10);
+}
+
+#[test]
+fn zip_supports_indices_and_tile_iter_producers() {
+    use nd_layout::Indices;
+
+    let src_data: Vec<i32> = (0..16).collect();
+    let mut dst_data = vec![0_i32; 16];
+    let layout = StridedLayoutN::contiguous(ShapeN::new([4, 4]), Order::RowMajor).unwrap();
+
+    let src = ArrayView::try_from_slice(&src_data, layout, 0).unwrap();
+    let indexed_pairs = Zip::try_from(Indices::new(ShapeN::new([4, 4])))
+        .unwrap()
+        .try_and(src)
+        .unwrap()
+        .fold(Vec::new(), |mut acc, idx, &val| {
+            acc.push((idx, val));
+            acc
+        })
+        .unwrap();
+    let expected: Vec<([usize; 2], i32)> = src.indexed_iter().map(|(idx, &v)| (idx, v)).collect();
+    assert_eq!(indexed_pairs, expected);
+
+    let dst = ArrayViewMut::try_from_slice(&mut dst_data, layout, 0).unwrap();
+    let (left, right) = Zip::try_from(Indices::new(ShapeN::new([4, 4])))
+        .unwrap()
+        .try_and(dst)
+        .unwrap()
+        .split_at(0, 2)
+        .unwrap();
+    left.for_each(|[r, c], cell| {
+        *cell = i32::try_from(r * 100 + c).unwrap_or(0);
+    })
+    .unwrap();
+    right
+        .for_each(|[r, c], cell| {
+            *cell = i32::try_from(r * 100 + c).unwrap_or(0);
+        })
+        .unwrap();
+    assert_eq!(dst_data[0], 0);
+    assert_eq!(dst_data[5], 101);
+    assert_eq!(dst_data[10], 202);
+    assert_eq!(dst_data[15], 303);
+
+    dst_data.fill(0);
+    let mut dst_lanes_view = ArrayViewMut::try_from_slice(&mut dst_data, layout, 0).unwrap();
+    Zip::try_from(dst_lanes_view.axis_mut(1).unwrap().lanes().unwrap())
+        .unwrap()
+        .try_and(src.axis(1).unwrap().lanes().unwrap())
+        .unwrap()
+        .for_each(|mut d_lane, s_lane| {
+            Zip::try_from(d_lane.view_mut())
+                .unwrap()
+                .try_and(s_lane)
+                .unwrap()
+                .for_each(|d, &s| *d = s + 10)
+                .unwrap();
+        })
+        .unwrap();
+    assert_eq!(dst_data, (10..26).collect::<Vec<i32>>());
+
+    dst_data.fill(0);
+    let mut dst_chunks_view = ArrayViewMut::try_from_slice(&mut dst_data, layout, 0).unwrap();
+    let (c_left, c_right) = Zip::try_from(
+        dst_chunks_view
+            .exact_chunks_mut(&ShapeN::new([2, 2]))
+            .unwrap(),
+    )
+    .unwrap()
+    .try_and(src.exact_chunks(&ShapeN::new([2, 2])).unwrap())
+    .unwrap()
+    .split_at(0, 1)
+    .unwrap();
+    c_left
+        .for_each(|mut dc, sc| {
+            Zip::try_from(dc.view_mut())
+                .unwrap()
+                .try_and(sc)
+                .unwrap()
+                .for_each(|d, &s| *d = s * 2)
+                .unwrap();
+        })
+        .unwrap();
+    c_right
+        .for_each(|mut dc, sc| {
+            Zip::try_from(dc.view_mut())
+                .unwrap()
+                .try_and(sc)
+                .unwrap()
+                .for_each(|d, &s| *d = s * 3)
+                .unwrap();
+        })
+        .unwrap();
+    assert_eq!(dst_data[0], 0);
+    assert_eq!(dst_data[5], 10);
+    assert_eq!(dst_data[8], 24);
+    assert_eq!(dst_data[15], 45);
+}
+
+#[test]
+fn zip_supports_window_tile_producers_and_dyn_indices() {
+    use nd_layout::{Indices, ShapeDyn};
+    use nd_strided::StridedLayoutDyn;
+
+    let src_data: Vec<i32> = (0..16).collect();
+    let layout = StridedLayoutN::contiguous(ShapeN::new([4, 4]), Order::RowMajor).unwrap();
+    let src = ArrayView::try_from_slice(&src_data, layout, 0).unwrap();
+
+    let win_sums = Zip::try_from(Indices::new(ShapeN::new([3, 3])))
+        .unwrap()
+        .try_and(src.windows(&ShapeN::new([2, 2])).unwrap())
+        .unwrap()
+        .fold(Vec::new(), |mut acc, idx, w| {
+            acc.push((idx, w.fold(0_i32, |s, &x| s + x)));
+            acc
+        })
+        .unwrap();
+    assert_eq!(win_sums.len(), 9);
+    assert_eq!(win_sums[0], ([0, 0], 1 + 4 + 5));
+    assert_eq!(win_sums[8], ([2, 2], 10 + 11 + 14 + 15));
+
+    let axis_win_dot = Zip::try_from(src.axis(0).unwrap().windows(2).unwrap())
+        .unwrap()
+        .try_and(src.axis(0).unwrap().windows(2).unwrap())
+        .unwrap()
+        .fold(0_i32, |acc, w0, w1| {
+            acc + Zip::try_from(w0)
+                .unwrap()
+                .try_and(w1)
+                .unwrap()
+                .fold(0_i32, |s, &x, &y| s + x * y)
+                .unwrap()
+        })
+        .unwrap();
+    assert!(axis_win_dot > 0);
+
+    let dyn_layout =
+        StridedLayoutDyn::contiguous(ShapeDyn::from(vec![4, 4]), Order::RowMajor).unwrap();
+    let dyn_view = ArrayView::try_from_slice(&src_data, dyn_layout, 0).unwrap();
+    let dyn_count = Zip::try_from(Indices::new(ShapeDyn::from(vec![4, 4])))
+        .unwrap()
+        .try_and(dyn_view)
+        .unwrap()
+        .fold(0_usize, |acc, idx, &v| {
+            assert_eq!(idx[0] * 4 + idx[1], usize::try_from(v).unwrap_or(0));
+            acc + 1
+        })
+        .unwrap();
+    assert_eq!(dyn_count, 16);
+}
+
+#[hegel::test]
+fn zip_tile_producers_and_indices_match_reference(tc: TestCase) {
+    use nd_layout::Indices;
+
+    let d0: usize = tc.draw(gs::integers().min_value(2).max_value(6));
+    let d1: usize = tc.draw(gs::integers().min_value(2).max_value(6));
+    let c0: usize = tc.draw(gs::integers().min_value(1).max_value(3));
+    let c1: usize = tc.draw(gs::integers().min_value(1).max_value(3));
+    let col_major: bool = tc.draw(gs::booleans());
+
+    let order = if col_major {
+        Order::ColMajor
+    } else {
+        Order::RowMajor
+    };
+    let layout = StridedLayoutN::contiguous(ShapeN::new([d0, d1]), order).unwrap();
+    let src_data: Vec<i32> = (0..(d0 * d1))
+        .map(|i| i32::try_from(i).unwrap_or(0) + 1)
+        .collect();
+    let mut dst_data = vec![0_i32; d0 * d1];
+
+    let src = ArrayView::try_from_slice(&src_data, layout, 0).unwrap();
+    let idx_sum = Zip::try_from(Indices::new(ShapeN::new([d0, d1])))
+        .unwrap()
+        .try_and(src)
+        .unwrap()
+        .fold(0_i32, |acc, [r, c], &v| {
+            assert_eq!(src.get(&[r, c]), Some(&v));
+            acc + v
+        })
+        .unwrap();
+    assert_eq!(idx_sum, src.fold(0_i32, |acc, &v| acc + v));
+
+    let mut dst = ArrayViewMut::try_from_slice(&mut dst_data, layout, 0).unwrap();
+    let chunk_shape = ShapeN::new([c0, c1]);
+    Zip::try_from(dst.exact_chunks_mut(&chunk_shape).unwrap())
+        .unwrap()
+        .try_and(src.exact_chunks(&chunk_shape).unwrap())
+        .unwrap()
+        .for_each(|mut dc, sc| {
+            Zip::try_from(dc.view_mut())
+                .unwrap()
+                .try_and(sc)
+                .unwrap()
+                .for_each(|d, &s| *d = s)
+                .unwrap();
+        })
+        .unwrap();
+
+    let covered_rows = (d0 / c0) * c0;
+    let covered_cols = (d1 / c1) * c1;
+    let dst_check = ArrayView::try_from_slice(&dst_data, layout, 0).unwrap();
+    for r in 0..covered_rows {
+        for c in 0..covered_cols {
+            assert_eq!(dst_check.get(&[r, c]), src.get(&[r, c]));
+        }
+    }
 }
