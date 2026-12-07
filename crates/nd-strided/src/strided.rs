@@ -1658,7 +1658,7 @@ impl<const N: usize> StridedLayoutN<N> {
 macro_rules! impl_rank_step {
     ($(($higher:literal, $lower:literal)),* $(,)?) => {
         $(
-            impl IndexAxis for StridedLayoutN<$higher> {
+            unsafe impl IndexAxis for StridedLayoutN<$higher> {
                 type Indexed = StridedLayoutN<$lower>;
 
                 fn index_axis(self, axis: usize, index: usize) -> Option<(Self::Indexed, isize)> {
@@ -1715,7 +1715,7 @@ impl StridedLayoutDyn {
 }
 
 #[cfg(feature = "alloc")]
-impl IndexAxis for StridedLayoutDyn {
+unsafe impl IndexAxis for StridedLayoutDyn {
     type Indexed = Self;
 
     fn index_axis(self, axis: usize, index: usize) -> Option<(Self::Indexed, isize)> {
