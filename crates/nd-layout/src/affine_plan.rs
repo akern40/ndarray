@@ -644,6 +644,39 @@ impl IntoAffinePlanOffsets {
         }
         self.outer_offset = offset;
     }
+
+    #[inline]
+    #[must_use]
+    pub fn fold_runs<B, F>(mut self, mut init: B, mut f: F) -> B
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        if self.done {
+            return init;
+        }
+        let Some(inner) = self.plan.inner() else {
+            return init;
+        };
+        let stride = inner.stride;
+        while let Ok(start_step) = isize::try_from(self.inner_idx) {
+            let Some(start) = start_step
+                .checked_mul(stride)
+                .and_then(|d| self.outer_offset.checked_add(d))
+            else {
+                break;
+            };
+            let rem = inner.len.saturating_sub(self.inner_idx);
+            if rem > 0 {
+                init = f(init, start, rem, stride);
+            }
+            self.inner_idx = 0;
+            if !self.advance_outer() {
+                self.done = true;
+                break;
+            }
+        }
+        init
+    }
 }
 
 impl Iterator for IntoAffinePlanOffsets {
