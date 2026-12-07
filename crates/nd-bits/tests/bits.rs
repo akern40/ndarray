@@ -1,7 +1,7 @@
 use hegel::TestCase;
 use hegel::generators as gs;
 use nd_bits::BitSlice;
-use nd_core::ArrayBase;
+use nd_core::ArrayView;
 use nd_layout::{Layout, Order, ShapeN};
 use nd_storage::Storage;
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
@@ -11,7 +11,7 @@ fn bit_slice_cursor_traversal_and_collect_across_word_types() {
     let usize_words = [0b1011_0101_usize];
     let bits = BitSlice::from_offset(&usize_words, 1, 6).unwrap();
     let layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), Order::RowMajor).unwrap();
-    let array = ArrayBase::try_compose(bits, layout, 0).unwrap();
+    let array = ArrayView::try_new(&bits, layout, 0).unwrap();
 
     let collected: Vec<bool> = array.collect();
     assert_eq!(collected, vec![false, true, false, true, true, false]);
@@ -22,7 +22,7 @@ fn bit_slice_cursor_traversal_and_collect_across_word_types() {
     let byte_words = [0b0110_1010_u8, 0b0000_0101_u8];
     let byte_bits = BitSlice::from_offset(&byte_words, 2, 10).unwrap();
     let byte_layout = StridedLayoutN::contiguous(ShapeN::new([2, 5]), Order::RowMajor).unwrap();
-    let byte_array = ArrayBase::try_compose(byte_bits, byte_layout, 0).unwrap();
+    let byte_array = ArrayView::try_new(&byte_bits, byte_layout, 0).unwrap();
     let expected: Vec<bool> = (0..10).map(|i| byte_bits.get(i).unwrap()).collect();
     let actual: Vec<bool> = byte_array.collect();
     assert_eq!(actual, expected);
@@ -30,7 +30,7 @@ fn bit_slice_cursor_traversal_and_collect_across_word_types() {
     let u64_words = [0b1010_0110_u64];
     let u64_bits = BitSlice::new(&u64_words, 8).unwrap();
     let u64_layout = StridedLayoutN::contiguous(ShapeN::new([8]), Order::RowMajor).unwrap();
-    let u64_array = ArrayBase::try_compose(u64_bits, u64_layout, 0).unwrap();
+    let u64_array = ArrayView::try_new(&u64_bits, u64_layout, 0).unwrap();
     let flipped: Vec<u8> = u64_array.map(|b| u8::from(!b)).collect();
     assert_eq!(flipped, vec![1, 0, 0, 1, 1, 0, 1, 0]);
 }
@@ -62,7 +62,7 @@ fn bit_slice_traversal_matches_direct_lookup_3d(tc: TestCase) {
     let zero_position = usize::try_from(-min_off.min(0)).unwrap();
     let bit_len = zero_position + usize::try_from(max_off.max(0)).unwrap() + 1;
     let bits = BitSlice::from_offset(&words, bit_offset, bit_len).unwrap();
-    let array = ArrayBase::try_compose(bits, layout, zero_position).unwrap();
+    let array = ArrayView::try_new(&bits, layout, zero_position).unwrap();
 
     let expected: Vec<bool> = layout
         .offsets()

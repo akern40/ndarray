@@ -25,7 +25,7 @@ pub trait Strided: Layout {
     fn strides(&self) -> &Self::Strides;
 }
 
-impl<Sh, St> AffineTraversal for StridedLayout<Sh, St>
+unsafe impl<Sh, St> AffineTraversal for StridedLayout<Sh, St>
 where
     Self: Layout,
     Sh: Shape,
@@ -635,7 +635,7 @@ where
     }
 }
 
-impl<const N: usize> Layout for StridedLayoutN<N> {
+unsafe impl<const N: usize> Layout for StridedLayoutN<N> {
     type Offsets<'a>
         = StridedOffsets<N>
     where
@@ -667,7 +667,7 @@ impl<const N: usize> Layout for StridedLayoutN<N> {
 }
 
 #[cfg(feature = "alloc")]
-impl Layout for StridedLayoutDyn {
+unsafe impl Layout for StridedLayoutDyn {
     type Offsets<'a>
         = StridedOffsetsDyn<'a>
     where

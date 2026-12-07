@@ -1,7 +1,9 @@
 use hegel::{TestCase, generators as gs};
-use nd_core::ArrayBase;
+use nd_core::{Array, ArrayRef, ArrayView, ArrayViewMut};
 use nd_layout::{ShapeDyn, ShapeN};
-use nd_strided::{StridedLayout, StridesDyn, StridesN};
+use nd_owned::OwnedBuf;
+use nd_storage::PtrCursor;
+use nd_strided::{StridedLayout, StridedLayoutN, StridesDyn, StridesN};
 
 #[test]
 fn contiguous_iter_yields_memory_order() {
@@ -9,7 +11,7 @@ fn contiguous_iter_yields_memory_order() {
     let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([3, 1])) else {
         unreachable!()
     };
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
 
@@ -23,7 +25,7 @@ fn row_strided_iter_skips_gaps() {
     let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([4, 1])) else {
         unreachable!()
     };
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
 
@@ -37,7 +39,7 @@ fn reversed_dense_iter_yields_logical_order() {
     let Some(layout) = StridedLayout::try_new(ShapeN::new([6]), StridesN::new([-1])) else {
         unreachable!()
     };
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 5) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 5) else {
         unreachable!()
     };
 
@@ -51,7 +53,7 @@ fn zero_stride_iter_preserves_multiplicity() {
     let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([0, 1])) else {
         unreachable!()
     };
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
 
@@ -66,7 +68,7 @@ fn construction_rejects_out_of_bounds_positions() {
     let Some(layout) = StridedLayout::try_new(ShapeN::new([3]), StridesN::new([2])) else {
         unreachable!()
     };
-    assert!(ArrayBase::try_compose(data.as_slice(), layout, 0).is_none());
+    assert!(ArrayView::try_from_slice(data.as_slice(), layout, 0).is_none());
 }
 
 #[test]
@@ -75,7 +77,7 @@ fn empty_layout_accepts_boundary_origin() {
     let Some(layout) = StridedLayout::try_new(ShapeN::new([0, 3]), StridesN::new([3, 1])) else {
         unreachable!()
     };
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, data.len()) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, data.len()) else {
         unreachable!()
     };
     assert_eq!(array.iter().count(), 0);
@@ -87,7 +89,7 @@ fn fold_matches_next_after_partial_consumption() {
     let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([4, 1])) else {
         unreachable!()
     };
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
     let mut iter = array.iter();
@@ -148,7 +150,7 @@ fn iter_preserves_position_multiset(tc: TestCase) {
     let Some(layout) = StridedLayout::try_new(ShapeN::new(shape), StridesN::new(strides)) else {
         unreachable!()
     };
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, origin) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, origin) else {
         unreachable!()
     };
 
@@ -172,7 +174,7 @@ fn pointer_traversal_and_collect_work_on_mut_slice_and_rank_zero() {
     let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([4, 1])) else {
         unreachable!()
     };
-    let Some(array) = ArrayBase::try_compose(data.as_mut_slice(), layout, 0) else {
+    let Some(array) = ArrayViewMut::try_from_slice(data.as_mut_slice(), layout, 0) else {
         unreachable!()
     };
 
@@ -195,7 +197,8 @@ fn pointer_traversal_and_collect_work_on_mut_slice_and_rank_zero() {
     else {
         unreachable!()
     };
-    let Some(rank0_array) = ArrayBase::try_compose(rank0_data.as_slice(), rank0_layout, 0) else {
+    let Some(rank0_array) = ArrayView::try_from_slice(rank0_data.as_slice(), rank0_layout, 0)
+    else {
         unreachable!()
     };
     assert_eq!(rank0_array.reduce(0, |acc, &x| acc + x), 42);
@@ -210,7 +213,7 @@ fn pointer_traversal_handles_empty_and_reversed_layouts() {
     else {
         unreachable!()
     };
-    let Some(empty_array) = ArrayBase::try_compose(data.as_slice(), empty_layout, data.len())
+    let Some(empty_array) = ArrayView::try_from_slice(data.as_slice(), empty_layout, data.len())
     else {
         unreachable!()
     };
@@ -230,7 +233,7 @@ fn pointer_traversal_handles_empty_and_reversed_layouts() {
     let Some(rev_layout) = StridedLayout::try_new(ShapeN::new([6]), StridesN::new([-1])) else {
         unreachable!()
     };
-    let Some(rev_array) = ArrayBase::try_compose(data.as_slice(), rev_layout, 5) else {
+    let Some(rev_array) = ArrayView::try_from_slice(data.as_slice(), rev_layout, 5) else {
         unreachable!()
     };
     assert_eq!(rev_array.reduce(0, |acc, &x| acc + x), 210);
@@ -267,7 +270,7 @@ fn pointer_traversal_matches_offset_iter_3d(tc: TestCase) {
         None => (0, 0),
     };
     let data: Vec<u64> = (0..data_len as u64).collect();
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, origin) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, origin) else {
         unreachable!()
     };
 
@@ -309,7 +312,7 @@ fn pointer_traversal_handles_dynamic_rank_above_twelve() {
         unreachable!()
     };
     let data: Vec<u64> = (1..=8).collect();
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
 
@@ -320,4 +323,42 @@ fn pointer_traversal_handles_dynamic_rank_above_twelve() {
         expected.iter().copied().sum::<u64>()
     );
     assert_eq!(array.collect::<Vec<_>>(), expected);
+}
+
+fn sum_erased(arr: &ArrayRef<PtrCursor<u64>, StridedLayoutN<2>>) -> u64 {
+    arr.reduce(0_u64, |acc, &x| acc + x)
+}
+
+fn bump_first(arr: &mut ArrayRef<PtrCursor<u64>, StridedLayoutN<2>>) {
+    if let Some(first) = arr.get_mut(&[0, 0]) {
+        *first += 10;
+    }
+}
+
+#[test]
+fn owned_array_and_views_erase_to_same_array_ref() {
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([3, 1])) else {
+        unreachable!()
+    };
+    let buf = OwnedBuf::from(vec![1_u64, 2, 3, 4, 5, 6]);
+    let Some(mut owned) = Array::try_new(buf, layout, 0) else {
+        unreachable!()
+    };
+
+    assert_eq!(sum_erased(&owned), 21);
+    bump_first(&mut owned);
+    assert_eq!(sum_erased(&owned), 31);
+    assert_eq!(owned.get(&[0, 0]), Some(&11));
+
+    let view = owned.view();
+    assert_eq!(sum_erased(&view), 31);
+
+    let mut view_mut = owned.view_mut();
+    bump_first(&mut view_mut);
+    assert_eq!(sum_erased(&view_mut), 41);
+
+    let moved = owned;
+    assert_eq!(sum_erased(&moved), 41);
+    let (owner_back, _) = moved.into_parts();
+    assert_eq!(owner_back.into_vec(), vec![21, 2, 3, 4, 5, 6]);
 }

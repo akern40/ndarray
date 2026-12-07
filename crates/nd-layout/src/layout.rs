@@ -1,6 +1,6 @@
 use crate::IndexSpace;
 
-pub trait Layout: IndexSpace {
+pub unsafe trait Layout: IndexSpace {
     type Offsets<'a>: Iterator<Item = isize>
     where
         Self: 'a;

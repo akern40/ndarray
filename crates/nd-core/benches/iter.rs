@@ -1,5 +1,5 @@
 use divan::Bencher;
-use nd_core::ArrayBase;
+use nd_core::ArrayView;
 use nd_layout::ShapeN;
 use nd_strided::{StridedLayout, StridesN};
 use ndarray::{ArrayView2, ShapeBuilder};
@@ -61,7 +61,7 @@ fn contiguous_iter_sum(bencher: Bencher<'_, '_>) {
     ) else {
         unreachable!()
     };
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
     assert_eq!(array.iter().sum::<u64>(), data.iter().sum::<u64>());
@@ -110,7 +110,7 @@ fn row_strided_iter_sum(bencher: Bencher<'_, '_>) {
     ) else {
         unreachable!()
     };
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
     let (rows, remainder) = data.as_chunks::<ROW_STRIDE>();
@@ -135,7 +135,7 @@ fn reversed_dense_iter_sum(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
     let origin = ROWS * COLS - 1;
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, origin) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, origin) else {
         unreachable!()
     };
     assert_eq!(array.iter().sum::<u64>(), data.iter().sum::<u64>());
@@ -152,7 +152,7 @@ fn contiguous_reduce_sum(bencher: Bencher<'_, '_>) {
     ) else {
         unreachable!()
     };
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
     assert_eq!(
@@ -176,7 +176,7 @@ fn row_strided_reduce_sum(bencher: Bencher<'_, '_>) {
     ) else {
         unreachable!()
     };
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
     assert_eq!(
@@ -210,7 +210,7 @@ fn non_unit_stride_reduce_sum(bencher: Bencher<'_, '_>) {
     ) else {
         unreachable!()
     };
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
     assert_eq!(
@@ -235,7 +235,7 @@ fn reversed_dense_reduce_sum(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
     let origin = ROWS * COLS - 1;
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, origin) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, origin) else {
         unreachable!()
     };
     assert_eq!(
@@ -275,7 +275,7 @@ fn contiguous_map_collect_vec(bencher: Bencher<'_, '_>) {
     ) else {
         unreachable!()
     };
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
 
@@ -299,7 +299,7 @@ fn row_strided_map_collect_vec(bencher: Bencher<'_, '_>) {
     ) else {
         unreachable!()
     };
-    let Some(array) = ArrayBase::try_compose(data.as_slice(), layout, 0) else {
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
 

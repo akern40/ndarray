@@ -1,4 +1,3 @@
-use alloc::vec::Vec;
 use core::fmt;
 use core::ptr::NonNull;
 
@@ -39,12 +38,28 @@ pub trait Cursor: Copy {
     }
 }
 
+pub trait CursorMut: Cursor {
+    type ItemMut<'a>
+    where
+        Self: 'a;
+
+    unsafe fn read_mut<'a>(&mut self) -> Self::ItemMut<'a>
+    where
+        Self: 'a;
+}
+
 pub unsafe trait CursorStorage: Storage {
     type Cursor: Cursor<Elem = Self::Elem>;
 
     fn cursor_len(&self) -> usize;
 
     unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor;
+}
+
+pub unsafe trait CursorStorageMut: CursorStorage
+where
+    Self::Cursor: CursorMut,
+{
 }
 
 pub unsafe trait StableStorage: CursorStorage {}
@@ -139,6 +154,21 @@ impl<T> Cursor for PtrCursor<T> {
     }
 }
 
+impl<T> CursorMut for PtrCursor<T> {
+    type ItemMut<'a>
+        = &'a mut T
+    where
+        Self: 'a;
+
+    #[inline]
+    unsafe fn read_mut<'a>(&mut self) -> &'a mut T
+    where
+        Self: 'a,
+    {
+        unsafe { self.ptr.as_mut() }
+    }
+}
+
 unsafe impl<T> CursorStorage for &[T] {
     type Cursor = PtrCursor<T>;
 
@@ -171,18 +201,4 @@ unsafe impl<T> CursorStorage for &mut [T] {
     }
 }
 
-unsafe impl<T> CursorStorage for Vec<T> {
-    type Cursor = PtrCursor<T>;
-
-    #[inline]
-    fn cursor_len(&self) -> usize {
-        self.len()
-    }
-
-    #[inline]
-    unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor {
-        let base = NonNull::from(self.as_slice()).cast::<T>();
-        let ptr = unsafe { base.add(pos) };
-        PtrCursor::from_ptr(ptr)
-    }
-}
+unsafe impl<T> CursorStorageMut for &mut [T] {}

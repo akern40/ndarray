@@ -1,47 +1,37 @@
 use core::fmt;
 
 use nd_layout::Layout;
-use nd_storage::{Cursor, CursorStorage};
+use nd_storage::Cursor;
 
-use crate::ArrayBase;
+use crate::ArrayRef;
 
-pub struct OffsetIter<'a, S: CursorStorage, L: Layout + 'a> {
-    storage: &'a S,
-    zero_position: usize,
+pub struct OffsetIter<'a, C: Cursor, L: Layout + 'a> {
+    cursor: C,
     offsets: L::Offsets<'a>,
 }
 
-impl<'a, S: CursorStorage, L: Layout + 'a> OffsetIter<'a, S, L> {
-    pub(crate) fn new(array: &'a ArrayBase<S, L>) -> Self {
+impl<'a, C: Cursor, L: Layout + 'a> OffsetIter<'a, C, L> {
+    pub(crate) fn new(array: &'a ArrayRef<C, L>) -> Self {
         Self {
-            storage: array.storage(),
-            zero_position: array.zero_position(),
+            cursor: array.cursor(),
             offsets: array.layout().offsets(),
         }
     }
 }
 
-impl<S: CursorStorage, L: Layout> fmt::Debug for OffsetIter<'_, S, L> {
+impl<C: Cursor, L: Layout> fmt::Debug for OffsetIter<'_, C, L> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OffsetIter").finish_non_exhaustive()
     }
 }
 
-impl<'a, S: CursorStorage, L: Layout + 'a> Iterator for OffsetIter<'a, S, L>
-where
-    S::Cursor: 'a,
-{
-    type Item = <S::Cursor as Cursor>::Item<'a>;
+impl<'a, C: Cursor + 'a, L: Layout + 'a> Iterator for OffsetIter<'a, C, L> {
+    type Item = C::Item<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
         let offset = self.offsets.next()?;
-        let Some(position) = self.storage.displace(self.zero_position, offset) else {
-            unreachable!()
-        };
-        if position >= self.storage.cursor_len() {
-            return None;
-        }
-        let cursor = unsafe { self.storage.cursor_at(position) };
+        let mut cursor = self.cursor;
+        unsafe { cursor.advance(offset) };
         Some(unsafe { cursor.read() })
     }
 
@@ -53,15 +43,10 @@ where
     where
         G: FnMut(Acc, Self::Item) -> Acc,
     {
-        let storage = self.storage;
-        let zero_position = self.zero_position;
-        let len = storage.cursor_len();
+        let base = self.cursor;
         self.offsets.fold(init, |accum, offset| {
-            let Some(position) = storage.displace(zero_position, offset) else {
-                unreachable!()
-            };
-            assert!(position < len);
-            let cursor = unsafe { storage.cursor_at(position) };
+            let mut cursor = base;
+            unsafe { cursor.advance(offset) };
             let value = unsafe { cursor.read() };
             f(accum, value)
         })
