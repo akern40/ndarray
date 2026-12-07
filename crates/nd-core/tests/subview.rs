@@ -240,3 +240,66 @@ fn exact_chunks_windows_and_axis_chunks_iter_and_mut() {
     assert_send::<AxisChunksIterMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
     assert_sync::<AxisChunksIterMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
 }
+
+#[hegel::test]
+fn chunks_windows_and_axis_chunks_fold_match_elements(tc: TestCase) {
+    let d0: usize = tc.draw(gs::integers().min_value(1).max_value(5));
+    let d1: usize = tc.draw(gs::integers().min_value(1).max_value(5));
+    let c0: usize = tc.draw(gs::integers().min_value(1).max_value(3));
+    let c1: usize = tc.draw(gs::integers().min_value(1).max_value(3));
+    let axis: usize = tc.draw(gs::integers().min_value(0).max_value(1));
+    let col_major: bool = tc.draw(gs::booleans());
+    let do_invert: bool = tc.draw(gs::booleans());
+
+    let order = if col_major {
+        Order::ColMajor
+    } else {
+        Order::RowMajor
+    };
+    let base = StridedLayoutN::contiguous(ShapeN::new([d0, d1]), order).unwrap();
+    let (layout, zero) = if do_invert {
+        let (inv, delta) = base.invert_axis(axis).unwrap();
+        (inv, usize::try_from(delta).unwrap())
+    } else {
+        (base, 0)
+    };
+
+    let n = d0 * d1;
+    let mut data: Vec<i32> = (0..n).map(|i| i32::try_from(i).unwrap_or(0) + 1).collect();
+    let total_sum: i32 = data.iter().copied().sum();
+
+    let view = ArrayView::try_from_slice(&data, layout, zero).unwrap();
+    let axis_chunks_sum = view
+        .axis_chunks_iter(axis, c0)
+        .unwrap()
+        .fold(0_i32, |acc, chunk| acc + chunk.fold(0_i32, |s, &x| s + x));
+    assert_eq!(axis_chunks_sum, total_sum);
+
+    let exact_chunks_count = view.exact_chunks(&ShapeN::new([c0, c1])).unwrap().count();
+    assert_eq!(exact_chunks_count, (d0 / c0) * (d1 / c1));
+
+    let expected_windows = if d0 >= c0 && d1 >= c1 {
+        (d0 - c0 + 1) * (d1 - c1 + 1)
+    } else {
+        0
+    };
+    let windows_count = view.windows(&ShapeN::new([c0, c1])).unwrap().count();
+    assert_eq!(windows_count, expected_windows);
+
+    let mut view_mut = ArrayViewMut::try_from_slice(&mut data, layout, zero).unwrap();
+    let mut visited = 0_usize;
+    view_mut
+        .windows_mut(&ShapeN::new([c0, c1]))
+        .unwrap()
+        .for_each(|mut win| {
+            visited += 1;
+            if let Some(cell) = win.get_mut(&[0, 0]) {
+                *cell += 1;
+            }
+        });
+    assert_eq!(visited, expected_windows);
+    assert_eq!(
+        data.iter().copied().sum::<i32>(),
+        total_sum + i32::try_from(expected_windows).unwrap()
+    );
+}
