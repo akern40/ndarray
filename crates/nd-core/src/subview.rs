@@ -95,7 +95,7 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
 
     #[inline]
     #[must_use]
-    pub fn lanes(self) -> Option<Tiles<'a, C, L::Outer, L::Lane>>
+    pub fn try_lanes(self) -> Option<Tiles<'a, C, L::Outer, L::Lane>>
     where
         L: Lanes,
     {
@@ -105,7 +105,17 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
 
     #[inline]
     #[must_use]
-    pub fn chunks(self, chunk_size: usize) -> Option<AxisChunksIter<'a, C, L>>
+    #[expect(clippy::expect_used, reason = "panicking shorthand for try_lanes")]
+    pub fn lanes(self) -> Tiles<'a, C, L::Outer, L::Lane>
+    where
+        L: Lanes,
+    {
+        self.try_lanes().expect("lanes plan unavailable for axis")
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn try_chunks(self, chunk_size: usize) -> Option<AxisChunksIter<'a, C, L>>
     where
         L: AxisChunks,
     {
@@ -118,7 +128,17 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
 
     #[inline]
     #[must_use]
-    pub fn windows(self, window_size: usize) -> Option<Tiles<'a, C, L::Outer, L::Window>>
+    #[expect(clippy::expect_used, reason = "panicking shorthand for try_chunks")]
+    pub fn chunks(self, chunk_size: usize) -> AxisChunksIter<'a, C, L>
+    where
+        L: AxisChunks,
+    {
+        self.try_chunks(chunk_size).expect("invalid chunk size")
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn try_windows(self, window_size: usize) -> Option<Tiles<'a, C, L::Outer, L::Window>>
     where
         L: AxisWindows,
     {
@@ -128,6 +148,16 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
             .axis_windows_plan(self.axis, window_size)?
             .into_parts();
         Some(Tiles::new(self.array.cursor(), outer, inner))
+    }
+
+    #[inline]
+    #[must_use]
+    #[expect(clippy::expect_used, reason = "panicking shorthand for try_windows")]
+    pub fn windows(self, window_size: usize) -> Tiles<'a, C, L::Outer, L::Window>
+    where
+        L: AxisWindows,
+    {
+        self.try_windows(window_size).expect("invalid window size")
     }
 }
 
@@ -173,7 +203,7 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
 
     #[inline]
     #[must_use]
-    pub fn try_iter(self) -> Option<AxisIterMut<'a, C, L>>
+    pub fn iter(self) -> AxisIterMut<'a, C, L>
     where
         L: IndexAxis + Clone,
         L::Indexed: Clone,
@@ -183,26 +213,30 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
 
     #[inline]
     #[must_use]
-    pub fn lanes(self) -> Option<TilesMut<'a, C, L::Outer, L::Lane>>
+    pub fn try_lanes(self) -> Option<TilesMut<'a, C, L::Outer, L::Lane>>
     where
         L: Lanes,
     {
-        if !self.array.layout().is_unique() {
-            return None;
-        }
         let (outer, lane) = self.array.layout().lanes_plan(self.axis)?.into_parts();
         Some(unsafe { TilesMut::new(self.array.cursor(), outer, lane) })
     }
 
     #[inline]
     #[must_use]
-    pub fn chunks(self, chunk_size: usize) -> Option<AxisChunksIterMut<'a, C, L>>
+    #[expect(clippy::expect_used, reason = "panicking shorthand for try_lanes")]
+    pub fn lanes(self) -> TilesMut<'a, C, L::Outer, L::Lane>
+    where
+        L: Lanes,
+    {
+        self.try_lanes().expect("lanes plan unavailable for axis")
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn try_chunks(self, chunk_size: usize) -> Option<AxisChunksIterMut<'a, C, L>>
     where
         L: AxisChunks,
     {
-        if !self.array.layout().is_unique() {
-            return None;
-        }
         let plan = self
             .array
             .layout()
@@ -212,19 +246,36 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
 
     #[inline]
     #[must_use]
-    pub fn windows(self, window_size: usize) -> Option<WindowsMut<'a, C, L::Outer, L::Window>>
+    #[expect(clippy::expect_used, reason = "panicking shorthand for try_chunks")]
+    pub fn chunks(self, chunk_size: usize) -> AxisChunksIterMut<'a, C, L>
+    where
+        L: AxisChunks,
+    {
+        self.try_chunks(chunk_size).expect("invalid chunk size")
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn try_windows(self, window_size: usize) -> Option<WindowsMut<'a, C, L::Outer, L::Window>>
     where
         L: AxisWindows,
     {
-        if !self.array.layout().is_unique() {
-            return None;
-        }
         let (outer, inner) = self
             .array
             .layout()
             .axis_windows_plan(self.axis, window_size)?
             .into_parts();
         Some(unsafe { WindowsMut::new(self.array.cursor(), outer, inner) })
+    }
+
+    #[inline]
+    #[must_use]
+    #[expect(clippy::expect_used, reason = "panicking shorthand for try_windows")]
+    pub fn windows(self, window_size: usize) -> WindowsMut<'a, C, L::Outer, L::Window>
+    where
+        L: AxisWindows,
+    {
+        self.try_windows(window_size).expect("invalid window size")
     }
 }
 
@@ -390,24 +441,17 @@ where
 
 impl<'a, C: CursorMut, L: IndexAxis> AxisIterMut<'a, C, L> {
     #[inline]
-    pub(crate) fn new_with_len(
-        array: &'a mut ArrayRef<C, L>,
-        axis: usize,
-        len: usize,
-    ) -> Option<Self> {
-        if !array.layout().is_unique() {
-            return None;
-        }
+    pub(crate) fn new_with_len(array: &'a mut ArrayRef<C, L>, axis: usize, len: usize) -> Self {
         let cursor = array.cursor();
         let layout = array.layout();
-        Some(Self {
+        Self {
             cursor,
             layout,
             axis,
             front: 0,
             back: len,
             _marker: PhantomData,
-        })
+        }
     }
 }
 
@@ -559,7 +603,7 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
 
     #[inline]
     #[must_use]
-    pub fn step_axis(
+    pub fn try_step_axis(
         self,
         axis: usize,
         step: isize,
@@ -575,12 +619,32 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
 
     #[inline]
     #[must_use]
-    pub fn step(self, steps: &[isize]) -> Option<Self>
+    #[expect(clippy::expect_used, reason = "panicking shorthand for try_step_axis")]
+    pub fn step_axis(self, axis: usize, step: isize) -> Tiles<'a, C, OuterL::Stepped, InnerL>
+    where
+        OuterL: StepAxis,
+    {
+        self.try_step_axis(axis, step).expect("invalid axis step")
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn try_step(self, steps: &[isize]) -> Option<Self>
     where
         OuterL: StepAxis<Stepped = OuterL>,
     {
         let (cursor, outer) = unsafe { step_tile_outer(self.cursor, self.outer, steps) }?;
         Some(Self::new(cursor, outer, self.inner))
+    }
+
+    #[inline]
+    #[must_use]
+    #[expect(clippy::expect_used, reason = "panicking shorthand for try_step")]
+    pub fn step(self, steps: &[isize]) -> Self
+    where
+        OuterL: StepAxis<Stepped = OuterL>,
+    {
+        self.try_step(steps).expect("invalid tile steps")
     }
 
     #[inline]
@@ -785,7 +849,7 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
 
     #[inline]
     #[must_use]
-    pub fn step_axis(
+    pub fn try_step_axis(
         self,
         axis: usize,
         step: isize,
@@ -801,12 +865,32 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
 
     #[inline]
     #[must_use]
-    pub fn step(self, steps: &[isize]) -> Option<Self>
+    #[expect(clippy::expect_used, reason = "panicking shorthand for try_step_axis")]
+    pub fn step_axis(self, axis: usize, step: isize) -> TilesMut<'a, C, OuterL::Stepped, InnerL>
+    where
+        OuterL: StepAxis,
+    {
+        self.try_step_axis(axis, step).expect("invalid axis step")
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn try_step(self, steps: &[isize]) -> Option<Self>
     where
         OuterL: StepAxis<Stepped = OuterL>,
     {
         let (cursor, outer) = unsafe { step_tile_outer(self.cursor, self.outer, steps) }?;
         Some(unsafe { Self::new(cursor, outer, self.inner) })
+    }
+
+    #[inline]
+    #[must_use]
+    #[expect(clippy::expect_used, reason = "panicking shorthand for try_step")]
+    pub fn step(self, steps: &[isize]) -> Self
+    where
+        OuterL: StepAxis<Stepped = OuterL>,
+    {
+        self.try_step(steps).expect("invalid tile steps")
     }
 
     #[inline]
@@ -1021,7 +1105,7 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
 
     #[inline]
     #[must_use]
-    pub fn step_axis(
+    pub fn try_step_axis(
         self,
         axis: usize,
         step: isize,
@@ -1040,7 +1124,17 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
 
     #[inline]
     #[must_use]
-    pub fn step(self, steps: &[isize]) -> Option<Self>
+    #[expect(clippy::expect_used, reason = "panicking shorthand for try_step_axis")]
+    pub fn step_axis(self, axis: usize, step: isize) -> WindowsMut<'a, C, OuterL::Stepped, InnerL>
+    where
+        OuterL: StepAxis,
+    {
+        self.try_step_axis(axis, step).expect("invalid axis step")
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn try_step(self, steps: &[isize]) -> Option<Self>
     where
         OuterL: StepAxis<Stepped = OuterL>,
     {
@@ -1049,6 +1143,16 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
         };
         let (cursor, outer) = unsafe { step_tile_outer(self.cursor, outer, steps) }?;
         Some(unsafe { Self::new(cursor, outer, self.inner) })
+    }
+
+    #[inline]
+    #[must_use]
+    #[expect(clippy::expect_used, reason = "panicking shorthand for try_step")]
+    pub fn step(self, steps: &[isize]) -> Self
+    where
+        OuterL: StepAxis<Stepped = OuterL>,
+    {
+        self.try_step(steps).expect("invalid tile steps")
     }
 
     #[must_use]
@@ -1318,7 +1422,7 @@ mod kani_proofs {
 
     #[kani::proof]
     #[kani::unwind(4)]
-    fn try_iter_mut_stays_in_bounds() {
+    fn iter_mut_stays_in_bounds() {
         let mut buf = [0_u8; 3];
         let len: usize = kani::any();
         let stride: isize = kani::any();
@@ -1334,14 +1438,12 @@ mod kani_proofs {
             return;
         };
 
-        if let Some(iter) = view.try_iter_mut() {
-            let mut count = 0_usize;
-            for elem in iter {
-                *elem = elem.wrapping_add(1);
-                count += 1;
-            }
-            assert_eq!(count, len);
+        let mut count = 0_usize;
+        for elem in &mut view {
+            *elem = elem.wrapping_add(1);
+            count += 1;
         }
+        assert_eq!(count, len);
     }
 
     #[kani::proof]
@@ -1362,12 +1464,11 @@ mod kani_proofs {
             return;
         };
 
-        if let Some(axis_mut) = view.axis_mut(0)
-            && let Some(lanes) = axis_mut.lanes()
+        if let Some(axis_mut) = view.try_axis_mut(0)
+            && let Some(lanes) = axis_mut.try_lanes()
             && let Some(mut lane) = lanes.into_iter().next()
-            && let Some(iter) = lane.try_iter_mut()
         {
-            for elem in iter {
+            for elem in &mut lane {
                 *elem = elem.wrapping_add(1);
             }
         }
@@ -1376,7 +1477,7 @@ mod kani_proofs {
     #[kani::proof]
     #[kani::unwind(5)]
     fn windows_mut_and_axis_chunks_mut_stay_in_bounds() {
-        use nd_layout::{AxisChunkPlan, Layout};
+        use nd_layout::AxisChunkPlan;
 
         let mut buf = [0_u8; 3];
         let len: usize = kani::any();
@@ -1392,9 +1493,6 @@ mod kani_proofs {
         let Some(mut view) = ArrayViewMut::try_from_slice(&mut buf, layout, zero) else {
             return;
         };
-        if !view.layout().is_unique() {
-            return;
-        }
         let cursor = view.cursor();
         let plan = AxisChunkPlan::new(1, layout, 0, None);
         let chunks = unsafe { crate::AxisChunksIterMut::new(cursor, plan) };
@@ -1406,9 +1504,9 @@ mod kani_proofs {
 
         let step: isize = kani::any();
         kani::assume((-2..=2).contains(&step));
-        if let Some(axis_mut) = view.axis_mut(0)
-            && let Some(windows) = axis_mut.windows(1)
-            && let Some(mut stepped) = windows.step(&[step])
+        if let Some(axis_mut) = view.try_axis_mut(0)
+            && let Some(windows) = axis_mut.try_windows(1)
+            && let Some(mut stepped) = windows.try_step(&[step])
         {
             stepped.for_each(|mut win| {
                 if let Some(cell) = win.get_mut(&[0]) {

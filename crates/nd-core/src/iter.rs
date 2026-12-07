@@ -163,17 +163,14 @@ where
 }
 
 impl<'a, C: CursorMut, L: Layout + 'a> OffsetIterMut<'a, C, L> {
-    pub(crate) fn new(array: &'a mut ArrayRef<C, L>) -> Option<Self> {
-        if !array.layout().is_unique() {
-            return None;
-        }
+    pub(crate) fn new(array: &'a mut ArrayRef<C, L>) -> Self {
         let cursor = array.cursor();
         let offsets = array.layout().offsets();
-        Some(Self {
+        Self {
             cursor,
             offsets,
             _marker: PhantomData,
-        })
+        }
     }
 }
 

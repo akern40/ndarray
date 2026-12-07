@@ -286,81 +286,148 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
 
     #[inline]
     #[must_use]
-    pub fn try_iter_mut(&mut self) -> Option<OffsetIterMut<'_, C, L>> {
+    pub fn iter_mut(&mut self) -> OffsetIterMut<'_, C, L> {
         OffsetIterMut::new(self)
     }
 
     #[inline]
     #[must_use]
-    pub fn try_indexed_iter_mut(&mut self) -> Option<Indexed<OffsetIterMut<'_, C, L>, L::Shape>>
+    pub fn indexed_iter_mut(&mut self) -> Indexed<OffsetIterMut<'_, C, L>, L::Shape>
     where
         L::Shape: Clone,
         Indices<L::Shape>: From<L::Shape> + IntoIterator<IntoIter = IndicesIter<L::Shape>>,
     {
         let indices = Indices::from(self.0.layout.shape().clone());
-        Some(Indexed::new(self.try_iter_mut()?, indices))
+        Indexed::new(self.iter_mut(), indices)
     }
 
     #[inline]
     #[must_use]
-    pub fn axis_mut(&mut self, axis: usize) -> Option<AxisViewMut<'_, C, L>> {
+    pub fn try_axis_mut(&mut self, axis: usize) -> Option<AxisViewMut<'_, C, L>> {
         AxisViewMut::new(self, axis)
+    }
+
+    #[inline]
+    #[must_use]
+    #[expect(clippy::expect_used, reason = "panicking shorthand for try_axis_mut")]
+    pub fn axis_mut(&mut self, axis: usize) -> AxisViewMut<'_, C, L> {
+        self.try_axis_mut(axis).expect("axis out of bounds")
     }
 }
 
 impl<C: Cursor, L: Layout> ArrayRef<C, L> {
     #[inline]
     #[must_use]
-    pub fn axis(&self, axis: usize) -> Option<AxisView<'_, C, L>> {
+    pub fn try_axis(&self, axis: usize) -> Option<AxisView<'_, C, L>> {
         AxisView::new(self, axis)
+    }
+
+    #[inline]
+    #[must_use]
+    #[expect(clippy::expect_used, reason = "panicking shorthand for try_axis")]
+    pub fn axis(&self, axis: usize) -> AxisView<'_, C, L> {
+        self.try_axis(axis).expect("axis out of bounds")
     }
 }
 
 impl<C: Cursor, L: ExactChunks> ArrayRef<C, L> {
     #[inline]
     #[must_use]
-    pub fn exact_chunks(&self, chunk_shape: &L::Shape) -> Option<Tiles<'_, C, L::Outer, L::Chunk>> {
+    pub fn try_exact_chunks(
+        &self,
+        chunk_shape: &L::Shape,
+    ) -> Option<Tiles<'_, C, L::Outer, L::Chunk>> {
         let (outer, inner) = self.0.layout.exact_chunks_plan(chunk_shape)?.into_parts();
         Some(Tiles::new(self.0.cursor, outer, inner))
+    }
+
+    #[inline]
+    #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "panicking shorthand for try_exact_chunks"
+    )]
+    pub fn exact_chunks(&self, chunk_shape: &L::Shape) -> Tiles<'_, C, L::Outer, L::Chunk> {
+        self.try_exact_chunks(chunk_shape)
+            .expect("invalid exact_chunks shape")
     }
 }
 
 impl<C: CursorMut, L: ExactChunks> ArrayRef<C, L> {
     #[inline]
     #[must_use]
-    pub fn exact_chunks_mut(
+    pub fn try_exact_chunks_mut(
         &mut self,
         chunk_shape: &L::Shape,
     ) -> Option<TilesMut<'_, C, L::Outer, L::Chunk>> {
-        if !self.0.layout.is_unique() {
-            return None;
-        }
         let (outer, inner) = self.0.layout.exact_chunks_plan(chunk_shape)?.into_parts();
         Some(unsafe { TilesMut::new(self.0.cursor, outer, inner) })
+    }
+
+    #[inline]
+    #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "panicking shorthand for try_exact_chunks_mut"
+    )]
+    pub fn exact_chunks_mut(
+        &mut self,
+        chunk_shape: &L::Shape,
+    ) -> TilesMut<'_, C, L::Outer, L::Chunk> {
+        self.try_exact_chunks_mut(chunk_shape)
+            .expect("invalid exact_chunks shape")
     }
 }
 
 impl<C: Cursor, L: Windows> ArrayRef<C, L> {
     #[inline]
     #[must_use]
-    pub fn windows(&self, window_shape: &L::Shape) -> Option<Tiles<'_, C, L::Outer, L::Window>> {
+    pub fn try_windows(
+        &self,
+        window_shape: &L::Shape,
+    ) -> Option<Tiles<'_, C, L::Outer, L::Window>> {
         let (outer, inner) = self.0.layout.windows_plan(window_shape)?.into_parts();
         Some(Tiles::new(self.0.cursor, outer, inner))
+    }
+
+    #[inline]
+    #[track_caller]
+    #[must_use]
+    #[expect(clippy::expect_used, reason = "panicking shorthand for try_windows")]
+    pub fn windows(&self, window_shape: &L::Shape) -> Tiles<'_, C, L::Outer, L::Window> {
+        let (outer, inner) = self
+            .0
+            .layout
+            .windows_plan(window_shape)
+            .expect("invalid windows shape")
+            .into_parts();
+        Tiles::new(self.0.cursor, outer, inner)
     }
 }
 
 impl<C: CursorMut, L: Windows> ArrayRef<C, L> {
     #[inline]
     #[must_use]
-    pub fn windows_mut(
+    pub fn try_windows_mut(
         &mut self,
         window_shape: &L::Shape,
     ) -> Option<WindowsMut<'_, C, L::Outer, L::Window>> {
-        if !self.0.layout.is_unique() {
-            return None;
-        }
         let (outer, inner) = self.0.layout.windows_plan(window_shape)?.into_parts();
         Some(unsafe { WindowsMut::new(self.0.cursor, outer, inner) })
+    }
+
+    #[inline]
+    #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "panicking shorthand for try_windows_mut"
+    )]
+    pub fn windows_mut(
+        &mut self,
+        window_shape: &L::Shape,
+    ) -> WindowsMut<'_, C, L::Outer, L::Window> {
+        self.try_windows_mut(window_shape)
+            .expect("invalid windows shape")
     }
 }
 
@@ -370,6 +437,15 @@ impl<'a, C: Cursor, L: Layout> IntoIterator for &'a ArrayRef<C, L> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
+    }
+}
+
+impl<'a, C: CursorMut, L: Layout> IntoIterator for &'a mut ArrayRef<C, L> {
+    type Item = C::ItemMut<'a>;
+    type IntoIter = OffsetIterMut<'a, C, L>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
     }
 }
 
@@ -538,6 +614,9 @@ impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
     where
         S: CursorStorageMut<Cursor = C>,
     {
+        if !layout.is_unique() {
+            return None;
+        }
         validate_cursor_storage_layout(storage, &layout, zero_position)?;
         let cursor = unsafe { storage.cursor_at_mut(zero_position) };
         Some(Self {
@@ -565,6 +644,9 @@ impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
 impl<'a, T, L: Layout> ArrayViewMut<'a, PtrCursor<T>, L> {
     #[must_use]
     pub fn try_from_slice(mut slice: &'a mut [T], layout: L, zero_position: usize) -> Option<Self> {
+        if !layout.is_unique() {
+            return None;
+        }
         validate_cursor_storage_layout(&slice, &layout, zero_position)?;
         let cursor = unsafe { slice.cursor_at_mut(zero_position) };
         Some(Self {
@@ -596,6 +678,15 @@ impl<'a, C: CursorMut, L: Layout> IntoIterator for &'a ArrayViewMut<'_, C, L> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
+    }
+}
+
+impl<'a, C: CursorMut, L: Layout> IntoIterator for &'a mut ArrayViewMut<'_, C, L> {
+    type Item = C::ItemMut<'a>;
+    type IntoIter = OffsetIterMut<'a, C, L>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
     }
 }
 
@@ -657,6 +748,9 @@ where
 impl<O: StableStorage, L: Layout> Array<O, L> {
     #[must_use]
     pub fn try_new(owner: O, layout: L, zero_position: usize) -> Option<Self> {
+        if !layout.is_unique() {
+            return None;
+        }
         validate_cursor_storage_layout(&owner, &layout, zero_position)?;
         let cursor = unsafe { owner.cursor_at(zero_position) };
         Some(Self {
@@ -716,6 +810,19 @@ where
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
+    }
+}
+
+impl<'a, O, L: Layout> IntoIterator for &'a mut Array<O, L>
+where
+    O: StableStorage + CursorStorageMut,
+    O::Cursor: CursorMut + 'a,
+{
+    type Item = <O::Cursor as CursorMut>::ItemMut<'a>;
+    type IntoIter = OffsetIterMut<'a, O::Cursor, L>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
     }
 }
 

@@ -47,11 +47,9 @@ fn zip2_contiguous_dot_product(bencher: Bencher<'_, '_>) {
             (va, vb)
         },
         |(va, vb)| {
-            let Ok(zip) = Zip::try_from(va).and_then(|z| z.try_and(vb)) else {
-                return 0_u64;
-            };
-            zip.fold(0_u64, |acc, &x, &y| acc.wrapping_add(x.wrapping_mul(y)))
-                .unwrap_or(0)
+            Zip::from(va)
+                .and(vb)
+                .fold(0_u64, |acc, &x, &y| acc.wrapping_add(x.wrapping_mul(y)))
         },
     );
 }
@@ -80,14 +78,9 @@ fn zip3_contiguous_axpy(bencher: Bencher<'_, '_>) {
             let Some(vy) = ArrayView::try_from_slice(y, layout, 0) else {
                 return 0_u64;
             };
-            if let Ok(zip) = Zip::try_from(vo)
-                .and_then(|z| z.try_and(vx))
-                .and_then(|z| z.try_and(vy))
-            {
-                let _ = zip.for_each(|dst, &a, &b| {
-                    *dst = a.wrapping_mul(2).wrapping_add(b);
-                });
-            }
+            Zip::from(vo).and(vx).and(vy).for_each(|dst, &a, &b| {
+                *dst = a.wrapping_mul(2).wrapping_add(b);
+            });
             out.first().copied().unwrap_or(0)
         },
     );
@@ -167,15 +160,11 @@ fn zip_indices_contiguous_fold(bencher: Bencher<'_, '_>) {
             va
         },
         |va| {
-            let Ok(zip) =
-                Zip::try_from(Indices::new(ShapeN::new([ROWS, COLS]))).and_then(|z| z.try_and(va))
-            else {
-                return 0_u64;
-            };
-            zip.fold(0_u64, |acc, [r, c], &x| {
-                acc.wrapping_add(x.wrapping_add((r + c) as u64))
-            })
-            .unwrap_or(0)
+            Zip::from(Indices::new(ShapeN::new([ROWS, COLS])))
+                .and(va)
+                .fold(0_u64, |acc, [r, c], &x| {
+                    acc.wrapping_add(x.wrapping_add((r + c) as u64))
+                })
         },
     );
 }
@@ -221,23 +210,14 @@ fn zip_exact_chunks_fold_dot(bencher: Bencher<'_, '_>) {
             (va, vb)
         },
         |(va, vb)| {
-            let Some(ca) = va.exact_chunks(&ShapeN::new([8, 8])) else {
-                return 0_u64;
-            };
-            let Some(cb) = vb.exact_chunks(&ShapeN::new([8, 8])) else {
-                return 0_u64;
-            };
-            let Ok(zip) = Zip::try_from(ca).and_then(|z| z.try_and(cb)) else {
-                return 0_u64;
-            };
-            zip.fold(0_u64, |acc, chunk_a, chunk_b| {
-                let inner = Zip::try_from(chunk_a)
-                    .and_then(|z| z.try_and(chunk_b))
-                    .and_then(|z| z.fold(0_u64, |s, &x, &y| s.wrapping_add(x.wrapping_mul(y))))
-                    .unwrap_or(0);
+            let ca = va.exact_chunks(&ShapeN::new([8, 8]));
+            let cb = vb.exact_chunks(&ShapeN::new([8, 8]));
+            Zip::from(ca).and(cb).fold(0_u64, |acc, chunk_a, chunk_b| {
+                let inner = Zip::from(chunk_a)
+                    .and(chunk_b)
+                    .fold(0_u64, |s, &x, &y| s.wrapping_add(x.wrapping_mul(y)));
                 acc.wrapping_add(inner)
             })
-            .unwrap_or(0)
         },
     );
 }

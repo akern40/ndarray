@@ -17,19 +17,19 @@ const fn assert_send<T: Send>() {}
 const fn assert_sync<T: Sync>() {}
 
 #[test]
-fn iter_mut_updates_unique_layout_and_rejects_aliased_layout() {
+fn iter_mut_updates_unique_layout_and_constructors_reject_aliased_layout() {
     let layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), Order::RowMajor).unwrap();
     let mut data = [1_i32, 2, 3, 4, 5, 6];
     let mut view = ArrayViewMut::try_from_slice(&mut data, layout, 0).unwrap();
 
-    for value in view.try_iter_mut().unwrap() {
+    for value in &mut view {
         *value *= 10;
     }
     assert_eq!(data, [10, 20, 30, 40, 50, 60]);
 
     let aliased = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([0, 1])).unwrap();
-    let mut aliased_view = ArrayViewMut::try_from_slice(&mut data, aliased, 0).unwrap();
-    assert!(aliased_view.try_iter_mut().is_none());
+    assert!(ArrayViewMut::try_from_slice(&mut data, aliased, 0).is_none());
+    assert!(Array::try_new(OwnedBuf::from(vec![1_i32, 2, 3]), aliased, 0).is_none());
 
     assert_send::<OffsetIterMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
     assert_sync::<OffsetIterMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
@@ -42,7 +42,6 @@ fn axis_iter_and_axis_iter_mut_cover_rows_and_cols_both_directions() {
 
     let rows: Vec<Vec<i32>> = array
         .axis(0)
-        .unwrap()
         .iter()
         .map(|row| row.iter().copied().collect())
         .collect();
@@ -50,17 +49,17 @@ fn axis_iter_and_axis_iter_mut_cover_rows_and_cols_both_directions() {
 
     let rev_cols: Vec<Vec<i32>> = array
         .axis(1)
-        .unwrap()
         .iter()
         .rev()
         .map(|col| col.iter().copied().collect())
         .collect();
     assert_eq!(rev_cols, vec![vec![3, 6], vec![2, 5], vec![1, 4]]);
-    assert!(array.axis(2).is_none());
+    assert!(array.try_axis(2).is_none());
+    assert!(array.try_axis_mut(2).is_none());
 
-    for (row_idx, mut row) in array.axis_mut(0).unwrap().try_iter().unwrap().enumerate() {
+    for (row_idx, mut row) in array.axis_mut(0).iter().enumerate() {
         let delta = i32::try_from(row_idx + 1).unwrap() * 100;
-        for elem in row.try_iter_mut().unwrap() {
+        for elem in &mut row {
             *elem += delta;
         }
     }
@@ -69,11 +68,6 @@ fn axis_iter_and_axis_iter_mut_cover_rows_and_cols_both_directions() {
         vec![101, 102, 103, 204, 205, 206]
     );
 
-    let aliased = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([0, 1])).unwrap();
-    let mut buf = [1_i32, 2, 3];
-    let mut aliased_view = ArrayViewMut::try_from_slice(&mut buf, aliased, 0).unwrap();
-    assert!(aliased_view.axis_mut(0).unwrap().try_iter().is_none());
-
     assert_send::<AxisIter<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
     assert_sync::<AxisIter<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
     assert_send::<AxisIterMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
@@ -81,7 +75,7 @@ fn axis_iter_and_axis_iter_mut_cover_rows_and_cols_both_directions() {
 }
 
 #[test]
-fn lanes_and_lanes_mut_work_with_negative_strides_and_reject_aliasing() {
+fn lanes_and_lanes_mut_work_with_negative_strides() {
     let layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), Order::RowMajor).unwrap();
     let (rev_layout, delta) = layout.invert_axis(1).unwrap();
     let zero = usize::try_from(delta).unwrap();
@@ -90,9 +84,7 @@ fn lanes_and_lanes_mut_work_with_negative_strides_and_reject_aliasing() {
     let view = ArrayView::try_from_slice(&data, rev_layout, zero).unwrap();
     let lanes_axis1: Vec<Vec<i32>> = view
         .axis(1)
-        .unwrap()
         .lanes()
-        .unwrap()
         .into_iter()
         .map(|lane| lane.iter().copied().collect())
         .collect();
@@ -100,35 +92,21 @@ fn lanes_and_lanes_mut_work_with_negative_strides_and_reject_aliasing() {
 
     let lanes_axis0: Vec<Vec<i32>> = view
         .axis(0)
-        .unwrap()
         .lanes()
-        .unwrap()
         .into_iter()
         .map(|lane| lane.iter().copied().collect())
         .collect();
     assert_eq!(lanes_axis0, vec![vec![3, 6], vec![2, 5], vec![1, 4]]);
-    assert!(view.axis(2).is_none());
+    assert!(view.try_axis(2).is_none());
 
     let mut view_mut = ArrayViewMut::try_from_slice(&mut data, rev_layout, zero).unwrap();
-    for (idx, mut lane) in view_mut
-        .axis_mut(1)
-        .unwrap()
-        .lanes()
-        .unwrap()
-        .into_iter()
-        .enumerate()
-    {
+    for (idx, mut lane) in view_mut.axis_mut(1).lanes().into_iter().enumerate() {
         let scale = i32::try_from(idx + 1).unwrap() * 10;
-        for elem in lane.try_iter_mut().unwrap() {
+        for elem in &mut lane {
             *elem *= scale;
         }
     }
     assert_eq!(data, [10, 20, 30, 80, 100, 120]);
-
-    let aliased = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([0, 1])).unwrap();
-    let mut aliased_buf = [1_i32, 2, 3];
-    let mut aliased_view = ArrayViewMut::try_from_slice(&mut aliased_buf, aliased, 0).unwrap();
-    assert!(aliased_view.axis_mut(1).unwrap().lanes().is_none());
 
     assert_send::<nd_core::Tiles<'_, PtrCursor<i32>, StridedLayoutN<1>, LaneLayout>>();
     assert_sync::<nd_core::Tiles<'_, PtrCursor<i32>, StridedLayoutN<1>, LaneLayout>>();
@@ -170,14 +148,11 @@ fn axis_iter_lanes_and_iter_mut_fold_match_elements_across_orders(tc: TestCase) 
     let view = ArrayView::try_from_slice(&data, layout, zero).unwrap();
     let lane_sum = view
         .axis(axis)
-        .unwrap()
         .lanes()
-        .unwrap()
         .into_iter()
         .fold(0_i32, |acc, lane| acc + lane.fold(0_i32, |s, &x| s + x));
     let axis_sum = view
         .axis(axis)
-        .unwrap()
         .iter()
         .fold(0_i32, |acc, sub| acc + sub.fold(0_i32, |s, &x| s + x));
     assert_eq!(lane_sum, expected_sum);
@@ -186,12 +161,10 @@ fn axis_iter_lanes_and_iter_mut_fold_match_elements_across_orders(tc: TestCase) 
     let mut view_mut = ArrayViewMut::try_from_slice(&mut data, layout, zero).unwrap();
     view_mut
         .axis_mut(axis)
-        .unwrap()
         .lanes()
-        .unwrap()
         .into_iter()
         .fold((), |(), mut lane| {
-            for elem in lane.try_iter_mut().unwrap() {
+            for elem in &mut lane {
                 *elem += 1;
             }
         });
@@ -207,20 +180,19 @@ fn exact_chunks_windows_and_axis_chunks_iter_and_mut() {
 
     let chunk_sums: Vec<i32> = array
         .exact_chunks(&ShapeN::new([2, 2]))
-        .unwrap()
         .into_iter()
         .map(|chunk| chunk.iter().copied().sum())
         .collect();
     assert_eq!(chunk_sums, vec![12, 20, 52, 60]);
+    assert!(array.try_exact_chunks(&ShapeN::new([0, 2])).is_none());
 
     for (idx, mut chunk) in array
         .exact_chunks_mut(&ShapeN::new([2, 2]))
-        .unwrap()
         .into_iter()
         .enumerate()
     {
         let tag = i32::try_from(idx + 1).unwrap() * 100;
-        for elem in chunk.try_iter_mut().unwrap() {
+        for elem in &mut chunk {
             *elem += tag;
         }
     }
@@ -231,25 +203,21 @@ fn exact_chunks_windows_and_axis_chunks_iter_and_mut() {
     assert_eq!(array.get(&[2, 2]), Some(&412));
 
     let view = ArrayView::try_from_slice(&data, layout, 0).unwrap();
-    let window_count = view
-        .windows(&ShapeN::new([2, 3]))
-        .unwrap()
-        .into_iter()
-        .count();
+    let window_count = view.windows(&ShapeN::new([2, 3])).into_iter().count();
     assert_eq!(window_count, 9);
+    assert!(view.try_windows(&ShapeN::new([0, 3])).is_none());
 
     let chunk_lens: Vec<usize> = view
         .axis(1)
-        .unwrap()
         .chunks(2)
-        .unwrap()
         .rev()
         .map(|chunk| chunk.shape().as_array()[1])
         .collect();
     assert_eq!(chunk_lens, vec![1, 2, 2]);
+    assert!(view.axis(1).try_chunks(0).is_none());
 
     let mut view_mut = ArrayViewMut::try_from_slice(&mut data, layout, 0).unwrap();
-    let mut windows_mut = view_mut.windows_mut(&ShapeN::new([2, 2])).unwrap();
+    let mut windows_mut = view_mut.windows_mut(&ShapeN::new([2, 2]));
     assert_eq!(windows_mut.remaining(), Some(12));
     windows_mut.for_each(|mut win| {
         if let Some(cell) = win.get_mut(&[0, 0]) {
@@ -261,15 +229,9 @@ fn exact_chunks_windows_and_axis_chunks_iter_and_mut() {
     assert_eq!(data[19], 19);
 
     let mut view_mut2 = ArrayViewMut::try_from_slice(&mut data, layout, 0).unwrap();
-    for (idx, mut chunk) in view_mut2
-        .axis_mut(0)
-        .unwrap()
-        .chunks(3)
-        .unwrap()
-        .enumerate()
-    {
+    for (idx, mut chunk) in view_mut2.axis_mut(0).chunks(3).enumerate() {
         let delta = i32::try_from(idx + 1).unwrap() * 1000;
-        for elem in chunk.try_iter_mut().unwrap() {
+        for elem in &mut chunk {
             *elem += delta;
         }
     }
@@ -314,15 +276,12 @@ fn chunks_windows_and_axis_chunks_fold_match_elements(tc: TestCase) {
     let view = ArrayView::try_from_slice(&data, layout, zero).unwrap();
     let axis_chunks_sum = view
         .axis(axis)
-        .unwrap()
         .chunks(c0)
-        .unwrap()
         .fold(0_i32, |acc, chunk| acc + chunk.fold(0_i32, |s, &x| s + x));
     assert_eq!(axis_chunks_sum, total_sum);
 
     let exact_chunks_count = view
         .exact_chunks(&ShapeN::new([c0, c1]))
-        .unwrap()
         .into_iter()
         .count();
     assert_eq!(exact_chunks_count, (d0 / c0) * (d1 / c1));
@@ -332,18 +291,13 @@ fn chunks_windows_and_axis_chunks_fold_match_elements(tc: TestCase) {
     } else {
         0
     };
-    let windows_count = view
-        .windows(&ShapeN::new([c0, c1]))
-        .unwrap()
-        .into_iter()
-        .count();
+    let windows_count = view.windows(&ShapeN::new([c0, c1])).into_iter().count();
     assert_eq!(windows_count, expected_windows);
 
     let mut view_mut = ArrayViewMut::try_from_slice(&mut data, layout, zero).unwrap();
     let mut visited = 0_usize;
     view_mut
         .windows_mut(&ShapeN::new([c0, c1]))
-        .unwrap()
         .for_each(|mut win| {
             visited += 1;
             if let Some(cell) = win.get_mut(&[0, 0]) {
@@ -365,11 +319,8 @@ fn axis_windows_and_stepped_windows_cover_expected_tiles() {
 
     let axis_wins: Vec<Vec<i32>> = view
         .axis(0)
-        .unwrap()
         .windows(2)
-        .unwrap()
         .step(&[2])
-        .unwrap()
         .into_iter()
         .map(|w| w.iter().copied().collect())
         .collect();
@@ -380,14 +331,12 @@ fn axis_windows_and_stepped_windows_cover_expected_tiles() {
             vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
         ]
     );
+    assert!(view.axis(0).try_windows(0).is_none());
 
     let rev_axis_wins: Vec<i32> = view
         .axis(1)
-        .unwrap()
         .windows(2)
-        .unwrap()
         .step_axis(0, -2)
-        .unwrap()
         .into_iter()
         .map(|w| *w.get(&[0, 0]).unwrap())
         .collect();
@@ -395,34 +344,23 @@ fn axis_windows_and_stepped_windows_cover_expected_tiles() {
 
     let stepped_2d: Vec<i32> = view
         .windows(&ShapeN::new([2, 2]))
-        .unwrap()
         .step(&[2, 2])
-        .unwrap()
         .into_iter()
         .map(|w| *w.get(&[0, 0]).unwrap())
         .collect();
     assert_eq!(stepped_2d, vec![0, 2, 10, 12]);
     assert!(
         view.windows(&ShapeN::new([2, 2]))
-            .unwrap()
-            .step(&[0, 1])
+            .try_step(&[0, 1])
             .is_none()
     );
-    assert!(
-        view.windows(&ShapeN::new([2, 2]))
-            .unwrap()
-            .step(&[1])
-            .is_none()
-    );
+    assert!(view.windows(&ShapeN::new([2, 2])).try_step(&[1]).is_none());
 
     let mut view_mut = ArrayViewMut::try_from_slice(&mut data, layout, 0).unwrap();
     view_mut
         .axis_mut(0)
-        .unwrap()
         .windows(2)
-        .unwrap()
         .step(&[2])
-        .unwrap()
         .for_each(|mut w| {
             if let Some(cell) = w.get_mut(&[0, 0]) {
                 *cell += 100;
@@ -457,21 +395,15 @@ fn axis_windows_and_step_fold_match_iter(tc: TestCase) {
 
     let via_iter: Vec<i32> = view
         .axis(axis)
-        .unwrap()
         .windows(win)
-        .unwrap()
         .step_axis(0, signed_step)
-        .unwrap()
         .into_iter()
         .map(|w| w.iter().copied().sum())
         .collect();
     let via_fold = view
         .axis(axis)
-        .unwrap()
         .windows(win)
-        .unwrap()
         .step_axis(0, signed_step)
-        .unwrap()
         .into_iter()
         .fold(Vec::new(), |mut acc, w| {
             acc.push(w.fold(0_i32, |s, &x| s + x));
@@ -514,7 +446,6 @@ fn indexed_adapter_works_on_iter_iter_mut_and_tile_iters() {
 
     let win_indexed: Vec<([usize; 2], i32)> = view
         .windows(&ShapeN::new([2, 2]))
-        .unwrap()
         .indexed()
         .map(|(idx, w)| (idx, *w.get(&[0, 0]).unwrap()))
         .collect();
@@ -532,9 +463,7 @@ fn indexed_adapter_works_on_iter_iter_mut_and_tile_iters() {
 
     let lane_indexed: Vec<([usize; 1], Vec<i32>)> = view
         .axis(1)
-        .unwrap()
         .lanes()
-        .unwrap()
         .indexed()
         .map(|(idx, lane)| (idx, lane.iter().copied().collect()))
         .collect();
@@ -549,9 +478,7 @@ fn indexed_adapter_works_on_iter_iter_mut_and_tile_iters() {
 
     let axis_win_indexed: Vec<([usize; 1], i32)> = view
         .axis(0)
-        .unwrap()
         .windows(2)
-        .unwrap()
         .indexed()
         .map(|(idx, w)| (idx, *w.get(&[0, 0]).unwrap()))
         .collect();
@@ -571,21 +498,16 @@ fn indexed_adapter_works_on_mut_iter_and_mut_tile_iters() {
     let mut data: Vec<i32> = (0..12).collect();
     let layout = StridedLayoutN::contiguous(ShapeN::new([3, 4]), Order::RowMajor).unwrap();
     let mut view_mut = ArrayViewMut::try_from_slice(&mut data, layout, 0).unwrap();
-    view_mut
-        .try_indexed_iter_mut()
-        .unwrap()
-        .for_each(|([r, c], cell)| {
-            *cell = i32::try_from(r * 100 + c).unwrap_or(0);
-        });
+    view_mut.indexed_iter_mut().for_each(|([r, c], cell)| {
+        *cell = i32::try_from(r * 100 + c).unwrap_or(0);
+    });
     assert_eq!(view_mut.get(&[0, 0]), Some(&0));
     assert_eq!(view_mut.get(&[1, 1]), Some(&101));
     assert_eq!(view_mut.get(&[2, 3]), Some(&203));
 
     view_mut
         .axis_mut(1)
-        .unwrap()
         .lanes()
-        .unwrap()
         .indexed()
         .for_each(|([row], mut lane)| {
             if let Some(first) = lane.get_mut(&[0]) {

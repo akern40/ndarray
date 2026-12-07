@@ -331,10 +331,7 @@ fn contiguous_lanes_fold_sum(bencher: Bencher<'_, '_>) {
         bencher,
         || &array,
         |array| {
-            let Some(lanes) = array.axis(1).and_then(nd_core::AxisView::lanes) else {
-                return 0_u64;
-            };
-            lanes.into_iter().fold(0_u64, |acc, lane| {
+            array.axis(1).lanes().into_iter().fold(0_u64, |acc, lane| {
                 acc.wrapping_add(lane.fold(0_u64, |s, &x| s.wrapping_add(x)))
             })
         },
@@ -358,10 +355,7 @@ fn contiguous_axis_iter_fold_sum(bencher: Bencher<'_, '_>) {
         bencher,
         || &array,
         |array| {
-            let Some(axis) = array.axis(0) else {
-                return 0_u64;
-            };
-            axis.iter().fold(0_u64, |acc, row| {
+            array.axis(0).iter().fold(0_u64, |acc, row| {
                 acc.wrapping_add(row.fold(0_u64, |s, &x| s.wrapping_add(x)))
             })
         },
@@ -384,12 +378,12 @@ fn contiguous_exact_chunks_fold_sum(bencher: Bencher<'_, '_>) {
         bencher,
         || &array,
         |array| {
-            let Some(chunks) = array.exact_chunks(&ShapeN::new([8, 8])) else {
-                return 0_u64;
-            };
-            chunks.into_iter().fold(0_u64, |acc, chunk| {
-                acc.wrapping_add(chunk.fold(0_u64, |s, &x| s.wrapping_add(x)))
-            })
+            array
+                .exact_chunks(&ShapeN::new([8, 8]))
+                .into_iter()
+                .fold(0_u64, |acc, chunk| {
+                    acc.wrapping_add(chunk.fold(0_u64, |s, &x| s.wrapping_add(x)))
+                })
         },
     );
 }
@@ -410,12 +404,12 @@ fn contiguous_windows_fold_sum(bencher: Bencher<'_, '_>) {
         bencher,
         || &array,
         |array| {
-            let Some(windows) = array.windows(&ShapeN::new([4, 4])) else {
-                return 0_u64;
-            };
-            windows.into_iter().fold(0_u64, |acc, win| {
-                acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
-            })
+            array
+                .windows(&ShapeN::new([4, 4]))
+                .into_iter()
+                .fold(0_u64, |acc, win| {
+                    acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
+                })
         },
     );
 }
@@ -513,12 +507,13 @@ fn contiguous_axis_windows_fold_sum(bencher: Bencher<'_, '_>) {
         bencher,
         || &array,
         |array| {
-            let Some(windows) = array.axis(0).and_then(|axis| axis.windows(4)) else {
-                return 0_u64;
-            };
-            windows.into_iter().fold(0_u64, |acc, win| {
-                acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
-            })
+            array
+                .axis(0)
+                .windows(4)
+                .into_iter()
+                .fold(0_u64, |acc, win| {
+                    acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
+                })
         },
     );
 }
@@ -540,15 +535,13 @@ fn contiguous_windows_step_fold_sum(bencher: Bencher<'_, '_>) {
         bencher,
         || &array,
         |array| {
-            let Some(windows) = array
+            array
                 .windows(&ShapeN::new([4, 4]))
-                .and_then(|w| w.step(&[2, 2]))
-            else {
-                return 0_u64;
-            };
-            windows.into_iter().fold(0_u64, |acc, win| {
-                acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
-            })
+                .step(&[2, 2])
+                .into_iter()
+                .fold(0_u64, |acc, win| {
+                    acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
+                })
         },
     );
 }

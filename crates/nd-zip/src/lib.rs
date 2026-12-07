@@ -34,16 +34,6 @@ pub unsafe trait Producer: Sized {
     }
 
     #[must_use]
-    fn is_mutable(&self) -> bool {
-        false
-    }
-
-    #[must_use]
-    fn is_unique(&self) -> bool {
-        true
-    }
-
-    #[must_use]
     fn into_cursor(self) -> Self::Cursor;
 
     fn into_items(self) -> Self::IntoItems;
@@ -160,11 +150,6 @@ where
     }
 
     #[inline]
-    fn is_unique(&self) -> bool {
-        self.layout().is_unique()
-    }
-
-    #[inline]
     fn into_cursor(self) -> Self::Cursor {
         self.into_parts().0
     }
@@ -227,16 +212,6 @@ where
     }
 
     #[inline]
-    fn is_mutable(&self) -> bool {
-        true
-    }
-
-    #[inline]
-    fn is_unique(&self) -> bool {
-        self.layout().is_unique()
-    }
-
-    #[inline]
     fn into_cursor(self) -> Self::Cursor {
         self.into_parts().0
     }
@@ -268,9 +243,6 @@ where
     L: Layout + SplitAt<Part = L>,
 {
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        if !self.layout().is_unique() {
-            return None;
-        }
         let (cursor, layout) = self.into_parts();
         let (left_layout, right_layout, delta) = layout.split_at(axis, index)?.into_parts();
         let mut right_cursor = cursor;
@@ -300,11 +272,6 @@ where
     #[inline]
     fn axis_stride(&self, axis: usize) -> Option<isize> {
         Self::axis_stride(self, axis)
-    }
-
-    #[inline]
-    fn is_unique(&self) -> bool {
-        Self::is_unique(self)
     }
 
     #[inline]
@@ -368,16 +335,6 @@ where
     }
 
     #[inline]
-    fn is_mutable(&self) -> bool {
-        true
-    }
-
-    #[inline]
-    fn is_unique(&self) -> bool {
-        Self::is_unique(self)
-    }
-
-    #[inline]
     fn into_cursor(self) -> Self::Cursor {
         let (cursor, _outer, inner) = self.into_raw_parts();
         TileCursor { cursor, inner }
@@ -406,9 +363,6 @@ where
     InnerL: Layout + Clone,
 {
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        if !self.is_unique() {
-            return None;
-        }
         let (cursor, outer, inner) = self.into_raw_parts();
         let (left_outer, right_outer, delta) = outer.split_at(axis, index)?.into_parts();
         let mut right_cursor = cursor;
@@ -523,24 +477,12 @@ unsafe impl SplitProducer for Indices<ShapeDyn> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ZipError {
     ShapeMismatch,
-    AliasedMutableProducer,
-    UnsupportedRank,
-    UnsupportedStrides,
 }
 
 impl fmt::Display for ZipError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ShapeMismatch => f.write_str("zip producer shapes do not match"),
-            Self::AliasedMutableProducer => {
-                f.write_str("mutable zip producer does not have unique offsets")
-            }
-            Self::UnsupportedRank => {
-                f.write_str("zip rank exceeds inline capacity without alloc feature")
-            }
-            Self::UnsupportedStrides => {
-                f.write_str("zip producer does not expose affine axis strides")
-            }
         }
     }
 }
@@ -593,9 +535,9 @@ impl<const K: usize> ZipPlan<K> {
         shape: &Sh,
         allow_coalesce: bool,
         mut strides_for_axis: F,
-    ) -> Result<Self, ZipError>
+    ) -> Option<Self>
     where
-        F: FnMut(usize) -> Result<[isize; K], ZipError>,
+        F: FnMut(usize) -> Option<[isize; K]>,
     {
         let rank = shape.ndim();
         let mut is_empty = false;
@@ -611,7 +553,7 @@ impl<const K: usize> ZipPlan<K> {
 
         #[cfg(not(feature = "alloc"))]
         if use_heap {
-            return Err(ZipError::UnsupportedRank);
+            return None;
         }
 
         for axis in 0..rank {
@@ -620,7 +562,7 @@ impl<const K: usize> ZipPlan<K> {
                 is_empty = true;
             }
             if !allow_coalesce && isize::try_from(len).is_err() {
-                return Err(ZipError::UnsupportedStrides);
+                return None;
             }
             let strides = strides_for_axis(axis)?;
             if len > 1 {
@@ -636,7 +578,7 @@ impl<const K: usize> ZipPlan<K> {
         }
 
         if is_empty {
-            return Ok(Self {
+            return Some(Self {
                 outer: AxisStorage::Inline {
                     axes: [ZipAxis {
                         axis: 0,
@@ -661,7 +603,7 @@ impl<const K: usize> ZipPlan<K> {
             }
             #[cfg(not(feature = "alloc"))]
             {
-                return Err(ZipError::UnsupportedRank);
+                return None;
             }
         } else {
             AxisStorage::Inline {
@@ -678,7 +620,7 @@ impl<const K: usize> ZipPlan<K> {
             AxisStorage::Heap(axes) => axes.truncate(outer_len),
         }
 
-        Ok(Self {
+        Some(Self {
             outer: storage,
             inner,
             is_empty: false,
@@ -902,22 +844,15 @@ fn shapes_equal<A: Shape, B: Shape>(a: &A, b: &B) -> bool {
     true
 }
 
-fn check_producer<P: Producer>(producer: &P) -> Result<(), ZipError> {
-    if producer.is_mutable() && !producer.is_unique() {
-        return Err(ZipError::AliasedMutableProducer);
-    }
-    Ok(())
-}
-
 #[derive(Debug)]
 pub struct Zip<P> {
     producers: P,
 }
 
-impl<P0: Producer> Zip<(P0,)> {
-    pub fn try_from(p0: P0) -> Result<Self, ZipError> {
-        check_producer(&p0)?;
-        Ok(Self { producers: (p0,) })
+impl<P0: Producer> From<P0> for Zip<(P0,)> {
+    #[inline]
+    fn from(p0: P0) -> Self {
+        Self { producers: (p0,) }
     }
 }
 
@@ -1033,7 +968,7 @@ macro_rules! impl_zip_arity {
                 self.producers.0.shape()
             }
 
-            pub fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)>
+            pub fn try_split_at(self, axis: usize, index: usize) -> Option<(Self, Self)>
             where
                 $($P: SplitProducer,)+
             {
@@ -1045,15 +980,23 @@ macro_rules! impl_zip_arity {
                 ))
             }
 
-            pub fn for_each<F>(self, mut f: F) -> Result<(), ZipError>
+            #[must_use]
+            pub fn split_at(self, axis: usize, index: usize) -> (Self, Self)
+            where
+                $($P: SplitProducer,)+
+            {
+                self.try_split_at(axis, index).expect("invalid split_at axis or index")
+            }
+
+            pub fn for_each<F>(self, mut f: F)
             where
                 F: FnMut($($P::Item),+),
             {
-                self.fold((), |(), $($p),+| f($($p),+))
+                self.fold((), |(), $($p),+| f($($p),+));
             }
 
             #[inline]
-            pub fn fold<B, F>(self, init: B, mut f: F) -> Result<B, ZipError>
+            pub fn fold<B, F>(self, init: B, mut f: F) -> B
             where
                 F: FnMut(B, $($P::Item),+) -> B,
             {
@@ -1061,14 +1004,14 @@ macro_rules! impl_zip_arity {
                 let allow_coalesce = const { $($P::CAN_COALESCE)&&+ };
                 let shape = first_ident!($($p),+).shape();
                 match ZipPlan::<$k>::build(shape, allow_coalesce, |axis| {
-                    Ok([$(
-                        $p.axis_stride(axis).ok_or(ZipError::UnsupportedStrides)?
+                    Some([$(
+                        $p.axis_stride(axis)?
                     ),+])
                 }) {
-                    Ok(plan) => {
+                    Some(plan) => {
                         if allow_coalesce {
                             $(let $c = $p.into_cursor();)+
-                            Ok(plan.run(init, |acc, offsets| {
+                            plan.run(init, |acc, offsets| {
                                 $(
                                     let mut $p = $c.clone();
                                     let offset = offsets.get($i).copied().unwrap_or(0);
@@ -1076,15 +1019,12 @@ macro_rules! impl_zip_arity {
                                     let $p = unsafe { $P::read_cursor($p) };
                                 )+
                                 f(acc, $($p),+)
-                            }))
+                            })
                         } else {
-                            Ok(zip_fold_lockstep!(plan, init, f; $(($P, $p, $c, $i)),+))
+                            zip_fold_lockstep!(plan, init, f; $(($P, $p, $c, $i)),+)
                         }
                     }
-                    Err(ZipError::UnsupportedStrides | ZipError::UnsupportedRank) => {
-                        Ok(zip_fold_fallback!(init, f; $(($p, $r)),+))
-                    }
-                    Err(err) => Err(err),
+                    None => zip_fold_fallback!(init, f; $(($p, $r)),+),
                 }
             }
         }
@@ -1095,7 +1035,6 @@ macro_rules! impl_zip_and {
     ($($P:ident : $p:ident),+ => $Q:ident) => {
         impl<$($P: Producer),+> Zip<($($P,)+)> {
             pub fn try_and<$Q: Producer>(self, next: $Q) -> Result<Zip<($($P,)+ $Q,)>, ZipError> {
-                check_producer(&next)?;
                 if !shapes_equal(self.producers.0.shape(), next.shape()) {
                     return Err(ZipError::ShapeMismatch);
                 }
@@ -1103,6 +1042,11 @@ macro_rules! impl_zip_and {
                 Ok(Zip {
                     producers: ($($p,)+ next,),
                 })
+            }
+
+            #[must_use]
+            pub fn and<$Q: Producer>(self, next: $Q) -> Zip<($($P,)+ $Q,)> {
+                self.try_and(next).expect("zip producer shapes do not match")
             }
         }
     };
@@ -1163,10 +1107,10 @@ mod kani_proofs {
         let Some(v1) = ArrayView::try_from_slice(&src, l1, 0) else {
             return;
         };
-        let Ok(zip) = Zip::try_from(v0).and_then(|z| z.try_and(v1)) else {
+        let Ok(zip) = Zip::from(v0).try_and(v1) else {
             return;
         };
-        let _ = zip.for_each(|d, s| *d = *s);
+        zip.for_each(|d, s| *d = *s);
     }
 
     #[kani::proof]
@@ -1211,12 +1155,11 @@ mod kani_proofs {
         let Some(view) = ArrayViewMut::try_from_slice(&mut dst, layout, 0) else {
             return;
         };
-        let Ok(zip) = Zip::try_from(Indices::new(ShapeN::new([len]))).and_then(|z| z.try_and(view))
-        else {
+        let Ok(zip) = Zip::from(Indices::new(ShapeN::new([len]))).try_and(view) else {
             return;
         };
         let mut visited = 0_usize;
-        let _ = zip.for_each(|[idx], d| {
+        zip.for_each(|[idx], d| {
             assert!(idx < len);
             *d = idx as u8;
             visited += 1;
@@ -1247,10 +1190,10 @@ mod kani_proofs {
         let (src_cursor, src_outer) = src_view.into_parts();
         let dst_tiles = unsafe { nd_core::TilesMut::from_raw_parts(dst_cursor, dst_outer, inner) };
         let src_tiles = unsafe { nd_core::Tiles::from_raw_parts(src_cursor, src_outer, inner) };
-        let Ok(zip) = Zip::try_from(dst_tiles).and_then(|z| z.try_and(src_tiles)) else {
+        let Ok(zip) = Zip::from(dst_tiles).try_and(src_tiles) else {
             return;
         };
-        let _ = zip.for_each(|mut d_lane, s_lane| {
+        zip.for_each(|mut d_lane, s_lane| {
             if let (Some(d0), Some(s0)) = (d_lane.get_mut(&[0]), s_lane.get(&[0])) {
                 *d0 = *s0;
             }
