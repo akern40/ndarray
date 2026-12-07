@@ -1,11 +1,57 @@
 use core::fmt;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
+use core::mem;
 
-use nd_layout::{AffinePlan, AxisChunkPlan, IndexAxis, IntoAffinePlanOffsets, Layout, Shape};
+use nd_layout::{AxisChunkPlan, IndexAxis, Layout, Shape};
 use nd_storage::{Cursor, CursorMut};
 
 use crate::{ArrayRef, ArrayView, ArrayViewMut};
+
+enum TileState<OuterL: Layout> {
+    Fresh(OuterL),
+    Iterating(OuterL::IntoOffsets),
+    Done,
+}
+
+impl<OuterL: Layout> TileState<OuterL> {
+    #[inline]
+    fn next_offset(&mut self) -> Option<isize> {
+        match self {
+            Self::Fresh(_) => {
+                let Self::Fresh(outer) = mem::replace(self, Self::Done) else {
+                    unreachable!()
+                };
+                let mut offsets = outer.into_offsets();
+                let next = offsets.next();
+                if next.is_some() {
+                    *self = Self::Iterating(offsets);
+                }
+                next
+            }
+            Self::Iterating(offsets) => {
+                let next = offsets.next();
+                if next.is_none() {
+                    *self = Self::Done;
+                }
+                next
+            }
+            Self::Done => None,
+        }
+    }
+
+    #[inline]
+    fn fold_runs<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        match self {
+            Self::Fresh(outer) => outer.fold_ordered_runs(init, f),
+            Self::Iterating(offsets) => offsets.fold(init, |acc, offset| f(acc, offset, 1, 1)),
+            Self::Done => init,
+        }
+    }
+}
 
 pub struct AxisIter<'a, C: Cursor, L: IndexAxis> {
     cursor: C,
@@ -273,34 +319,38 @@ impl<C: CursorMut, L: IndexAxis + Clone> FusedIterator for AxisIterMut<'_, C, L>
 {
 }
 
-pub struct TileIter<'a, C: Cursor, SubL: Layout> {
+pub struct TileIter<'a, C: Cursor, OuterL: Layout, InnerL: Layout> {
     cursor: C,
-    offsets: IntoAffinePlanOffsets,
-    inner: SubL,
+    outer: TileState<OuterL>,
+    inner: InnerL,
     remaining: Option<usize>,
     _marker: PhantomData<&'a C>,
 }
 
-unsafe impl<C: Cursor, SubL: Layout> Send for TileIter<'_, C, SubL>
+unsafe impl<C: Cursor, OuterL: Layout, InnerL: Layout> Send for TileIter<'_, C, OuterL, InnerL>
 where
     C::Elem: Sync,
-    SubL: Send,
+    OuterL: Send,
+    OuterL::IntoOffsets: Send,
+    InnerL: Send,
 {
 }
 
-unsafe impl<C: Cursor, SubL: Layout> Sync for TileIter<'_, C, SubL>
+unsafe impl<C: Cursor, OuterL: Layout, InnerL: Layout> Sync for TileIter<'_, C, OuterL, InnerL>
 where
     C::Elem: Sync,
-    SubL: Sync,
+    OuterL: Sync,
+    OuterL::IntoOffsets: Sync,
+    InnerL: Sync,
 {
 }
 
-impl<C: Cursor, SubL: Layout> TileIter<'_, C, SubL> {
-    pub(crate) fn new(cursor: C, outer: AffinePlan, inner: SubL) -> Self {
-        let remaining = outer.len();
+impl<C: Cursor, OuterL: Layout, InnerL: Layout> TileIter<'_, C, OuterL, InnerL> {
+    pub(crate) fn new(cursor: C, outer: OuterL, inner: InnerL) -> Self {
+        let remaining = outer.shape().size();
         Self {
             cursor,
-            offsets: outer.into_offsets(),
+            outer: TileState::Fresh(outer),
             inner,
             remaining,
             _marker: PhantomData,
@@ -308,7 +358,7 @@ impl<C: Cursor, SubL: Layout> TileIter<'_, C, SubL> {
     }
 }
 
-impl<C: Cursor, SubL: Layout> fmt::Debug for TileIter<'_, C, SubL> {
+impl<C: Cursor, OuterL: Layout, InnerL: Layout> fmt::Debug for TileIter<'_, C, OuterL, InnerL> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TileIter")
             .field("remaining", &self.remaining)
@@ -316,11 +366,13 @@ impl<C: Cursor, SubL: Layout> fmt::Debug for TileIter<'_, C, SubL> {
     }
 }
 
-impl<'a, C: Cursor, SubL: Layout + Clone> Iterator for TileIter<'a, C, SubL> {
-    type Item = ArrayView<'a, C, SubL>;
+impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout + Clone> Iterator
+    for TileIter<'a, C, OuterL, InnerL>
+{
+    type Item = ArrayView<'a, C, InnerL>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let offset = self.offsets.next()?;
+        let offset = self.outer.next_offset()?;
         if let Some(rem) = &mut self.remaining {
             *rem = rem.saturating_sub(1);
         }
@@ -340,7 +392,7 @@ impl<'a, C: Cursor, SubL: Layout + Clone> Iterator for TileIter<'a, C, SubL> {
     {
         let base = self.cursor;
         let inner = self.inner;
-        self.offsets
+        self.outer
             .fold_runs(init, |mut acc, start_offset, run_len, stride| {
                 let mut cursor = base;
                 unsafe { cursor.advance(start_offset) };
@@ -356,36 +408,45 @@ impl<'a, C: Cursor, SubL: Layout + Clone> Iterator for TileIter<'a, C, SubL> {
     }
 }
 
-impl<C: Cursor, SubL: Layout + Clone> FusedIterator for TileIter<'_, C, SubL> {}
+impl<C: Cursor, OuterL: Layout, InnerL: Layout + Clone> FusedIterator
+    for TileIter<'_, C, OuterL, InnerL>
+{
+}
 
-pub struct TileIterMut<'a, C: CursorMut, SubL: Layout> {
+pub struct TileIterMut<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> {
     cursor: C,
-    offsets: IntoAffinePlanOffsets,
-    inner: SubL,
+    outer: TileState<OuterL>,
+    inner: InnerL,
     remaining: Option<usize>,
     _marker: PhantomData<&'a mut C>,
 }
 
-unsafe impl<C: CursorMut, SubL: Layout> Send for TileIterMut<'_, C, SubL>
+unsafe impl<C: CursorMut, OuterL: Layout, InnerL: Layout> Send
+    for TileIterMut<'_, C, OuterL, InnerL>
 where
     C::Elem: Send,
-    SubL: Send,
+    OuterL: Send,
+    OuterL::IntoOffsets: Send,
+    InnerL: Send,
 {
 }
 
-unsafe impl<C: CursorMut, SubL: Layout> Sync for TileIterMut<'_, C, SubL>
+unsafe impl<C: CursorMut, OuterL: Layout, InnerL: Layout> Sync
+    for TileIterMut<'_, C, OuterL, InnerL>
 where
     C::Elem: Sync,
-    SubL: Sync,
+    OuterL: Sync,
+    OuterL::IntoOffsets: Sync,
+    InnerL: Sync,
 {
 }
 
-impl<C: CursorMut, SubL: Layout> TileIterMut<'_, C, SubL> {
-    pub(crate) unsafe fn new(cursor: C, outer: AffinePlan, inner: SubL) -> Self {
-        let remaining = outer.len();
+impl<C: CursorMut, OuterL: Layout, InnerL: Layout> TileIterMut<'_, C, OuterL, InnerL> {
+    pub(crate) unsafe fn new(cursor: C, outer: OuterL, inner: InnerL) -> Self {
+        let remaining = outer.shape().size();
         Self {
             cursor,
-            offsets: outer.into_offsets(),
+            outer: TileState::Fresh(outer),
             inner,
             remaining,
             _marker: PhantomData,
@@ -393,7 +454,9 @@ impl<C: CursorMut, SubL: Layout> TileIterMut<'_, C, SubL> {
     }
 }
 
-impl<C: CursorMut, SubL: Layout> fmt::Debug for TileIterMut<'_, C, SubL> {
+impl<C: CursorMut, OuterL: Layout, InnerL: Layout> fmt::Debug
+    for TileIterMut<'_, C, OuterL, InnerL>
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TileIterMut")
             .field("remaining", &self.remaining)
@@ -401,11 +464,13 @@ impl<C: CursorMut, SubL: Layout> fmt::Debug for TileIterMut<'_, C, SubL> {
     }
 }
 
-impl<'a, C: CursorMut, SubL: Layout + Clone> Iterator for TileIterMut<'a, C, SubL> {
-    type Item = ArrayViewMut<'a, C, SubL>;
+impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout + Clone> Iterator
+    for TileIterMut<'a, C, OuterL, InnerL>
+{
+    type Item = ArrayViewMut<'a, C, InnerL>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let offset = self.offsets.next()?;
+        let offset = self.outer.next_offset()?;
         if let Some(rem) = &mut self.remaining {
             *rem = rem.saturating_sub(1);
         }
@@ -425,7 +490,7 @@ impl<'a, C: CursorMut, SubL: Layout + Clone> Iterator for TileIterMut<'a, C, Sub
     {
         let base = self.cursor;
         let inner = self.inner;
-        self.offsets
+        self.outer
             .fold_runs(init, |mut acc, start_offset, run_len, stride| {
                 let mut cursor = base;
                 unsafe { cursor.advance(start_offset) };
@@ -441,36 +506,43 @@ impl<'a, C: CursorMut, SubL: Layout + Clone> Iterator for TileIterMut<'a, C, Sub
     }
 }
 
-impl<C: CursorMut, SubL: Layout + Clone> FusedIterator for TileIterMut<'_, C, SubL> {}
+impl<C: CursorMut, OuterL: Layout, InnerL: Layout + Clone> FusedIterator
+    for TileIterMut<'_, C, OuterL, InnerL>
+{
+}
 
-pub struct WindowsMut<'a, C: CursorMut, SubL: Layout> {
+pub struct WindowsMut<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> {
     cursor: C,
-    offsets: IntoAffinePlanOffsets,
-    inner: SubL,
+    outer: TileState<OuterL>,
+    inner: InnerL,
     remaining: Option<usize>,
     _marker: PhantomData<&'a mut C>,
 }
 
-unsafe impl<C: CursorMut, SubL: Layout> Send for WindowsMut<'_, C, SubL>
+unsafe impl<C: CursorMut, OuterL: Layout, InnerL: Layout> Send for WindowsMut<'_, C, OuterL, InnerL>
 where
     C::Elem: Send,
-    SubL: Send,
+    OuterL: Send,
+    OuterL::IntoOffsets: Send,
+    InnerL: Send,
 {
 }
 
-unsafe impl<C: CursorMut, SubL: Layout> Sync for WindowsMut<'_, C, SubL>
+unsafe impl<C: CursorMut, OuterL: Layout, InnerL: Layout> Sync for WindowsMut<'_, C, OuterL, InnerL>
 where
     C::Elem: Sync,
-    SubL: Sync,
+    OuterL: Sync,
+    OuterL::IntoOffsets: Sync,
+    InnerL: Sync,
 {
 }
 
-impl<C: CursorMut, SubL: Layout> WindowsMut<'_, C, SubL> {
-    pub(crate) unsafe fn new(cursor: C, outer: AffinePlan, inner: SubL) -> Self {
-        let remaining = outer.len();
+impl<C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'_, C, OuterL, InnerL> {
+    pub(crate) unsafe fn new(cursor: C, outer: OuterL, inner: InnerL) -> Self {
+        let remaining = outer.shape().size();
         Self {
             cursor,
-            offsets: outer.into_offsets(),
+            outer: TileState::Fresh(outer),
             inner,
             remaining,
             _marker: PhantomData,
@@ -483,11 +555,11 @@ impl<C: CursorMut, SubL: Layout> WindowsMut<'_, C, SubL> {
     }
 
     #[must_use]
-    pub fn next_window(&mut self) -> Option<ArrayViewMut<'_, C, SubL>>
+    pub fn next_window(&mut self) -> Option<ArrayViewMut<'_, C, InnerL>>
     where
-        SubL: Clone,
+        InnerL: Clone,
     {
-        let offset = self.offsets.next()?;
+        let offset = self.outer.next_offset()?;
         if let Some(rem) = &mut self.remaining {
             *rem = rem.saturating_sub(1);
         }
@@ -496,24 +568,33 @@ impl<C: CursorMut, SubL: Layout> WindowsMut<'_, C, SubL> {
         Some(unsafe { ArrayViewMut::from_raw_parts(cursor, self.inner.clone()) })
     }
 
+    #[inline]
     pub fn for_each<F>(&mut self, mut f: F)
     where
-        SubL: Clone,
-        F: FnMut(ArrayViewMut<'_, C, SubL>),
+        InnerL: Clone,
+        F: FnMut(ArrayViewMut<'_, C, InnerL>),
     {
         let base = self.cursor;
         let inner = &self.inner;
-        self.offsets.by_ref().fold((), |(), offset| {
+        let state = mem::replace(&mut self.outer, TileState::Done);
+        state.fold_runs((), |(), start_offset, run_len, stride| {
             let mut cursor = base;
-            unsafe { cursor.advance(offset) };
-            let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
-            f(view);
+            unsafe { cursor.advance(start_offset) };
+            for i in 0..run_len {
+                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
+                f(view);
+                if i + 1 < run_len {
+                    unsafe { cursor.advance(stride) };
+                }
+            }
         });
         self.remaining = Some(0);
     }
 }
 
-impl<C: CursorMut, SubL: Layout> fmt::Debug for WindowsMut<'_, C, SubL> {
+impl<C: CursorMut, OuterL: Layout, InnerL: Layout> fmt::Debug
+    for WindowsMut<'_, C, OuterL, InnerL>
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("WindowsMut")
             .field("remaining", &self.remaining)

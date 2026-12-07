@@ -38,4 +38,4 @@ pub use shape::{
 };
 #[cfg(feature = "alloc")]
 pub use shape_dyn::ShapeDyn;
-pub use subview_plan::{AxisChunkPlan, AxisChunks, ExactChunks, TilePlan, Windows};
+pub use subview_plan::{AxisChunkPlan, AxisChunks, ExactChunks, Lanes, TilePlan, Windows};

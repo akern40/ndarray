@@ -8,9 +8,9 @@ mod strides;
 #[cfg(feature = "alloc")]
 mod strides_dyn;
 
-pub use strided::{Strided, StridedLayout, StridedLayoutN, StridedOffsets};
 #[cfg(feature = "alloc")]
-pub use strided::{StridedLayoutDyn, StridedOffsetsDyn};
+pub use strided::{IntoStridedOffsetsDyn, StridedLayoutDyn, StridedOffsetsDyn};
+pub use strided::{Strided, StridedLayout, StridedLayoutN, StridedOffsets};
 pub use strides::{Strides, StridesN};
 #[cfg(feature = "alloc")]
 pub use strides_dyn::StridesDyn;
