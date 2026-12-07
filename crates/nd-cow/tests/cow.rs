@@ -100,3 +100,12 @@ fn cow_array_preserves_borrowed_source_on_write(tc: TestCase) {
     assert_eq!(cow.get(&[idx]).copied(), Some(values[idx] + delta));
     assert_eq!(view.collect::<Vec<_>>(), values);
 }
+
+#[test]
+fn cow_array_is_send_and_sync() {
+    fn assert_send<T: Send>() {}
+    fn assert_sync<T: Sync>() {}
+
+    assert_send::<CowArray<'_, OwnedBuf<i32>, StridedLayoutN<2>>>();
+    assert_sync::<CowArray<'_, OwnedBuf<i32>, StridedLayoutN<2>>>();
+}

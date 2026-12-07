@@ -10,7 +10,7 @@ use core::ops::{Deref, DerefMut};
 use nd_core::{Array, ArrayRef, ArrayView, OffsetIter, RawArrayParts};
 use nd_layout::{IndexSpace, Layout, Order, Ranked};
 use nd_owned::OwnedBuf;
-use nd_storage::{CursorMut, CursorStorageMut, PtrCursor, StableStorage};
+use nd_storage::{Cursor, CursorMut, CursorStorageMut, PtrCursor, StableStorage};
 use nd_strided::{StridedLayoutDyn, StridedLayoutN};
 
 pub trait ToOwnedArray<L: Layout>: StableStorage + Sized {
@@ -69,6 +69,22 @@ impl<O: fmt::Debug> fmt::Debug for CowOwner<'_, O> {
 pub struct CowArray<'a, O: StableStorage, L: Layout> {
     parts: RawArrayParts<O::Cursor, L>,
     owner: CowOwner<'a, O>,
+}
+
+unsafe impl<O: StableStorage, L: Layout> Send for CowArray<'_, O, L>
+where
+    O: Send,
+    <O::Cursor as Cursor>::Elem: Sync,
+    L: Send,
+{
+}
+
+unsafe impl<O: StableStorage, L: Layout> Sync for CowArray<'_, O, L>
+where
+    O: Sync,
+    <O::Cursor as Cursor>::Elem: Sync,
+    L: Sync,
+{
 }
 
 impl<'a, O: StableStorage, L: Layout> CowArray<'a, O, L> {
@@ -176,7 +192,7 @@ where
 }
 
 impl<'a, O: StableStorage, L: Layout> IntoIterator for &'a CowArray<'_, O, L> {
-    type Item = <O::Cursor as nd_storage::Cursor>::Item<'a>;
+    type Item = <O::Cursor as Cursor>::Item<'a>;
     type IntoIter = OffsetIter<'a, O::Cursor, L>;
 
     fn into_iter(self) -> Self::IntoIter {
