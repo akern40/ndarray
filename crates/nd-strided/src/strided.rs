@@ -169,7 +169,12 @@ where
     init
 }
 
-unsafe impl<const N: usize> AffineTraversal for StridedLayoutN<N> {
+unsafe impl<Sh, St> AffineTraversal for StridedLayout<Sh, St>
+where
+    Self: Layout<Shape = Sh>,
+    Sh: Shape,
+    St: Strides<NDim = Sh::NDim>,
+{
     fn unordered_plan(&self) -> Option<AffinePlan> {
         AffinePlan::normalize_unordered(
             self.shape
@@ -201,122 +206,6 @@ unsafe impl<const N: usize> AffineTraversal for StridedLayoutN<N> {
                 .map(|(_, (axis_len, axis_stride))| AffineAxis::new(axis_len, axis_stride)),
         )?;
         Some(LanePlan::new(outer, lane))
-    }
-
-    fn axis_stride(&self, axis: usize) -> Option<isize> {
-        self.strides.axis_stride(axis)
-    }
-
-    #[inline]
-    fn fold_ordered_runs<B, F>(&self, init: B, mut f: F) -> Result<B, B>
-    where
-        F: FnMut(B, isize, usize, isize) -> B,
-    {
-        if let Some(len) = self.forward_contiguous_len() {
-            if len == 0 {
-                return Ok(init);
-            }
-            return Ok(f(init, 0, len, 1));
-        }
-        Ok(fold_fixed_ordered_runs(
-            self.shape.as_array(),
-            self.strides.as_array(),
-            init,
-            f,
-        ))
-    }
-
-    #[inline]
-    fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> Result<B, B>
-    where
-        F: FnMut(B, isize, usize, isize) -> B,
-    {
-        if let Some(len) = self.forward_contiguous_len() {
-            if len == 0 {
-                return Ok(init);
-            }
-            return Ok(f(init, 0, len, 1));
-        }
-        Ok(fold_fixed_unordered_runs(
-            self.shape.as_array(),
-            self.strides.as_array(),
-            init,
-            f,
-        ))
-    }
-}
-
-#[cfg(feature = "alloc")]
-unsafe impl AffineTraversal for StridedLayoutDyn {
-    fn unordered_plan(&self) -> Option<AffinePlan> {
-        AffinePlan::normalize_unordered(
-            self.shape
-                .iter_lens()
-                .zip(self.strides.iter_strides())
-                .map(|(len, stride)| AffineAxis::new(len, stride)),
-        )
-    }
-
-    fn ordered_plan(&self) -> Option<AffinePlan> {
-        AffinePlan::normalize_ordered(
-            self.shape
-                .iter_lens()
-                .zip(self.strides.iter_strides())
-                .map(|(len, stride)| AffineAxis::new(len, stride)),
-        )
-    }
-
-    fn lane_plan(&self, axis: usize) -> Option<LanePlan> {
-        let len = self.shape.axis_len(axis)?;
-        let stride = self.strides.axis_stride(axis)?;
-        let lane = LaneLayout::try_new(len, stride)?;
-        let outer = AffinePlan::normalize_ordered(
-            self.shape
-                .iter_lens()
-                .zip(self.strides.iter_strides())
-                .enumerate()
-                .filter(|&(index, _)| index != axis)
-                .map(|(_, (axis_len, axis_stride))| AffineAxis::new(axis_len, axis_stride)),
-        )?;
-        Some(LanePlan::new(outer, lane))
-    }
-
-    fn axis_stride(&self, axis: usize) -> Option<isize> {
-        self.strides.axis_stride(axis)
-    }
-
-    #[inline]
-    fn fold_ordered_runs<B, F>(&self, init: B, mut f: F) -> Result<B, B>
-    where
-        F: FnMut(B, isize, usize, isize) -> B,
-    {
-        if let Some(len) = self.forward_contiguous_len() {
-            if len == 0 {
-                return Ok(init);
-            }
-            return Ok(f(init, 0, len, 1));
-        }
-        let Some(plan) = self.ordered_plan() else {
-            return Err(init);
-        };
-        Ok(plan.fold_runs(init, &mut f))
-    }
-
-    #[inline]
-    fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> Result<B, B>
-    where
-        F: FnMut(B, isize, usize, isize) -> B,
-    {
-        if let Some(len) = self.forward_contiguous_len() {
-            if len == 0 {
-                return Ok(init);
-            }
-            return Ok(f(init, 0, len, 1));
-        }
-        let Some(plan) = self.unordered_plan() else {
-            return Err(init);
-        };
-        Ok(plan.fold_runs(init, &mut f))
     }
 }
 
@@ -1075,8 +964,40 @@ unsafe impl<const N: usize> Layout for StridedLayoutN<N> {
         forward_contiguous_len(&self.shape, self.strides.as_slice())
     }
 
+    fn axis_stride(&self, axis: usize) -> Option<isize> {
+        self.strides.axis_stride(axis)
+    }
+
     fn offsets(&self) -> Self::Offsets<'_> {
         StridedOffsets::new(self)
+    }
+
+    #[inline]
+    fn fold_ordered_runs<B, F>(&self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        if let Some(len) = self.forward_contiguous_len() {
+            if len == 0 {
+                return init;
+            }
+            return f(init, 0, len, 1);
+        }
+        fold_fixed_ordered_runs(self.shape.as_array(), self.strides.as_array(), init, f)
+    }
+
+    #[inline]
+    fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        if let Some(len) = self.forward_contiguous_len() {
+            if len == 0 {
+                return init;
+            }
+            return f(init, 0, len, 1);
+        }
+        fold_fixed_unordered_runs(self.shape.as_array(), self.strides.as_array(), init, f)
     }
 }
 
@@ -1108,8 +1029,48 @@ unsafe impl Layout for StridedLayoutDyn {
         forward_contiguous_len(&self.shape, self.strides.as_slice())
     }
 
+    fn axis_stride(&self, axis: usize) -> Option<isize> {
+        self.strides.axis_stride(axis)
+    }
+
     fn offsets(&self) -> Self::Offsets<'_> {
         StridedOffsetsDyn::new(self)
+    }
+
+    #[inline]
+    fn fold_ordered_runs<B, F>(&self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        if let Some(len) = self.forward_contiguous_len() {
+            if len == 0 {
+                return init;
+            }
+            return f(init, 0, len, 1);
+        }
+        if let Some(plan) = self.ordered_plan() {
+            return plan.fold_runs(init, &mut f);
+        }
+        self.offsets()
+            .fold(init, |acc, offset| f(acc, offset, 1, 1))
+    }
+
+    #[inline]
+    fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        if let Some(len) = self.forward_contiguous_len() {
+            if len == 0 {
+                return init;
+            }
+            return f(init, 0, len, 1);
+        }
+        if let Some(plan) = self.unordered_plan() {
+            return plan.fold_runs(init, &mut f);
+        }
+        self.offsets()
+            .fold(init, |acc, offset| f(acc, offset, 1, 1))
     }
 }
 
@@ -2454,5 +2415,109 @@ mod proofs {
         kani::assume(sub.contains(&[i0, i1]));
         let elem = base + sub.offset(&[i0, i1]).expect("valid sub index");
         assert!(elem >= min_off && elem <= max_off);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn fold_ordered_runs_matches_offsets_2d() {
+        let d0: usize = kani::any();
+        let d1: usize = kani::any();
+        let s0: isize = kani::any();
+        let s1: isize = kani::any();
+        kani::assume(d0 <= 2 && d1 <= 2);
+        kani::assume((-2..=2).contains(&s0) && (-2..=2).contains(&s1));
+
+        let Some(layout) = StridedLayout::try_new(ShapeN::new([d0, d1]), StridesN::new([s0, s1]))
+        else {
+            return;
+        };
+        let bounds = layout.offset_bounds();
+        let mut expected = layout.offsets();
+        let count = layout.fold_ordered_runs(0_usize, |mut visited, start, len, stride| {
+            let mut off = start;
+            let mut i = 0;
+            while i < len {
+                assert_eq!(expected.next(), Some(off));
+                if let Some((min_off, max_off)) = bounds {
+                    assert!(off >= min_off && off <= max_off);
+                }
+                visited += 1;
+                i += 1;
+                if i < len {
+                    off += stride;
+                }
+            }
+            visited
+        });
+        assert_eq!(expected.next(), None);
+        assert_eq!(count, d0 * d1);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn fold_unordered_runs_covers_offsets_2d() {
+        let d0: usize = kani::any();
+        let d1: usize = kani::any();
+        let s0: isize = kani::any();
+        let s1: isize = kani::any();
+        kani::assume(d0 <= 2 && d1 <= 2);
+        kani::assume((-2..=2).contains(&s0) && (-2..=2).contains(&s1));
+
+        let Some(layout) = StridedLayout::try_new(ShapeN::new([d0, d1]), StridesN::new([s0, s1]))
+        else {
+            return;
+        };
+        let bounds = layout.offset_bounds();
+        let expected_sum: isize = layout.offsets().sum();
+        let (count, sum) = layout.fold_unordered_runs(
+            (0_usize, 0_isize),
+            |(mut visited, mut acc), start, len, stride| {
+                let mut off = start;
+                let mut i = 0;
+                while i < len {
+                    if let Some((min_off, max_off)) = bounds {
+                        assert!(off >= min_off && off <= max_off);
+                    }
+                    visited += 1;
+                    acc += off;
+                    i += 1;
+                    if i < len {
+                        off += stride;
+                    }
+                }
+                (visited, acc)
+            },
+        );
+        assert_eq!(count, d0 * d1);
+        assert_eq!(sum, expected_sum);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn axis_uniform_step_matches_index_axis_2d() {
+        let d0: usize = kani::any();
+        let d1: usize = kani::any();
+        let s0: isize = kani::any();
+        let s1: isize = kani::any();
+        let axis: usize = kani::any();
+        kani::assume((1..=3).contains(&d0) && (1..=3).contains(&d1));
+        kani::assume((-3..=3).contains(&s0) && (-3..=3).contains(&s1));
+        kani::assume(axis < 2);
+
+        let Some(layout) = StridedLayout::try_new(ShapeN::new([d0, d1]), StridesN::new([s0, s1]))
+        else {
+            return;
+        };
+        let Some((sub, step)) = layout.axis_uniform_step(axis) else {
+            return;
+        };
+        let idx: usize = kani::any();
+        let axis_len = if axis == 0 { d0 } else { d1 };
+        kani::assume(idx < axis_len);
+        let (indexed, expected_off) = layout.index_axis(axis, idx).expect("valid axis index");
+        assert_eq!(sub.shape().as_array()[0], indexed.shape().as_array()[0]);
+        assert_eq!(sub.strides().as_array()[0], indexed.strides().as_array()[0]);
+        assert_eq!(sub.offset_bounds(), indexed.offset_bounds());
+        assert_eq!((idx as isize) * step, expected_off);
     }
 }

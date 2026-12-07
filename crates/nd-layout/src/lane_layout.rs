@@ -144,8 +144,44 @@ unsafe impl Layout for LaneLayout {
         (self.len() <= 1 || self.stride == 1).then_some(self.len())
     }
 
+    fn axis_stride(&self, axis: usize) -> Option<isize> {
+        (axis == 0).then_some(self.stride)
+    }
+
     fn offsets(&self) -> Self::Offsets<'_> {
         LaneOffsets::new(self.len(), self.stride)
+    }
+
+    #[inline]
+    fn fold_ordered_runs<B, F>(&self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        let len = self.len();
+        if len == 0 {
+            return init;
+        }
+        f(init, 0, len, self.stride)
+    }
+
+    #[inline]
+    fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        let len = self.len();
+        if len == 0 {
+            return init;
+        }
+        if self.stride < 0
+            && len > 1
+            && let Some(neg_stride) = self.stride.checked_neg()
+            && let Ok(span) = isize::try_from(len - 1)
+            && let Some(base) = span.checked_mul(self.stride)
+        {
+            return f(init, base, len, neg_stride);
+        }
+        f(init, 0, len, self.stride)
     }
 }
 
@@ -202,42 +238,6 @@ unsafe impl AffineTraversal for LaneLayout {
         }
         let outer = AffinePlan::try_from_axes(0, &[AffineAxis::new(1, 1)])?;
         Some(LanePlan::new(outer, *self))
-    }
-
-    fn axis_stride(&self, axis: usize) -> Option<isize> {
-        (axis == 0).then_some(self.stride)
-    }
-
-    #[inline]
-    fn fold_ordered_runs<B, F>(&self, init: B, mut f: F) -> Result<B, B>
-    where
-        F: FnMut(B, isize, usize, isize) -> B,
-    {
-        let len = self.len();
-        if len == 0 {
-            return Ok(init);
-        }
-        Ok(f(init, 0, len, self.stride))
-    }
-
-    #[inline]
-    fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> Result<B, B>
-    where
-        F: FnMut(B, isize, usize, isize) -> B,
-    {
-        let len = self.len();
-        if len == 0 {
-            return Ok(init);
-        }
-        if self.stride < 0
-            && len > 1
-            && let Some(neg_stride) = self.stride.checked_neg()
-            && let Ok(span) = isize::try_from(len - 1)
-            && let Some(base) = span.checked_mul(self.stride)
-        {
-            return Ok(f(init, base, len, neg_stride));
-        }
-        Ok(f(init, 0, len, self.stride))
     }
 }
 

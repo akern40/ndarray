@@ -389,3 +389,88 @@ fn mut_slice_view_and_send_sync_bounds() {
     }
     assert_eq!(data, [1, 2, 99, 4]);
 }
+
+#[test]
+fn non_affine_custom_layout_supports_fold_reduce_for_each_map_and_collect() {
+    use nd_layout::{ConstRank, IndexSpace, Layout, Ranked};
+
+    #[derive(Clone, Copy)]
+    struct GatherLayout {
+        shape: ShapeN<1>,
+        offsets: [isize; 4],
+    }
+
+    impl Ranked for GatherLayout {
+        type NDim = ConstRank<1>;
+
+        fn ndim(&self) -> usize {
+            1
+        }
+    }
+
+    impl IndexSpace for GatherLayout {
+        type Shape = ShapeN<1>;
+        type Index = [usize; 1];
+
+        fn shape(&self) -> &Self::Shape {
+            &self.shape
+        }
+
+        fn contains(&self, index: &Self::Index) -> bool {
+            self.shape.contains(index)
+        }
+    }
+
+    unsafe impl Layout for GatherLayout {
+        type Offsets<'a>
+            = core::iter::Copied<core::slice::Iter<'a, isize>>
+        where
+            Self: 'a;
+
+        fn offset(&self, index: &Self::Index) -> Option<isize> {
+            self.offsets.get(index[0]).copied()
+        }
+
+        fn offset_unchecked(&self, index: &Self::Index) -> isize {
+            self.offsets[index[0]]
+        }
+
+        fn offset_bounds(&self) -> Option<(isize, isize)> {
+            Some((0, 5))
+        }
+
+        fn is_unique(&self) -> bool {
+            true
+        }
+
+        fn offsets(&self) -> Self::Offsets<'_> {
+            self.offsets.iter().copied()
+        }
+    }
+
+    let data = [10_u64, 20, 30, 40, 50, 60];
+    let layout = GatherLayout {
+        shape: ShapeN::new([4]),
+        offsets: [5, 0, 3, 1],
+    };
+    let Some(view) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+
+    assert_eq!(view.reduce(0, |acc, &x| acc + x), 130);
+    assert_eq!(
+        view.fold(Vec::new(), |mut acc, &x| {
+            acc.push(x);
+            acc
+        }),
+        vec![60, 10, 40, 20]
+    );
+    let mut seen = Vec::new();
+    view.for_each(|&x| seen.push(x));
+    assert_eq!(seen, vec![60, 10, 40, 20]);
+    assert_eq!(view.collect::<Vec<_>>(), vec![60, 10, 40, 20]);
+    assert_eq!(
+        view.map(|&x| x + 1).collect::<Vec<_>>(),
+        vec![61, 11, 41, 21]
+    );
+}
