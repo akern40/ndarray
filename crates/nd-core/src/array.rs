@@ -560,6 +560,12 @@ impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
             _marker: PhantomData,
         }
     }
+
+    #[inline]
+    #[must_use]
+    pub fn into_parts(self) -> (C, L) {
+        (self.parts.cursor, self.parts.layout)
+    }
 }
 
 impl<'a, T, L: Layout> ArrayViewMut<'a, PtrCursor<T>, L> {
