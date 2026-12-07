@@ -313,3 +313,57 @@ fn row_strided_map_collect_vec(bencher: Bencher<'_, '_>) {
         },
     );
 }
+
+#[divan::bench]
+fn contiguous_lanes_fold_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        StridesN::new([COLS.cast_signed(), 1]),
+    ) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+
+    bench_with(
+        bencher,
+        || &array,
+        |array| {
+            let Some(lanes) = array.lanes(1) else {
+                return 0_u64;
+            };
+            lanes.fold(0_u64, |acc, lane| {
+                acc.wrapping_add(lane.fold(0_u64, |s, &x| s.wrapping_add(x)))
+            })
+        },
+    );
+}
+
+#[divan::bench]
+fn contiguous_axis_iter_fold_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        StridesN::new([COLS.cast_signed(), 1]),
+    ) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+
+    bench_with(
+        bencher,
+        || &array,
+        |array| {
+            let Some(rows) = array.axis_iter(0) else {
+                return 0_u64;
+            };
+            rows.fold(0_u64, |acc, row| {
+                acc.wrapping_add(row.fold(0_u64, |s, &x| s.wrapping_add(x)))
+            })
+        },
+    );
+}
