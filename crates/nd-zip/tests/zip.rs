@@ -513,3 +513,61 @@ fn zip_tile_producers_and_indices_match_reference(tc: TestCase) {
         }
     }
 }
+
+#[test]
+fn zip_indices_lockstep_handles_rank0_unit_3d_inverted_and_split() {
+    use nd_layout::{Indices, SelectAxis};
+
+    let scalar = [42_i32];
+    let l0 = StridedLayoutN::contiguous(ShapeN::new([]), Order::RowMajor).unwrap();
+    let v0 = ArrayView::try_from_slice(&scalar, l0, 0).unwrap();
+    let r0 = Zip::try_from(Indices::new(ShapeN::new([])))
+        .unwrap()
+        .try_and(v0)
+        .unwrap()
+        .fold(0_i32, |acc, [], &v| acc + v)
+        .unwrap();
+    assert_eq!(r0, 42);
+
+    let unit_layout = StridedLayoutN::contiguous(ShapeN::new([1, 1]), Order::RowMajor).unwrap();
+    let vu = ArrayView::try_from_slice(&scalar, unit_layout, 0).unwrap();
+    let ru = Zip::try_from(Indices::new(ShapeN::new([1, 1])))
+        .unwrap()
+        .try_and(vu)
+        .unwrap()
+        .fold(0_i32, |acc, [r, c], &v| {
+            assert_eq!((r, c), (0, 0));
+            acc + v
+        })
+        .unwrap();
+    assert_eq!(ru, 42);
+
+    let data: Vec<i32> = (0..24).collect();
+    let (l3, origin) = StridedLayoutN::contiguous(ShapeN::new([2, 3, 4]), Order::ColMajor)
+        .unwrap()
+        .axis(1)
+        .unwrap()
+        .invert()
+        .unwrap();
+    let v3 = ArrayView::try_from_slice(&data, l3, origin.cast_unsigned()).unwrap();
+    let zip3 = Zip::try_from(Indices::new(ShapeN::new([2, 3, 4])))
+        .unwrap()
+        .try_and(v3)
+        .unwrap();
+    let (left, right) = zip3.split_at(2, 2).unwrap();
+    let mut seen = Vec::new();
+    left.for_each(|coord, &v| {
+        assert_eq!(v3.get(&coord), Some(&v));
+        seen.push(coord);
+    })
+    .unwrap();
+    right
+        .for_each(|coord, &v| {
+            assert_eq!(v3.get(&coord), Some(&v));
+            seen.push(coord);
+        })
+        .unwrap();
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen.len(), 24);
+}
