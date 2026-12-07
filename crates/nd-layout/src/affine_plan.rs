@@ -313,6 +313,48 @@ impl AffinePlan {
     pub fn into_offsets(self) -> IntoAffinePlanOffsets {
         IntoAffinePlanOffsets::new(self)
     }
+    #[must_use]
+    pub fn fold_runs<B, F>(&self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        let Some(inner) = self.inner() else {
+            return init;
+        };
+        let outer = self.outer();
+        if outer.is_empty() {
+            return f(init, self.base_offset, inner.len, inner.stride);
+        }
+        let mut coords = OuterCoords::zeros(outer.len());
+        let mut outer_offset = self.base_offset;
+        let mut acc = init;
+        loop {
+            acc = f(acc, outer_offset, inner.len, inner.stride);
+            let mut advanced = false;
+            for (coord, axis) in coords.as_mut_slice().iter_mut().zip(outer.iter()) {
+                *coord += 1;
+                if *coord < axis.len {
+                    advanced = true;
+                    break;
+                }
+                *coord = 0;
+            }
+            if !advanced {
+                break;
+            }
+            let mut recomputed = self.base_offset;
+            for (&coord, axis) in coords.as_slice().iter().zip(outer.iter()) {
+                if let Ok(c) = isize::try_from(coord)
+                    && let Some(delta) = c.checked_mul(axis.stride)
+                    && let Some(next) = recomputed.checked_add(delta)
+                {
+                    recomputed = next;
+                }
+            }
+            outer_offset = recomputed;
+        }
+        acc
+    }
 }
 
 pub unsafe trait AffineTraversal: Layout {
@@ -325,6 +367,28 @@ pub unsafe trait AffineTraversal: Layout {
 
     fn axis_stride(&self, _axis: usize) -> Option<isize> {
         None
+    }
+
+    #[inline]
+    fn fold_ordered_runs<B, F>(&self, init: B, mut f: F) -> Result<B, B>
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        let Some(plan) = self.ordered_plan() else {
+            return Err(init);
+        };
+        Ok(plan.fold_runs(init, &mut f))
+    }
+
+    #[inline]
+    fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> Result<B, B>
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        let Some(plan) = self.unordered_plan() else {
+            return Err(init);
+        };
+        Ok(plan.fold_runs(init, &mut f))
     }
 }
 

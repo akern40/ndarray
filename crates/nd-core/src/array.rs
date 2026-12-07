@@ -11,7 +11,7 @@ use nd_layout::{
 };
 use nd_storage::{Cursor, CursorMut, CursorStorage, CursorStorageMut, PtrCursor, StableStorage};
 
-use crate::traversal::{collect_mapped_array, fold_fallback, fold_plan, for_each_plan};
+use crate::traversal::{collect_mapped_array, fold_fallback, for_each_plan};
 use crate::{
     AxisChunksIter, AxisChunksIterMut, AxisIter, AxisIterMut, FromArray, Map, OffsetIter,
     OffsetIterMut, TileIter, TileIterMut, WindowsMut,
@@ -247,26 +247,44 @@ impl<C: Cursor, L: AffineTraversal> ArrayRef<C, L> {
         fold_fallback(self, (), |(), item| f(item));
     }
 
+    #[inline]
     #[must_use]
-    pub fn reduce<'a, B, F>(&'a self, init: B, f: F) -> B
+    pub fn reduce<'a, B, F>(&'a self, init: B, mut f: F) -> B
     where
         F: FnMut(B, C::Item<'a>) -> B,
     {
-        if let Some(plan) = self.0.layout.unordered_plan() {
-            return fold_plan(self.0.cursor, &plan, init, f);
+        let base = self.0.cursor;
+        match self
+            .0
+            .layout
+            .fold_unordered_runs(init, |acc, offset, len, stride| {
+                let mut cursor = base;
+                unsafe { cursor.advance(offset) };
+                unsafe { cursor.fold_run(len, stride, acc, &mut f) }
+            }) {
+            Ok(acc) => acc,
+            Err(init) => fold_fallback(self, init, f),
         }
-        fold_fallback(self, init, f)
     }
 
+    #[inline]
     #[must_use]
-    pub fn fold<'a, B, F>(&'a self, init: B, f: F) -> B
+    pub fn fold<'a, B, F>(&'a self, init: B, mut f: F) -> B
     where
         F: FnMut(B, C::Item<'a>) -> B,
     {
-        if let Some(plan) = self.0.layout.ordered_plan() {
-            return fold_plan(self.0.cursor, &plan, init, f);
+        let base = self.0.cursor;
+        match self
+            .0
+            .layout
+            .fold_ordered_runs(init, |acc, offset, len, stride| {
+                let mut cursor = base;
+                unsafe { cursor.advance(offset) };
+                unsafe { cursor.fold_run(len, stride, acc, &mut f) }
+            }) {
+            Ok(acc) => acc,
+            Err(init) => fold_fallback(self, init, f),
         }
-        fold_fallback(self, init, f)
     }
 
     #[must_use]

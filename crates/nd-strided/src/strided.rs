@@ -68,6 +68,141 @@ where
     fn axis_stride(&self, axis: usize) -> Option<isize> {
         self.strides.axis_stride(axis)
     }
+
+    #[inline]
+    fn fold_ordered_runs<B, F>(&self, mut init: B, mut f: F) -> Result<B, B>
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        if let Some(len) = self.forward_contiguous_len() {
+            if len == 0 {
+                return Ok(init);
+            }
+            return Ok(f(init, 0, len, 1));
+        }
+        match self.shape.ndim() {
+            0 => Ok(f(init, 0, 1, 1)),
+            1 => {
+                let Some(len) = self.shape.axis_len(0) else {
+                    return Err(init);
+                };
+                if len == 0 {
+                    return Ok(init);
+                }
+                let Some(stride) = self.strides.axis_stride(0) else {
+                    return Err(init);
+                };
+                Ok(f(init, 0, len, stride))
+            }
+            2 => {
+                let (Some(len0), Some(len1)) = (self.shape.axis_len(0), self.shape.axis_len(1))
+                else {
+                    return Err(init);
+                };
+                if len0 == 0 || len1 == 0 {
+                    return Ok(init);
+                }
+                let (Some(s0), Some(s1)) =
+                    (self.strides.axis_stride(0), self.strides.axis_stride(1))
+                else {
+                    return Err(init);
+                };
+                let mut base = 0_isize;
+                for i in 0..len0 {
+                    init = f(init, base, len1, s1);
+                    if i + 1 < len0 {
+                        base = base.wrapping_add(s0);
+                    }
+                }
+                Ok(init)
+            }
+            _ => {
+                let Some(plan) = self.ordered_plan() else {
+                    return Err(init);
+                };
+                Ok(plan.fold_runs(init, &mut f))
+            }
+        }
+    }
+
+    #[inline]
+    fn fold_unordered_runs<B, F>(&self, mut init: B, mut f: F) -> Result<B, B>
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        if let Some(len) = self.forward_contiguous_len() {
+            if len == 0 {
+                return Ok(init);
+            }
+            return Ok(f(init, 0, len, 1));
+        }
+        match self.shape.ndim() {
+            0 => Ok(f(init, 0, 1, 1)),
+            1 => {
+                let Some(len) = self.shape.axis_len(0) else {
+                    return Err(init);
+                };
+                if len == 0 {
+                    return Ok(init);
+                }
+                let Some(stride) = self.strides.axis_stride(0) else {
+                    return Err(init);
+                };
+                if stride < 0
+                    && len > 1
+                    && let Some(neg) = stride.checked_neg()
+                    && let Ok(span) = isize::try_from(len - 1)
+                    && let Some(base) = span.checked_mul(stride)
+                {
+                    return Ok(f(init, base, len, neg));
+                }
+                Ok(f(init, 0, len, stride))
+            }
+            2 => {
+                let (Some(len0), Some(len1)) = (self.shape.axis_len(0), self.shape.axis_len(1))
+                else {
+                    return Err(init);
+                };
+                if len0 == 0 || len1 == 0 {
+                    return Ok(init);
+                }
+                let (Some(s0), Some(s1)) =
+                    (self.strides.axis_stride(0), self.strides.axis_stride(1))
+                else {
+                    return Err(init);
+                };
+                let (outer_len, outer_stride, inner_len, inner_stride) =
+                    if s0.unsigned_abs() < s1.unsigned_abs() {
+                        (len1, s1, len0, s0)
+                    } else {
+                        (len0, s0, len1, s1)
+                    };
+                let (mut base, inner_step) = if inner_stride < 0
+                    && inner_len > 1
+                    && let Some(neg) = inner_stride.checked_neg()
+                    && let Ok(span) = isize::try_from(inner_len - 1)
+                    && let Some(start) = span.checked_mul(inner_stride)
+                {
+                    (start, neg)
+                } else {
+                    (0_isize, inner_stride)
+                };
+                for i in 0..outer_len {
+                    init = f(init, base, inner_len, inner_step);
+                    if i + 1 < outer_len {
+                        base = base.wrapping_add(outer_stride);
+                    }
+                }
+                Ok(init)
+            }
+            _ => {
+                let Some(plan) = self.unordered_plan() else {
+                    return Err(init);
+                };
+                Ok(plan.fold_runs(init, &mut f))
+            }
+        }
+    }
 }
 
 unsafe impl<Sh, St> ExactChunks for StridedLayout<Sh, St>
