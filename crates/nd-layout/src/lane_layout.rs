@@ -1,7 +1,8 @@
 use core::iter::FusedIterator;
 
 use crate::{
-    AffineAxis, AffinePlan, AffineTraversal, ConstRank, IndexSpace, Layout, Ranked, ShapeN,
+    AffineAxis, AffinePlan, AffineTraversal, ConstRank, IndexSpace, Lanes, Layout, Ranked, ShapeN,
+    TilePlan,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -115,6 +116,7 @@ impl FusedIterator for LaneOffsets {}
 
 unsafe impl Layout for LaneLayout {
     type Offsets<'a> = LaneOffsets;
+    type IntoOffsets = LaneOffsets;
 
     fn offset(&self, index: &Self::Index) -> Option<isize> {
         if index[0] >= self.len() {
@@ -149,6 +151,10 @@ unsafe impl Layout for LaneLayout {
     }
 
     fn offsets(&self) -> Self::Offsets<'_> {
+        LaneOffsets::new(self.len(), self.stride)
+    }
+
+    fn into_offsets(self) -> Self::IntoOffsets {
         LaneOffsets::new(self.len(), self.stride)
     }
 
@@ -220,6 +226,19 @@ impl LanePlan {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.outer.is_empty()
+    }
+}
+
+unsafe impl Lanes for LaneLayout {
+    type Outer = Self;
+    type Lane = Self;
+
+    fn lanes_plan(&self, axis: usize) -> Option<TilePlan<Self::Outer, Self::Lane>> {
+        if axis != 0 {
+            return None;
+        }
+        let outer = Self::try_new(1, 0)?;
+        Some(TilePlan::new(outer, *self))
     }
 }
 

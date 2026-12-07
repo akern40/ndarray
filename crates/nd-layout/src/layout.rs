@@ -5,6 +5,8 @@ pub unsafe trait Layout: IndexSpace {
     where
         Self: 'a;
 
+    type IntoOffsets: Iterator<Item = isize>;
+
     #[must_use]
     fn offset(&self, index: &Self::Index) -> Option<isize>;
 
@@ -28,6 +30,10 @@ pub unsafe trait Layout: IndexSpace {
     }
 
     fn offsets(&self) -> Self::Offsets<'_>;
+
+    fn into_offsets(self) -> Self::IntoOffsets
+    where
+        Self: Sized;
 
     #[inline]
     fn fold_ordered_runs<B, F>(&self, init: B, mut f: F) -> B
