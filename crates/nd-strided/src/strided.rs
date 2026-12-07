@@ -8,9 +8,10 @@ use alloc::vec::Vec;
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
 use nd_layout::{
-    AffineAxis, AffinePlan, AffineTraversal, Broadcast, IndexAxis, IndexSpace, InsertAxis,
-    InvertAxis, LaneLayout, LanePlan, Layout, MergeAxes, Order, Ranked, ReorderAxes, ReorderShape,
-    Reshape, Shape, ShapeN, SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis,
+    AffineAxis, AffinePlan, AffineTraversal, AxisChunkPlan, AxisChunks, Broadcast, ExactChunks,
+    IndexAxis, IndexSpace, InsertAxis, InvertAxis, LaneLayout, LanePlan, Layout, MergeAxes, Order,
+    Ranked, ReorderAxes, ReorderShape, Reshape, ResizeAxis, Shape, ShapeN, SliceAxis, SplitAt,
+    SplitAxis, SplitLayouts, StepAxis, TilePlan, Windows,
 };
 
 #[cfg(feature = "alloc")]
@@ -66,6 +67,148 @@ where
 
     fn axis_stride(&self, axis: usize) -> Option<isize> {
         self.strides.axis_stride(axis)
+    }
+}
+
+unsafe impl<Sh, St> ExactChunks for StridedLayout<Sh, St>
+where
+    Self: Layout<Shape = Sh>,
+    Sh: Shape + Clone,
+    St: Strides<NDim = Sh::NDim> + Clone,
+{
+    fn exact_chunks_plan(&self, chunk_shape: &Self::Shape) -> Option<TilePlan<Self>> {
+        if self.shape.ndim() != chunk_shape.ndim() {
+            return None;
+        }
+        let mut any_empty = false;
+        for (dim, chunk_dim) in self.shape.iter_lens().zip(chunk_shape.iter_lens()) {
+            if chunk_dim == 0 {
+                return None;
+            }
+            if dim < chunk_dim {
+                any_empty = true;
+            }
+        }
+        if any_empty {
+            return Some(TilePlan::new(AffinePlan::empty(), self.clone()));
+        }
+
+        let inner = Self::try_new(chunk_shape.clone(), self.strides.clone())?;
+        let mut outer_axes_ok = true;
+        let outer = AffinePlan::normalize_ordered(
+            self.shape
+                .iter_lens()
+                .zip(chunk_shape.iter_lens())
+                .zip(self.strides.iter_strides())
+                .map(|((dim, chunk_dim), stride)| {
+                    let count = dim / chunk_dim;
+                    if count <= 1 {
+                        AffineAxis::new(count, 0)
+                    } else if let Ok(chunk_step) = isize::try_from(chunk_dim)
+                        && let Some(outer_stride) = chunk_step.checked_mul(stride)
+                    {
+                        AffineAxis::new(count, outer_stride)
+                    } else {
+                        outer_axes_ok = false;
+                        AffineAxis::new(0, 0)
+                    }
+                }),
+        )?;
+        if !outer_axes_ok {
+            return None;
+        }
+        Some(TilePlan::new(outer, inner))
+    }
+}
+
+unsafe impl<Sh, St> Windows for StridedLayout<Sh, St>
+where
+    Self: Layout<Shape = Sh>,
+    Sh: Shape + Clone,
+    St: Strides<NDim = Sh::NDim> + Clone,
+{
+    fn windows_plan(&self, window_shape: &Self::Shape) -> Option<TilePlan<Self>> {
+        if self.shape.ndim() != window_shape.ndim() {
+            return None;
+        }
+        let mut any_empty = false;
+        for (dim, win_dim) in self.shape.iter_lens().zip(window_shape.iter_lens()) {
+            if win_dim == 0 {
+                return None;
+            }
+            if win_dim > dim {
+                any_empty = true;
+            }
+        }
+        if any_empty {
+            return Some(TilePlan::new(AffinePlan::empty(), self.clone()));
+        }
+
+        let inner = Self::try_new(window_shape.clone(), self.strides.clone())?;
+        let outer = AffinePlan::normalize_ordered(
+            self.shape
+                .iter_lens()
+                .zip(window_shape.iter_lens())
+                .zip(self.strides.iter_strides())
+                .map(|((dim, win_dim), stride)| AffineAxis::new(dim - win_dim + 1, stride)),
+        )?;
+        Some(TilePlan::new(outer, inner))
+    }
+}
+
+unsafe impl<Sh, St> AxisChunks for StridedLayout<Sh, St>
+where
+    Self: Layout<Shape = Sh>,
+    Sh: ResizeAxis<Resized = Sh> + Clone,
+    St: Strides<NDim = Sh::NDim> + Clone,
+{
+    fn axis_chunks_plan(&self, axis: usize, chunk_size: usize) -> Option<AxisChunkPlan<Self>> {
+        if chunk_size == 0 {
+            return None;
+        }
+        let axis_len = self.shape.axis_len(axis)?;
+        let axis_stride = self.strides.axis_stride(axis)?;
+        if axis_len == 0 {
+            return Some(AxisChunkPlan::new(0, self.clone(), 0, None));
+        }
+
+        let full_count = axis_len / chunk_size;
+        let rem_len = axis_len % chunk_size;
+
+        let full_chunk = if full_count > 0 {
+            let full_shape = self.shape.clone().resize_axis(axis, chunk_size)?;
+            Self::try_new(full_shape, self.strides.clone())?
+        } else {
+            self.clone()
+        };
+
+        let chunk_stride = if full_count > 1 || (full_count == 1 && rem_len > 0) {
+            isize::try_from(chunk_size).ok()?.checked_mul(axis_stride)?
+        } else {
+            0
+        };
+
+        let remainder = if rem_len > 0 {
+            let rem_shape = self.shape.clone().resize_axis(axis, rem_len)?;
+            let rem_layout = Self::try_new(rem_shape, self.strides.clone())?;
+            let rem_offset = if full_count == 0 {
+                0
+            } else {
+                isize::try_from(full_count)
+                    .ok()?
+                    .checked_mul(chunk_stride)?
+            };
+            Some((rem_layout, rem_offset))
+        } else {
+            None
+        };
+
+        Some(AxisChunkPlan::new(
+            full_count,
+            full_chunk,
+            chunk_stride,
+            remainder,
+        ))
     }
 }
 
