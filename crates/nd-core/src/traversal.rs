@@ -3,7 +3,7 @@ use core::fmt;
 use core::mem::MaybeUninit;
 
 use nd_layout::{AffineAxis, AffinePlan, AffineTraversal, Layout, Shape};
-use nd_storage::{CursorStorage, RawCursor, Storage};
+use nd_storage::{Cursor, CursorStorage, Storage};
 
 use crate::ArrayBase;
 
@@ -75,7 +75,7 @@ fn walk_outer_iter<C, F>(
     stack: &mut [(C, usize)],
     visit_inner: &mut F,
 ) where
-    C: RawCursor,
+    C: Cursor,
     F: FnMut(C),
 {
     let depth = outer.len();
@@ -121,7 +121,7 @@ fn walk_outer_iter<C, F>(
 
 fn walk_outer<C, F>(base: C, outer: &[AffineAxis], visit_inner: &mut F)
 where
-    C: RawCursor,
+    C: Cursor,
     F: FnMut(C),
 {
     match outer {
@@ -160,7 +160,7 @@ pub(crate) fn fold_validated<'a, S, B, F>(
 ) -> B
 where
     S: CursorStorage,
-    F: FnMut(B, <S::Cursor<'a> as RawCursor>::Item) -> B,
+    F: FnMut(B, <S::Cursor<'a> as Cursor>::Item) -> B,
 {
     if validated.total_len == 0 {
         return init;
@@ -187,7 +187,7 @@ where
 pub(crate) fn for_each_validated<'a, S, F>(storage: &'a S, validated: ValidatedPlan<'_>, mut f: F)
 where
     S: CursorStorage,
-    F: FnMut(<S::Cursor<'a> as RawCursor>::Item),
+    F: FnMut(<S::Cursor<'a> as Cursor>::Item),
 {
     fold_validated(storage, validated, (), |(), elem| f(elem));
 }
@@ -196,7 +196,7 @@ pub(crate) fn fold_fallback<'a, S, L, B, F>(array: &'a ArrayBase<S, L>, mut init
 where
     S: CursorStorage,
     L: Layout,
-    F: FnMut(B, <S::Cursor<'a> as RawCursor>::Item) -> B,
+    F: FnMut(B, <S::Cursor<'a> as Cursor>::Item) -> B,
 {
     let storage = array.storage();
     let zero_position = *array.zero_position();
@@ -277,7 +277,7 @@ impl<'a, T> SliceWriter<'a, T> {
         mut f: F,
     ) -> bool
     where
-        C: RawCursor,
+        C: Cursor,
         F: FnMut(C::Item) -> T,
     {
         let Some(end) = self.written.checked_add(len) else {
@@ -329,7 +329,7 @@ where
     S: CursorStorage,
     L: AffineTraversal,
     C: FromArray<U>,
-    F: FnMut(<S::Cursor<'a> as RawCursor>::Item) -> U,
+    F: FnMut(<S::Cursor<'a> as Cursor>::Item) -> U,
 {
     let storage = array.storage();
     let zero_position = *array.zero_position();
@@ -385,7 +385,7 @@ impl<'a, S, L, U, F> Map<'a, S, L, F>
 where
     S: CursorStorage,
     L: AffineTraversal,
-    F: FnMut(<S::Cursor<'a> as RawCursor>::Item) -> U,
+    F: FnMut(<S::Cursor<'a> as Cursor>::Item) -> U,
 {
     #[must_use]
     pub fn collect<C: FromArray<U>>(self) -> C {

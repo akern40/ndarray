@@ -2,7 +2,7 @@ use core::borrow::Borrow;
 use core::mem::size_of;
 
 use nd_layout::{AffineTraversal, IndexSpace, Layout, Ranked, Shape};
-use nd_storage::{CursorStorage, MutAccess, RawCursor, Storage};
+use nd_storage::{Cursor, CursorStorage, MutAccess, Storage};
 
 use crate::traversal::{
     collect_mapped_array, fold_fallback, fold_validated, for_each_validated, validate_plan,
@@ -55,7 +55,7 @@ impl<S: Storage, L: Layout> ArrayBase<S, L> {
 
 impl<S: CursorStorage, L: Layout> ArrayBase<S, L> {
     #[must_use]
-    pub fn get(&self, index: &L::Index) -> Option<<S::Cursor<'_> as RawCursor>::Item> {
+    pub fn get(&self, index: &L::Index) -> Option<<S::Cursor<'_> as Cursor>::Item> {
         let offset = self.layout.offset(index)?;
         let position = self.storage.displace(&self.zero_position, offset)?;
         if position >= self.storage.cursor_len() {
@@ -74,7 +74,7 @@ impl<S: CursorStorage, L: Layout> ArrayBase<S, L> {
 impl<S: CursorStorage, L: AffineTraversal> ArrayBase<S, L> {
     pub fn for_each<'a, F>(&'a self, mut f: F)
     where
-        F: FnMut(<S::Cursor<'a> as RawCursor>::Item),
+        F: FnMut(<S::Cursor<'a> as Cursor>::Item),
     {
         if let Some(plan) = self.layout.unordered_plan()
             && let Some(validated) =
@@ -89,7 +89,7 @@ impl<S: CursorStorage, L: AffineTraversal> ArrayBase<S, L> {
     #[must_use]
     pub fn reduce<'a, B, F>(&'a self, init: B, f: F) -> B
     where
-        F: FnMut(B, <S::Cursor<'a> as RawCursor>::Item) -> B,
+        F: FnMut(B, <S::Cursor<'a> as Cursor>::Item) -> B,
     {
         if let Some(plan) = self.layout.unordered_plan()
             && let Some(validated) =
@@ -103,7 +103,7 @@ impl<S: CursorStorage, L: AffineTraversal> ArrayBase<S, L> {
     #[must_use]
     pub fn fold<'a, B, F>(&'a self, init: B, f: F) -> B
     where
-        F: FnMut(B, <S::Cursor<'a> as RawCursor>::Item) -> B,
+        F: FnMut(B, <S::Cursor<'a> as Cursor>::Item) -> B,
     {
         if let Some(plan) = self.layout.ordered_plan()
             && let Some(validated) =
@@ -117,7 +117,7 @@ impl<S: CursorStorage, L: AffineTraversal> ArrayBase<S, L> {
     #[must_use]
     pub const fn map<'a, U, F>(&'a self, f: F) -> Map<'a, S, L, F>
     where
-        F: FnMut(<S::Cursor<'a> as RawCursor>::Item) -> U,
+        F: FnMut(<S::Cursor<'a> as Cursor>::Item) -> U,
     {
         Map::new(self, f)
     }
@@ -126,7 +126,7 @@ impl<S: CursorStorage, L: AffineTraversal> ArrayBase<S, L> {
     pub fn collect<'a, C>(&'a self) -> C
     where
         S::Elem: Clone,
-        <S::Cursor<'a> as RawCursor>::Item: Borrow<S::Elem>,
+        <S::Cursor<'a> as Cursor>::Item: Borrow<S::Elem>,
         C: FromArray<S::Elem>,
     {
         collect_mapped_array(self, |item| item.borrow().clone())
@@ -134,7 +134,7 @@ impl<S: CursorStorage, L: AffineTraversal> ArrayBase<S, L> {
 }
 
 impl<'a, S: CursorStorage, L: Layout> IntoIterator for &'a ArrayBase<S, L> {
-    type Item = <S::Cursor<'a> as RawCursor>::Item;
+    type Item = <S::Cursor<'a> as Cursor>::Item;
     type IntoIter = OffsetIter<'a, S, L>;
 
     fn into_iter(self) -> Self::IntoIter {

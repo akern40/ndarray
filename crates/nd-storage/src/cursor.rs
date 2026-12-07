@@ -5,7 +5,7 @@ use core::ptr::NonNull;
 
 use crate::Storage;
 
-pub trait RawCursor: Copy {
+pub trait Cursor: Copy {
     type Item;
 
     unsafe fn advance(&mut self, stride: isize);
@@ -35,7 +35,7 @@ pub trait RawCursor: Copy {
 }
 
 pub unsafe trait CursorStorage: Storage<Position = usize> {
-    type Cursor<'a>: RawCursor
+    type Cursor<'a>: Cursor
     where
         Self: 'a;
 
@@ -87,7 +87,7 @@ impl<'a, T> PtrCursor<'a, T> {
     }
 }
 
-impl<'a, T> RawCursor for PtrCursor<'a, T> {
+impl<'a, T> Cursor for PtrCursor<'a, T> {
     type Item = &'a T;
 
     #[inline]

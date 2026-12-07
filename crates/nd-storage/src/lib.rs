@@ -6,7 +6,7 @@ mod cursor;
 
 use alloc::vec::Vec;
 
-pub use cursor::{CursorStorage, PtrCursor, RawCursor};
+pub use cursor::{Cursor, CursorStorage, PtrCursor};
 
 pub trait Storage {
     type Elem;

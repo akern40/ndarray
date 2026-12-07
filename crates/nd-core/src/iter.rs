@@ -1,7 +1,7 @@
 use core::fmt;
 
 use nd_layout::Layout;
-use nd_storage::{CursorStorage, RawCursor};
+use nd_storage::{Cursor, CursorStorage};
 
 use crate::ArrayBase;
 
@@ -28,7 +28,7 @@ impl<S: CursorStorage, L: Layout> fmt::Debug for OffsetIter<'_, S, L> {
 }
 
 impl<'a, S: CursorStorage, L: Layout + 'a> Iterator for OffsetIter<'a, S, L> {
-    type Item = <S::Cursor<'a> as RawCursor>::Item;
+    type Item = <S::Cursor<'a> as Cursor>::Item;
 
     fn next(&mut self) -> Option<Self::Item> {
         let offset = self.offsets.next()?;
