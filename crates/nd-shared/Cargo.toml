@@ -1,0 +1,21 @@
+[package]
+name = "nd-shared"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+nd-core = { path = "../nd-core" }
+nd-layout = { path = "../nd-layout" }
+nd-storage = { path = "../nd-storage" }
+
+[dev-dependencies]
+hegeltest.workspace = true
+nd-owned = { path = "../nd-owned" }
+nd-strided = { path = "../nd-strided" }
+
+[lints]
+workspace = true

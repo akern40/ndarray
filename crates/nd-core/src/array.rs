@@ -55,6 +55,67 @@ impl<C: Cursor + fmt::Debug, L: Layout + fmt::Debug> fmt::Debug for ArrayPartsSi
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct RawArrayParts<C: Cursor, L: Layout>(ArrayPartsSized<C, L>);
+
+impl<C: Cursor, L: Layout> RawArrayParts<C, L> {
+    #[inline]
+    #[must_use]
+    pub const unsafe fn new(cursor: C, layout: L) -> Self {
+        Self(ArrayPartsSized::new(cursor, layout))
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn cursor(&self) -> C {
+        self.0.cursor
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn layout(&self) -> &L {
+        &self.0.layout
+    }
+
+    #[inline]
+    pub const unsafe fn set_cursor(&mut self, cursor: C) {
+        self.0.cursor = cursor;
+    }
+
+    #[inline]
+    pub unsafe fn set_parts(&mut self, cursor: C, layout: L) {
+        self.0.cursor = cursor;
+        self.0.layout = layout;
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn as_array_ref(&self) -> &ArrayRef<C, L> {
+        self.0.as_array_ref()
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn as_array_ref_mut(&mut self) -> &mut ArrayRef<C, L> {
+        self.0.as_array_ref_mut()
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn into_parts(self) -> (C, L) {
+        (self.0.cursor, self.0.layout)
+    }
+}
+
+impl<C: Cursor + fmt::Debug, L: Layout + fmt::Debug> fmt::Debug for RawArrayParts<C, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RawArrayParts")
+            .field("cursor", &self.0.cursor)
+            .field("layout", &self.0.layout)
+            .finish()
+    }
+}
+
 #[repr(transparent)]
 pub struct ArrayRef<C: Cursor, L: Layout>(ArrayPartsUnsized<C, L>);
 
@@ -554,7 +615,8 @@ impl<O: StableStorage, L: Layout> IndexSpace for Array<O, L> {
     }
 }
 
-fn validate_cursor_storage_layout<S: CursorStorage, L: Layout>(
+#[must_use]
+pub fn validate_cursor_storage_layout<S: CursorStorage, L: Layout>(
     storage: &S,
     layout: &L,
     zero_position: usize,
