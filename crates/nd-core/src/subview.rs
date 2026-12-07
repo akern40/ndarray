@@ -70,6 +70,23 @@ impl<'a, C: Cursor, L: IndexAxis + Clone> Iterator for AxisIter<'a, C, L> {
         let remaining = self.back.saturating_sub(self.front);
         (remaining, Some(remaining))
     }
+
+    fn fold<B, F>(self, mut init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        for index in self.front..self.back {
+            let Some((sub_layout, offset)) = self.layout.clone().index_axis(self.axis, index)
+            else {
+                break;
+            };
+            let mut cursor = self.cursor;
+            unsafe { cursor.advance(offset) };
+            let view = unsafe { ArrayView::from_raw_parts(cursor, sub_layout) };
+            init = f(init, view);
+        }
+        init
+    }
 }
 
 impl<C: Cursor, L: IndexAxis + Clone> DoubleEndedIterator for AxisIter<'_, C, L> {
@@ -159,6 +176,23 @@ impl<'a, C: CursorMut, L: IndexAxis + Clone> Iterator for AxisIterMut<'a, C, L> 
         let remaining = self.back.saturating_sub(self.front);
         (remaining, Some(remaining))
     }
+
+    fn fold<B, F>(self, mut init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        for index in self.front..self.back {
+            let Some((sub_layout, offset)) = self.layout.clone().index_axis(self.axis, index)
+            else {
+                break;
+            };
+            let mut cursor = self.cursor;
+            unsafe { cursor.advance(offset) };
+            let view = unsafe { ArrayViewMut::from_raw_parts(cursor, sub_layout) };
+            init = f(init, view);
+        }
+        init
+    }
 }
 
 impl<C: CursorMut, L: IndexAxis + Clone> DoubleEndedIterator for AxisIterMut<'_, C, L> {
@@ -237,6 +271,20 @@ impl<'a, C: Cursor, SubL: Layout + Clone> Iterator for TileIter<'a, C, SubL> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.remaining.map_or((0, None), |rem| (rem, Some(rem)))
     }
+
+    fn fold<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        let base = self.cursor;
+        let inner = self.inner;
+        self.offsets.fold(init, |acc, offset| {
+            let mut cursor = base;
+            unsafe { cursor.advance(offset) };
+            let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
+            f(acc, view)
+        })
+    }
 }
 
 impl<C: Cursor, SubL: Layout + Clone> FusedIterator for TileIter<'_, C, SubL> {}
@@ -300,6 +348,83 @@ impl<'a, C: CursorMut, SubL: Layout + Clone> Iterator for TileIterMut<'a, C, Sub
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.remaining.map_or((0, None), |rem| (rem, Some(rem)))
     }
+
+    fn fold<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        let base = self.cursor;
+        let inner = self.inner;
+        self.offsets.fold(init, |acc, offset| {
+            let mut cursor = base;
+            unsafe { cursor.advance(offset) };
+            let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
+            f(acc, view)
+        })
+    }
 }
 
 impl<C: CursorMut, SubL: Layout + Clone> FusedIterator for TileIterMut<'_, C, SubL> {}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use nd_layout::LaneLayout;
+
+    use crate::ArrayViewMut;
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn try_iter_mut_stays_in_bounds() {
+        let mut buf = [0_u8; 3];
+        let len: usize = kani::any();
+        let stride: isize = kani::any();
+        let zero: usize = kani::any();
+        kani::assume(len <= 3);
+        kani::assume((-2..=2).contains(&stride));
+        kani::assume(zero <= 3);
+
+        let Some(layout) = LaneLayout::try_new(len, stride) else {
+            return;
+        };
+        let Some(mut view) = ArrayViewMut::try_from_slice(&mut buf, layout, zero) else {
+            return;
+        };
+
+        if let Some(iter) = view.try_iter_mut() {
+            let mut count = 0_usize;
+            for elem in iter {
+                *elem = elem.wrapping_add(1);
+                count += 1;
+            }
+            assert_eq!(count, len);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn lanes_mut_stays_in_bounds() {
+        let mut buf = [0_u8; 3];
+        let len: usize = kani::any();
+        let stride: isize = kani::any();
+        let zero: usize = kani::any();
+        kani::assume(len <= 3);
+        kani::assume((-2..=2).contains(&stride));
+        kani::assume(zero <= 3);
+
+        let Some(layout) = LaneLayout::try_new(len, stride) else {
+            return;
+        };
+        let Some(mut view) = ArrayViewMut::try_from_slice(&mut buf, layout, zero) else {
+            return;
+        };
+
+        if let Some(mut lanes) = view.lanes_mut(0)
+            && let Some(mut lane) = lanes.next()
+            && let Some(iter) = lane.try_iter_mut()
+        {
+            for elem in iter {
+                *elem = elem.wrapping_add(1);
+            }
+        }
+    }
+}
