@@ -249,3 +249,40 @@ fn affine_plan_matches_layout_offsets_dyn(tc: TestCase) {
     };
     check_layout_plans(&layout);
 }
+
+#[hegel::test]
+fn lane_plan_covers_exact_layout_offsets_3d(tc: TestCase) {
+    let d0: usize = tc.draw(gs::integers().min_value(0).max_value(4));
+    let d1: usize = tc.draw(gs::integers().min_value(0).max_value(4));
+    let d2: usize = tc.draw(gs::integers().min_value(0).max_value(4));
+    let s0: isize = tc.draw(gs::integers().min_value(-20).max_value(20));
+    let s1: isize = tc.draw(gs::integers().min_value(-20).max_value(20));
+    let s2: isize = tc.draw(gs::integers().min_value(-20).max_value(20));
+    let axis: usize = tc.draw(gs::integers().min_value(0).max_value(2));
+
+    let Some(layout) =
+        StridedLayout::try_new(ShapeN::new([d0, d1, d2]), StridesN::new([s0, s1, s2]))
+    else {
+        unreachable!()
+    };
+    let Some(plan) = layout.lane_plan(axis) else {
+        unreachable!()
+    };
+
+    let (outer, lane) = plan.into_parts();
+    let expected_lane_len = [d0, d1, d2][axis];
+    assert_eq!(lane.len(), expected_lane_len);
+
+    let mut visited = Vec::new();
+    for base in outer.into_offsets() {
+        for rel in lane.offsets() {
+            visited.push(base + rel);
+        }
+    }
+    visited.sort_unstable();
+
+    let mut expected: Vec<_> = layout.offsets().collect();
+    expected.sort_unstable();
+    assert_eq!(visited, expected);
+    assert_eq!(layout.lane_plan(3), None);
+}

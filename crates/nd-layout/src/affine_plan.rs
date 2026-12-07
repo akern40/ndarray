@@ -3,7 +3,7 @@ use alloc::vec;
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 
-use crate::Layout;
+use crate::{LanePlan, Layout};
 
 const INLINE_CAP: usize = 12;
 
@@ -294,14 +294,34 @@ impl AffinePlan {
     }
 
     #[must_use]
+    pub fn len(&self) -> Option<usize> {
+        if self.is_empty() {
+            return Some(0);
+        }
+        self.axes
+            .as_slice()
+            .iter()
+            .try_fold(1_usize, |acc, axis| acc.checked_mul(axis.len))
+    }
+
+    #[must_use]
     pub fn offsets(&self) -> AffinePlanOffsets<'_> {
         AffinePlanOffsets::new(self)
+    }
+
+    #[must_use]
+    pub fn into_offsets(self) -> IntoAffinePlanOffsets {
+        IntoAffinePlanOffsets::new(self)
     }
 }
 
 pub unsafe trait AffineTraversal: Layout {
     fn unordered_plan(&self) -> Option<AffinePlan>;
     fn ordered_plan(&self) -> Option<AffinePlan>;
+
+    fn lane_plan(&self, _axis: usize) -> Option<LanePlan> {
+        None
+    }
 }
 
 fn coalesce_axes(axes: &mut PlanAxes) {
@@ -441,6 +461,87 @@ impl<'a> AffinePlanOffsets<'a> {
 }
 
 impl Iterator for AffinePlanOffsets<'_> {
+    type Item = isize;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        let inner = self.plan.inner()?;
+        let step = isize::try_from(self.inner_idx).ok()?;
+        let offset = self
+            .outer_offset
+            .checked_add(step.checked_mul(inner.stride)?)?;
+
+        self.inner_idx += 1;
+        if self.inner_idx == inner.len {
+            self.inner_idx = 0;
+            if !self.advance_outer() {
+                self.done = true;
+            }
+        }
+
+        Some(offset)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct IntoAffinePlanOffsets {
+    plan: AffinePlan,
+    outer_coords: OuterCoords,
+    outer_offset: isize,
+    inner_idx: usize,
+    done: bool,
+}
+
+impl IntoAffinePlanOffsets {
+    fn new(plan: AffinePlan) -> Self {
+        let done = plan.is_empty();
+        let outer_len = plan.outer().len();
+        let outer_offset = plan.base_offset();
+        Self {
+            plan,
+            outer_coords: OuterCoords::zeros(outer_len),
+            outer_offset,
+            inner_idx: 0,
+            done,
+        }
+    }
+
+    fn advance_outer(&mut self) -> bool {
+        let outer = self.plan.outer();
+        let coords = self.outer_coords.as_mut_slice();
+        for (coord, axis) in coords.iter_mut().zip(outer.iter()) {
+            *coord += 1;
+            if *coord < axis.len {
+                self.recompute_outer_offset();
+                return true;
+            }
+            *coord = 0;
+        }
+        false
+    }
+
+    fn recompute_outer_offset(&mut self) {
+        let mut offset = self.plan.base_offset();
+        for (&coord, axis) in self
+            .outer_coords
+            .as_slice()
+            .iter()
+            .zip(self.plan.outer().iter())
+        {
+            if let Ok(c) = isize::try_from(coord)
+                && let Some(delta) = c.checked_mul(axis.stride)
+                && let Some(next) = offset.checked_add(delta)
+            {
+                offset = next;
+            }
+        }
+        self.outer_offset = offset;
+    }
+}
+
+impl Iterator for IntoAffinePlanOffsets {
     type Item = isize;
 
     fn next(&mut self) -> Option<Self::Item> {

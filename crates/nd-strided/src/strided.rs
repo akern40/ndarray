@@ -9,8 +9,8 @@ use alloc::vec::Vec;
 use nd_layout::ShapeDyn;
 use nd_layout::{
     AffineAxis, AffinePlan, AffineTraversal, Broadcast, IndexAxis, IndexSpace, InsertAxis,
-    InvertAxis, Layout, MergeAxes, Order, Ranked, ReorderAxes, ReorderShape, Reshape, Shape,
-    ShapeN, SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis,
+    InvertAxis, LaneLayout, LanePlan, Layout, MergeAxes, Order, Ranked, ReorderAxes, ReorderShape,
+    Reshape, Shape, ShapeN, SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis,
 };
 
 #[cfg(feature = "alloc")]
@@ -47,6 +47,21 @@ where
                 .zip(self.strides.iter_strides())
                 .map(|(len, stride)| AffineAxis::new(len, stride)),
         )
+    }
+
+    fn lane_plan(&self, axis: usize) -> Option<LanePlan> {
+        let len = self.shape.axis_len(axis)?;
+        let stride = self.strides.axis_stride(axis)?;
+        let lane = LaneLayout::try_new(len, stride)?;
+        let outer = AffinePlan::normalize_ordered(
+            self.shape
+                .iter_lens()
+                .zip(self.strides.iter_strides())
+                .enumerate()
+                .filter(|&(index, _)| index != axis)
+                .map(|(_, (axis_len, axis_stride))| AffineAxis::new(axis_len, axis_stride)),
+        )?;
+        Some(LanePlan::new(outer, lane))
     }
 }
 
