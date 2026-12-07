@@ -67,7 +67,7 @@ fn bit_slice_traversal_matches_direct_lookup_3d(tc: TestCase) {
     let expected: Vec<bool> = layout
         .offsets()
         .map(|off| {
-            let pos = bits.displace(&zero_position, off).unwrap();
+            let pos = bits.displace(zero_position, off).unwrap();
             bits.get(pos).unwrap()
         })
         .collect();
