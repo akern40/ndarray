@@ -424,9 +424,15 @@ impl<C: CursorMut, SubL: Layout> WindowsMut<'_, C, SubL> {
         SubL: Clone,
         F: FnMut(ArrayViewMut<'_, C, SubL>),
     {
-        while let Some(window) = self.next_window() {
-            f(window);
-        }
+        let base = self.cursor;
+        let inner = &self.inner;
+        self.offsets.by_ref().fold((), |(), offset| {
+            let mut cursor = base;
+            unsafe { cursor.advance(offset) };
+            let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
+            f(view);
+        });
+        self.remaining = Some(0);
     }
 }
 
@@ -499,6 +505,22 @@ impl<'a, C: Cursor, L: Layout + Clone> Iterator for AxisChunksIter<'a, C, L> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         let remaining = self.back.saturating_sub(self.front);
         (remaining, Some(remaining))
+    }
+
+    fn fold<B, F>(self, mut init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        for index in self.front..self.back {
+            let Some((chunk_layout, offset)) = self.plan.chunk_at(index) else {
+                break;
+            };
+            let mut cursor = self.cursor;
+            unsafe { cursor.advance(offset) };
+            let view = unsafe { ArrayView::from_raw_parts(cursor, chunk_layout.clone()) };
+            init = f(init, view);
+        }
+        init
     }
 }
 
@@ -581,6 +603,22 @@ impl<'a, C: CursorMut, L: Layout + Clone> Iterator for AxisChunksIterMut<'a, C, 
         let remaining = self.back.saturating_sub(self.front);
         (remaining, Some(remaining))
     }
+
+    fn fold<B, F>(self, mut init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        for index in self.front..self.back {
+            let Some((chunk_layout, offset)) = self.plan.chunk_at(index) else {
+                break;
+            };
+            let mut cursor = self.cursor;
+            unsafe { cursor.advance(offset) };
+            let view = unsafe { ArrayViewMut::from_raw_parts(cursor, chunk_layout.clone()) };
+            init = f(init, view);
+        }
+        init
+    }
 }
 
 impl<C: CursorMut, L: Layout + Clone> DoubleEndedIterator for AxisChunksIterMut<'_, C, L> {
@@ -660,5 +698,47 @@ mod kani_proofs {
                 *elem = elem.wrapping_add(1);
             }
         }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn windows_mut_and_axis_chunks_mut_stay_in_bounds() {
+        use nd_layout::{AffinePlan, AxisChunkPlan, Layout};
+
+        let mut buf = [0_u8; 3];
+        let len: usize = kani::any();
+        let stride: isize = kani::any();
+        let zero: usize = kani::any();
+        kani::assume((1..=3).contains(&len));
+        kani::assume((-2..=2).contains(&stride));
+        kani::assume(zero <= 3);
+
+        let Some(layout) = LaneLayout::try_new(len, stride) else {
+            return;
+        };
+        let Some(mut view) = ArrayViewMut::try_from_slice(&mut buf, layout, zero) else {
+            return;
+        };
+        if !view.layout().is_unique() {
+            return;
+        }
+        let cursor = view.cursor();
+        let plan = AxisChunkPlan::new(1, layout, 0, None);
+        let chunks = unsafe { crate::AxisChunksIterMut::new(cursor, plan) };
+        chunks.fold((), |(), mut chunk| {
+            if let Some(cell) = chunk.get_mut(&[0]) {
+                *cell = cell.wrapping_add(1);
+            }
+        });
+
+        let Some(outer) = AffinePlan::try_from_axes(0, &[]) else {
+            return;
+        };
+        let mut windows = unsafe { crate::WindowsMut::new(cursor, outer, layout) };
+        windows.for_each(|mut win| {
+            if let Some(cell) = win.get_mut(&[0]) {
+                *cell = cell.wrapping_add(1);
+            }
+        });
     }
 }

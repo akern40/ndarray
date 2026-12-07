@@ -367,3 +367,59 @@ fn contiguous_axis_iter_fold_sum(bencher: Bencher<'_, '_>) {
         },
     );
 }
+
+#[divan::bench]
+fn contiguous_exact_chunks_fold_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        StridesN::new([COLS.cast_signed(), 1]),
+    ) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+    let chunk_shape = ShapeN::new([8, 8]);
+
+    bench_with(
+        bencher,
+        || &array,
+        |array| {
+            let Some(chunks) = array.exact_chunks(&chunk_shape) else {
+                return 0_u64;
+            };
+            chunks.fold(0_u64, |acc, chunk| {
+                acc.wrapping_add(chunk.fold(0_u64, |s, &x| s.wrapping_add(x)))
+            })
+        },
+    );
+}
+
+#[divan::bench]
+fn contiguous_windows_fold_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        StridesN::new([COLS.cast_signed(), 1]),
+    ) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+    let window_shape = ShapeN::new([4, 4]);
+
+    bench_with(
+        bencher,
+        || &array,
+        |array| {
+            let Some(windows) = array.windows(&window_shape) else {
+                return 0_u64;
+            };
+            windows.fold(0_u64, |acc, win| {
+                acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
+            })
+        },
+    );
+}
