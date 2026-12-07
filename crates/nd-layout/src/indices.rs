@@ -13,10 +13,6 @@ pub struct Indices<Sh> {
     shape: Sh,
     origin: Sh,
     end: Sh,
-    coords: Sh,
-    started: bool,
-    done: bool,
-    remaining: Option<usize>,
 }
 
 impl<Sh> Indices<Sh> {
@@ -43,18 +39,24 @@ impl<Sh> Indices<Sh> {
 
     #[inline]
     #[must_use]
-    pub const fn is_started(&self) -> bool {
-        self.started
+    pub const fn end(&self) -> &Sh {
+        &self.end
     }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IndicesIter<Sh> {
+    origin: Sh,
+    end: Sh,
+    coords: Sh,
+    done: bool,
+    remaining: Option<usize>,
 }
 
 impl<const N: usize> Indices<ShapeN<N>> {
     #[inline]
     #[must_use]
     pub fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        if self.started {
-            return None;
-        }
         let axis_len = self.shape.axis_len(axis)?;
         if index > axis_len {
             return None;
@@ -66,22 +68,14 @@ impl<const N: usize> Indices<ShapeN<N>> {
         let left_end = self.end.with_value(axis, mid_axis)?;
         let right_origin = self.origin.with_value(axis, mid_axis)?;
         let left = Self {
-            done: left_shape.as_array().contains(&0),
-            remaining: left_shape.size(),
             shape: left_shape,
             origin: self.origin,
             end: left_end,
-            coords: self.origin,
-            started: false,
         };
         let right = Self {
-            done: right_shape.as_array().contains(&0),
-            remaining: right_shape.size(),
             shape: right_shape,
             origin: right_origin,
             end: self.end,
-            coords: right_origin,
-            started: false,
         };
         Some((left, right))
     }
@@ -90,22 +84,34 @@ impl<const N: usize> Indices<ShapeN<N>> {
 impl<const N: usize> From<ShapeN<N>> for Indices<ShapeN<N>> {
     #[inline]
     fn from(shape: ShapeN<N>) -> Self {
-        let done = shape.as_array().contains(&0);
-        let remaining = shape.size();
         let zero = ShapeN::new([0; N]);
         Self {
             shape,
             origin: zero,
             end: shape,
-            coords: zero,
-            started: false,
+        }
+    }
+}
+
+impl<const N: usize> IntoIterator for Indices<ShapeN<N>> {
+    type Item = [usize; N];
+    type IntoIter = IndicesIter<ShapeN<N>>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        let done = self.shape.as_array().contains(&0);
+        let remaining = self.shape.size();
+        IndicesIter {
+            origin: self.origin,
+            end: self.end,
+            coords: self.origin,
             done,
             remaining,
         }
     }
 }
 
-impl<const N: usize> Iterator for Indices<ShapeN<N>> {
+impl<const N: usize> Iterator for IndicesIter<ShapeN<N>> {
     type Item = [usize; N];
 
     #[inline]
@@ -113,7 +119,6 @@ impl<const N: usize> Iterator for Indices<ShapeN<N>> {
         if self.done {
             return None;
         }
-        self.started = true;
         let out = *self.coords.as_array();
         if let Some(rem) = &mut self.remaining {
             *rem = rem.saturating_sub(1);
@@ -210,15 +215,12 @@ impl<const N: usize> Iterator for Indices<ShapeN<N>> {
     }
 }
 
-impl<const N: usize> FusedIterator for Indices<ShapeN<N>> {}
+impl<const N: usize> FusedIterator for IndicesIter<ShapeN<N>> {}
 
 #[cfg(feature = "alloc")]
 impl Indices<ShapeDyn> {
     #[must_use]
     pub fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        if self.started {
-            return None;
-        }
         let axis_len = self.shape.axis_len(axis)?;
         if index > axis_len {
             return None;
@@ -229,25 +231,15 @@ impl Indices<ShapeDyn> {
         let right_shape = self.shape.with_value(axis, axis_len - index)?;
         let left_end = self.end.clone().with_value(axis, mid_axis)?;
         let right_origin = self.origin.clone().with_value(axis, mid_axis)?;
-        let left_coords = self.origin.clone();
-        let right_coords = right_origin.clone();
         let left = Self {
-            done: left_shape.as_slice().contains(&0),
-            remaining: left_shape.size(),
             shape: left_shape,
             origin: self.origin,
             end: left_end,
-            coords: left_coords,
-            started: false,
         };
         let right = Self {
-            done: right_shape.as_slice().contains(&0),
-            remaining: right_shape.size(),
             shape: right_shape,
             origin: right_origin,
             end: self.end,
-            coords: right_coords,
-            started: false,
         };
         Some((left, right))
     }
@@ -257,17 +249,25 @@ impl Indices<ShapeDyn> {
 impl From<ShapeDyn> for Indices<ShapeDyn> {
     fn from(shape: ShapeDyn) -> Self {
         let rank = shape.ndim();
-        let done = shape.as_slice().contains(&0);
-        let remaining = shape.size();
         let origin = ShapeDyn::from(vec![0; rank]);
-        let coords = ShapeDyn::from(vec![0; rank]);
         let end = shape.clone();
-        Self {
-            shape,
-            origin,
-            end,
+        Self { shape, origin, end }
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl IntoIterator for Indices<ShapeDyn> {
+    type Item = Vec<usize>;
+    type IntoIter = IndicesIter<ShapeDyn>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        let done = self.shape.as_slice().contains(&0);
+        let remaining = self.shape.size();
+        let coords = self.origin.clone();
+        IndicesIter {
+            origin: self.origin,
+            end: self.end,
             coords,
-            started: false,
             done,
             remaining,
         }
@@ -275,14 +275,13 @@ impl From<ShapeDyn> for Indices<ShapeDyn> {
 }
 
 #[cfg(feature = "alloc")]
-impl Iterator for Indices<ShapeDyn> {
+impl Iterator for IndicesIter<ShapeDyn> {
     type Item = Vec<usize>;
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.done {
             return None;
         }
-        self.started = true;
         let out = self.coords.as_slice().to_vec();
         if let Some(rem) = &mut self.remaining {
             *rem = rem.saturating_sub(1);
@@ -315,4 +314,4 @@ impl Iterator for Indices<ShapeDyn> {
 }
 
 #[cfg(feature = "alloc")]
-impl FusedIterator for Indices<ShapeDyn> {}
+impl FusedIterator for IndicesIter<ShapeDyn> {}

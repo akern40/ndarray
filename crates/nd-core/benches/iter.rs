@@ -334,7 +334,7 @@ fn contiguous_lanes_fold_sum(bencher: Bencher<'_, '_>) {
             let Some(lanes) = array.axis(1).and_then(nd_core::AxisView::lanes) else {
                 return 0_u64;
             };
-            lanes.fold(0_u64, |acc, lane| {
+            lanes.into_iter().fold(0_u64, |acc, lane| {
                 acc.wrapping_add(lane.fold(0_u64, |s, &x| s.wrapping_add(x)))
             })
         },
@@ -387,7 +387,7 @@ fn contiguous_exact_chunks_fold_sum(bencher: Bencher<'_, '_>) {
             let Some(chunks) = array.exact_chunks(&ShapeN::new([8, 8])) else {
                 return 0_u64;
             };
-            chunks.fold(0_u64, |acc, chunk| {
+            chunks.into_iter().fold(0_u64, |acc, chunk| {
                 acc.wrapping_add(chunk.fold(0_u64, |s, &x| s.wrapping_add(x)))
             })
         },
@@ -413,7 +413,7 @@ fn contiguous_windows_fold_sum(bencher: Bencher<'_, '_>) {
             let Some(windows) = array.windows(&ShapeN::new([4, 4])) else {
                 return 0_u64;
             };
-            windows.fold(0_u64, |acc, win| {
+            windows.into_iter().fold(0_u64, |acc, win| {
                 acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
             })
         },
@@ -516,7 +516,7 @@ fn contiguous_axis_windows_fold_sum(bencher: Bencher<'_, '_>) {
             let Some(windows) = array.axis(0).and_then(|axis| axis.windows(4)) else {
                 return 0_u64;
             };
-            windows.fold(0_u64, |acc, win| {
+            windows.into_iter().fold(0_u64, |acc, win| {
                 acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
             })
         },
@@ -546,7 +546,7 @@ fn contiguous_windows_step_fold_sum(bencher: Bencher<'_, '_>) {
             else {
                 return 0_u64;
             };
-            windows.fold(0_u64, |acc, win| {
+            windows.into_iter().fold(0_u64, |acc, win| {
                 acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
             })
         },
@@ -610,10 +610,7 @@ fn contiguous_indexed_fold_sum(bencher: Bencher<'_, '_>) {
         bencher,
         || &array,
         |array| {
-            let Some(indexed) = array.iter().indexed() else {
-                return 0_u64;
-            };
-            indexed.fold(0_u64, |acc, ([r, c], &x)| {
+            array.indexed_iter().fold(0_u64, |acc, ([r, c], &x)| {
                 acc.wrapping_add(x.wrapping_add((r + c) as u64))
             })
         },

@@ -2,7 +2,7 @@ use core::fmt;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
 
-use nd_layout::{Indices, Layout};
+use nd_layout::{Indices, IndicesIter, Layout};
 use nd_storage::{Cursor, CursorMut};
 
 use crate::ArrayRef;
@@ -10,22 +10,28 @@ use crate::ArrayRef;
 #[derive(Clone, Debug)]
 pub struct Indexed<I, Sh> {
     iter: I,
-    indices: Indices<Sh>,
+    indices: IndicesIter<Sh>,
 }
 
 impl<I, Sh> Indexed<I, Sh> {
     #[inline]
-    pub(crate) const fn new(iter: I, indices: Indices<Sh>) -> Self {
-        Self { iter, indices }
+    pub(crate) fn new(iter: I, indices: Indices<Sh>) -> Self
+    where
+        Indices<Sh>: IntoIterator<IntoIter = IndicesIter<Sh>>,
+    {
+        Self {
+            iter,
+            indices: indices.into_iter(),
+        }
     }
 }
 
 impl<I, Sh> Iterator for Indexed<I, Sh>
 where
     I: Iterator,
-    Indices<Sh>: Iterator,
+    IndicesIter<Sh>: Iterator,
 {
-    type Item = (<Indices<Sh> as Iterator>::Item, I::Item);
+    type Item = (<IndicesIter<Sh> as Iterator>::Item, I::Item);
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
@@ -67,22 +73,19 @@ where
 impl<I, Sh> FusedIterator for Indexed<I, Sh>
 where
     I: FusedIterator,
-    Indices<Sh>: FusedIterator,
+    IndicesIter<Sh>: FusedIterator,
 {
 }
 
 pub struct OffsetIter<'a, C: Cursor, L: Layout + 'a> {
     cursor: C,
     offsets: L::Offsets<'a>,
-    shape: &'a L::Shape,
-    started: bool,
 }
 
 unsafe impl<'a, C: Cursor, L: Layout + 'a> Send for OffsetIter<'a, C, L>
 where
     C::Elem: Sync,
     L::Offsets<'a>: Send,
-    L::Shape: Sync,
 {
 }
 
@@ -90,33 +93,15 @@ unsafe impl<'a, C: Cursor, L: Layout + 'a> Sync for OffsetIter<'a, C, L>
 where
     C::Elem: Sync,
     L::Offsets<'a>: Sync,
-    L::Shape: Sync,
 {
 }
 
 impl<'a, C: Cursor, L: Layout + 'a> OffsetIter<'a, C, L> {
     pub(crate) fn new(array: &'a ArrayRef<C, L>) -> Self {
-        let layout = array.layout();
         Self {
             cursor: array.cursor(),
-            offsets: layout.offsets(),
-            shape: layout.shape(),
-            started: false,
+            offsets: array.layout().offsets(),
         }
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn indexed(self) -> Option<Indexed<Self, L::Shape>>
-    where
-        L::Shape: Clone,
-        Indices<L::Shape>: From<L::Shape> + Iterator,
-    {
-        if self.started {
-            return None;
-        }
-        let indices = Indices::from(self.shape.clone());
-        Some(Indexed::new(self, indices))
     }
 }
 
@@ -131,7 +116,6 @@ impl<'a, C: Cursor + 'a, L: Layout + 'a> Iterator for OffsetIter<'a, C, L> {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        self.started = true;
         let offset = self.offsets.next()?;
         let mut cursor = self.cursor;
         unsafe { cursor.advance(offset) };
@@ -161,8 +145,6 @@ impl<'a, C: Cursor + 'a, L: Layout + 'a> Iterator for OffsetIter<'a, C, L> {
 pub struct OffsetIterMut<'a, C: CursorMut, L: Layout + 'a> {
     cursor: C,
     offsets: L::Offsets<'a>,
-    shape: &'a L::Shape,
-    started: bool,
     _marker: PhantomData<&'a mut C>,
 }
 
@@ -170,7 +152,6 @@ unsafe impl<'a, C: CursorMut, L: Layout + 'a> Send for OffsetIterMut<'a, C, L>
 where
     C::Elem: Send,
     L::Offsets<'a>: Send,
-    L::Shape: Sync,
 {
 }
 
@@ -178,7 +159,6 @@ unsafe impl<'a, C: CursorMut, L: Layout + 'a> Sync for OffsetIterMut<'a, C, L>
 where
     C::Elem: Send,
     L::Offsets<'a>: Sync,
-    L::Shape: Sync,
 {
 }
 
@@ -188,30 +168,12 @@ impl<'a, C: CursorMut, L: Layout + 'a> OffsetIterMut<'a, C, L> {
             return None;
         }
         let cursor = array.cursor();
-        let layout = array.layout();
-        let offsets = layout.offsets();
-        let shape = layout.shape();
+        let offsets = array.layout().offsets();
         Some(Self {
             cursor,
             offsets,
-            shape,
-            started: false,
             _marker: PhantomData,
         })
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn indexed(self) -> Option<Indexed<Self, L::Shape>>
-    where
-        L::Shape: Clone,
-        Indices<L::Shape>: From<L::Shape> + Iterator,
-    {
-        if self.started {
-            return None;
-        }
-        let indices = Indices::from(self.shape.clone());
-        Some(Indexed::new(self, indices))
     }
 }
 
@@ -226,7 +188,6 @@ impl<'a, C: CursorMut + 'a, L: Layout + 'a> Iterator for OffsetIterMut<'a, C, L>
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        self.started = true;
         let offset = self.offsets.next()?;
         let mut cursor = self.cursor;
         unsafe { cursor.advance(offset) };

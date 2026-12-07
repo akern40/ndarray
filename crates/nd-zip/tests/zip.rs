@@ -60,6 +60,7 @@ fn zip_supports_2_and_3_way_mut_views_bits_lanes_and_split_at() {
         .unwrap()
         .lanes()
         .unwrap()
+        .into_iter()
         .zip(va.axis(1).unwrap().lanes().unwrap())
     {
         Zip::try_from(dst_lane)
@@ -323,12 +324,7 @@ fn zip_supports_indices_and_tile_iter_producers() {
             acc
         })
         .unwrap();
-    let expected: Vec<([usize; 2], i32)> = src
-        .iter()
-        .indexed()
-        .unwrap()
-        .map(|(idx, &v)| (idx, v))
-        .collect();
+    let expected: Vec<([usize; 2], i32)> = src.indexed_iter().map(|(idx, &v)| (idx, v)).collect();
     assert_eq!(indexed_pairs, expected);
 
     let dst = ArrayViewMut::try_from_slice(&mut dst_data, layout, 0).unwrap();
@@ -408,10 +404,9 @@ fn zip_supports_indices_and_tile_iter_producers() {
 }
 
 #[test]
-fn zip_supports_window_tile_producers_dyn_indices_and_rejects_consumed() {
+fn zip_supports_window_tile_producers_and_dyn_indices() {
     use nd_layout::{Indices, ShapeDyn};
     use nd_strided::StridedLayoutDyn;
-    use nd_zip::ZipError;
 
     let src_data: Vec<i32> = (0..16).collect();
     let layout = StridedLayoutN::contiguous(ShapeN::new([4, 4]), Order::RowMajor).unwrap();
@@ -458,20 +453,6 @@ fn zip_supports_window_tile_producers_dyn_indices_and_rejects_consumed() {
         })
         .unwrap();
     assert_eq!(dyn_count, 16);
-
-    let mut started_indices = Indices::new(ShapeN::new([4, 4]));
-    let _ = started_indices.next();
-    assert_eq!(
-        Zip::try_from(started_indices).unwrap_err(),
-        ZipError::ConsumedProducer
-    );
-
-    let mut started_tiles = src.axis(1).unwrap().lanes().unwrap();
-    let _ = started_tiles.next();
-    assert_eq!(
-        Zip::try_from(started_tiles).unwrap_err(),
-        ZipError::ConsumedProducer
-    );
 }
 
 #[hegel::test]

@@ -9,10 +9,10 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
 
-use nd_core::{ArrayView, ArrayViewMut, TileIter, TileIterMut};
+use nd_core::{ArrayView, ArrayViewMut, TileIter, TileIterMut, Tiles, TilesMut};
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
-use nd_layout::{IndexSpace, Indices, Layout, Shape, ShapeN, SplitAt};
+use nd_layout::{IndexSpace, Indices, IndicesIter, Layout, Shape, ShapeN, SplitAt};
 use nd_storage::{Cursor, CursorMut};
 
 const INLINE_CAP: usize = 12;
@@ -24,7 +24,7 @@ pub unsafe trait Producer: Sized {
     type IntoItems: Iterator<Item = Self::Item>;
 
     #[must_use]
-    fn shape(&self) -> Option<&Self::Shape>;
+    fn shape(&self) -> &Self::Shape;
 
     #[must_use]
     fn axis_stride(&self, _axis: usize) -> Option<isize> {
@@ -42,7 +42,7 @@ pub unsafe trait Producer: Sized {
     }
 
     #[must_use]
-    fn into_cursor(self) -> Option<Self::Cursor>;
+    fn into_cursor(self) -> Self::Cursor;
 
     fn into_items(self) -> Self::IntoItems;
 
@@ -131,8 +131,8 @@ where
     type IntoItems = ArrayViewItems<'a, C, L>;
 
     #[inline]
-    fn shape(&self) -> Option<&Self::Shape> {
-        Some(self.layout().shape())
+    fn shape(&self) -> &Self::Shape {
+        self.layout().shape()
     }
 
     #[inline]
@@ -146,8 +146,8 @@ where
     }
 
     #[inline]
-    fn into_cursor(self) -> Option<Self::Cursor> {
-        Some(self.into_parts().0)
+    fn into_cursor(self) -> Self::Cursor {
+        self.into_parts().0
     }
 
     #[inline]
@@ -198,8 +198,8 @@ where
     type IntoItems = ArrayViewMutItems<'a, C, L>;
 
     #[inline]
-    fn shape(&self) -> Option<&Self::Shape> {
-        Some(self.layout().shape())
+    fn shape(&self) -> &Self::Shape {
+        self.layout().shape()
     }
 
     #[inline]
@@ -218,8 +218,8 @@ where
     }
 
     #[inline]
-    fn into_cursor(self) -> Option<Self::Cursor> {
-        Some(self.into_parts().0)
+    fn into_cursor(self) -> Self::Cursor {
+        self.into_parts().0
     }
 
     #[inline]
@@ -262,7 +262,7 @@ where
     }
 }
 
-unsafe impl<'a, C, OuterL, InnerL> Producer for TileIter<'a, C, OuterL, InnerL>
+unsafe impl<'a, C, OuterL, InnerL> Producer for Tiles<'a, C, OuterL, InnerL>
 where
     C: Cursor + 'a,
     OuterL: Layout,
@@ -271,10 +271,10 @@ where
     type Item = ArrayView<'a, C, InnerL>;
     type Shape = <OuterL as IndexSpace>::Shape;
     type Cursor = TileCursor<C, InnerL>;
-    type IntoItems = Self;
+    type IntoItems = TileIter<'a, C, OuterL, InnerL>;
 
     #[inline]
-    fn shape(&self) -> Option<&Self::Shape> {
+    fn shape(&self) -> &Self::Shape {
         Self::shape(self)
     }
 
@@ -289,14 +289,14 @@ where
     }
 
     #[inline]
-    fn into_cursor(self) -> Option<Self::Cursor> {
-        let (cursor, _outer, inner) = self.into_raw_parts()?;
-        Some(TileCursor { cursor, inner })
+    fn into_cursor(self) -> Self::Cursor {
+        let (cursor, _outer, inner) = self.into_raw_parts();
+        TileCursor { cursor, inner }
     }
 
     #[inline]
     fn into_items(self) -> Self::IntoItems {
-        self
+        self.into_iter()
     }
 
     #[inline]
@@ -310,14 +310,14 @@ where
     }
 }
 
-unsafe impl<'a, C, OuterL, InnerL> SplitProducer for TileIter<'a, C, OuterL, InnerL>
+unsafe impl<'a, C, OuterL, InnerL> SplitProducer for Tiles<'a, C, OuterL, InnerL>
 where
     C: Cursor + 'a,
     OuterL: Layout + SplitAt<Part = OuterL>,
     InnerL: Layout + Clone,
 {
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (cursor, outer, inner) = self.into_raw_parts()?;
+        let (cursor, outer, inner) = self.into_raw_parts();
         let (left_outer, right_outer, delta) = outer.split_at(axis, index)?.into_parts();
         let mut right_cursor = cursor;
         unsafe { right_cursor.advance(delta) };
@@ -327,7 +327,7 @@ where
     }
 }
 
-unsafe impl<'a, C, OuterL, InnerL> Producer for TileIterMut<'a, C, OuterL, InnerL>
+unsafe impl<'a, C, OuterL, InnerL> Producer for TilesMut<'a, C, OuterL, InnerL>
 where
     C: CursorMut + 'a,
     OuterL: Layout,
@@ -336,10 +336,10 @@ where
     type Item = ArrayViewMut<'a, C, InnerL>;
     type Shape = <OuterL as IndexSpace>::Shape;
     type Cursor = TileCursor<C, InnerL>;
-    type IntoItems = Self;
+    type IntoItems = TileIterMut<'a, C, OuterL, InnerL>;
 
     #[inline]
-    fn shape(&self) -> Option<&Self::Shape> {
+    fn shape(&self) -> &Self::Shape {
         Self::shape(self)
     }
 
@@ -359,14 +359,14 @@ where
     }
 
     #[inline]
-    fn into_cursor(self) -> Option<Self::Cursor> {
-        let (cursor, _outer, inner) = self.into_raw_parts()?;
-        Some(TileCursor { cursor, inner })
+    fn into_cursor(self) -> Self::Cursor {
+        let (cursor, _outer, inner) = self.into_raw_parts();
+        TileCursor { cursor, inner }
     }
 
     #[inline]
     fn into_items(self) -> Self::IntoItems {
-        self
+        self.into_iter()
     }
 
     #[inline]
@@ -380,7 +380,7 @@ where
     }
 }
 
-unsafe impl<'a, C, OuterL, InnerL> SplitProducer for TileIterMut<'a, C, OuterL, InnerL>
+unsafe impl<'a, C, OuterL, InnerL> SplitProducer for TilesMut<'a, C, OuterL, InnerL>
 where
     C: CursorMut + 'a,
     OuterL: Layout + SplitAt<Part = OuterL>,
@@ -390,7 +390,7 @@ where
         if !self.is_unique() {
             return None;
         }
-        let (cursor, outer, inner) = self.into_raw_parts()?;
+        let (cursor, outer, inner) = self.into_raw_parts();
         let (left_outer, right_outer, delta) = outer.split_at(axis, index)?.into_parts();
         let mut right_cursor = cursor;
         unsafe { right_cursor.advance(delta) };
@@ -404,25 +404,19 @@ unsafe impl<const N: usize> Producer for Indices<ShapeN<N>> {
     type Item = [usize; N];
     type Shape = ShapeN<N>;
     type Cursor = ();
-    type IntoItems = Self;
+    type IntoItems = IndicesIter<ShapeN<N>>;
 
     #[inline]
-    fn shape(&self) -> Option<&Self::Shape> {
-        if self.is_started() {
-            None
-        } else {
-            Some(Self::shape(self))
-        }
+    fn shape(&self) -> &Self::Shape {
+        Self::shape(self)
     }
 
     #[inline]
-    fn into_cursor(self) -> Option<Self::Cursor> {
-        None
-    }
+    fn into_cursor(self) -> Self::Cursor {}
 
     #[inline]
     fn into_items(self) -> Self::IntoItems {
-        self
+        self.into_iter()
     }
 
     #[inline]
@@ -446,25 +440,19 @@ unsafe impl Producer for Indices<ShapeDyn> {
     type Item = Vec<usize>;
     type Shape = ShapeDyn;
     type Cursor = ();
-    type IntoItems = Self;
+    type IntoItems = IndicesIter<ShapeDyn>;
 
     #[inline]
-    fn shape(&self) -> Option<&Self::Shape> {
-        if self.is_started() {
-            None
-        } else {
-            Some(Self::shape(self))
-        }
+    fn shape(&self) -> &Self::Shape {
+        Self::shape(self)
     }
 
     #[inline]
-    fn into_cursor(self) -> Option<Self::Cursor> {
-        None
-    }
+    fn into_cursor(self) -> Self::Cursor {}
 
     #[inline]
     fn into_items(self) -> Self::IntoItems {
-        self
+        self.into_iter()
     }
 
     #[inline]
@@ -488,7 +476,6 @@ unsafe impl SplitProducer for Indices<ShapeDyn> {
 pub enum ZipError {
     ShapeMismatch,
     AliasedMutableProducer,
-    ConsumedProducer,
     UnsupportedRank,
     UnsupportedStrides,
 }
@@ -499,9 +486,6 @@ impl fmt::Display for ZipError {
             Self::ShapeMismatch => f.write_str("zip producer shapes do not match"),
             Self::AliasedMutableProducer => {
                 f.write_str("mutable zip producer does not have unique offsets")
-            }
-            Self::ConsumedProducer => {
-                f.write_str("zip producer has already been partially consumed")
             }
             Self::UnsupportedRank => {
                 f.write_str("zip rank exceeds inline capacity without alloc feature")
@@ -851,11 +835,11 @@ fn shapes_equal<A: Shape, B: Shape>(a: &A, b: &B) -> bool {
     true
 }
 
-fn check_producer<P: Producer>(producer: &P) -> Result<&P::Shape, ZipError> {
+fn check_producer<P: Producer>(producer: &P) -> Result<(), ZipError> {
     if producer.is_mutable() && !producer.is_unique() {
         return Err(ZipError::AliasedMutableProducer);
     }
-    producer.shape().ok_or(ZipError::ConsumedProducer)
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -865,7 +849,7 @@ pub struct Zip<P> {
 
 impl<P0: Producer> Zip<(P0,)> {
     pub fn try_from(p0: P0) -> Result<Self, ZipError> {
-        let _ = check_producer(&p0)?;
+        check_producer(&p0)?;
         Ok(Self { producers: (p0,) })
     }
 }
@@ -893,7 +877,7 @@ macro_rules! impl_zip_arity {
     ($k:expr; $(($P:ident, $p:ident, $c:ident, $l:ident, $r:ident, $i:tt)),+) => {
         impl<$($P: Producer),+> Zip<($($P,)+)> {
             #[must_use]
-            pub fn shape(&self) -> Option<&P0::Shape> {
+            pub fn shape(&self) -> &P0::Shape {
                 self.producers.0.shape()
             }
 
@@ -922,16 +906,14 @@ macro_rules! impl_zip_arity {
                 F: FnMut(B, $($P::Item),+) -> B,
             {
                 let ($($p,)+) = self.producers;
-                let shape = first_ident!($($p),+)
-                    .shape()
-                    .ok_or(ZipError::ConsumedProducer)?;
+                let shape = first_ident!($($p),+).shape();
                 match ZipPlan::<$k>::build(shape, |axis| {
                     Ok([$(
                         $p.axis_stride(axis).ok_or(ZipError::UnsupportedStrides)?
                     ),+])
                 }) {
                     Ok(plan) => {
-                        $(let $c = $p.into_cursor().ok_or(ZipError::ConsumedProducer)?;)+
+                        $(let $c = $p.into_cursor();)+
                         Ok(plan.run(init, |acc, offsets| {
                             $(
                                 let mut $p = $c.clone();
@@ -956,9 +938,8 @@ macro_rules! impl_zip_and {
     ($($P:ident : $p:ident),+ => $Q:ident) => {
         impl<$($P: Producer),+> Zip<($($P,)+)> {
             pub fn try_and<$Q: Producer>(self, next: $Q) -> Result<Zip<($($P,)+ $Q,)>, ZipError> {
-                let next_shape = check_producer(&next)?;
-                let first_shape = self.producers.0.shape().ok_or(ZipError::ConsumedProducer)?;
-                if !shapes_equal(first_shape, next_shape) {
+                check_producer(&next)?;
+                if !shapes_equal(self.producers.0.shape(), next.shape()) {
                     return Err(ZipError::ShapeMismatch);
                 }
                 let ($($p,)+) = self.producers;
@@ -1080,9 +1061,8 @@ mod kani_proofs {
         };
         let (dst_cursor, dst_outer) = dst_view.into_parts();
         let (src_cursor, src_outer) = src_view.into_parts();
-        let dst_tiles =
-            unsafe { nd_core::TileIterMut::from_raw_parts(dst_cursor, dst_outer, inner) };
-        let src_tiles = unsafe { nd_core::TileIter::from_raw_parts(src_cursor, src_outer, inner) };
+        let dst_tiles = unsafe { nd_core::TilesMut::from_raw_parts(dst_cursor, dst_outer, inner) };
+        let src_tiles = unsafe { nd_core::Tiles::from_raw_parts(src_cursor, src_outer, inner) };
         let Ok(zip) = Zip::try_from(dst_tiles).and_then(|z| z.try_and(src_tiles)) else {
             return;
         };

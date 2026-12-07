@@ -30,7 +30,7 @@ pub use axis_values::AxisValuesN;
 #[cfg(feature = "alloc")]
 pub use axis_values_dyn::AxisValuesDyn;
 pub use index_space::IndexSpace;
-pub use indices::Indices;
+pub use indices::{Indices, IndicesIter};
 pub use lane_layout::{LaneLayout, LaneOffsets, LanePlan};
 pub use layout::Layout;
 pub use order::Order;
