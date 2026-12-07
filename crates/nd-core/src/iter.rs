@@ -10,6 +10,20 @@ pub struct OffsetIter<'a, C: Cursor, L: Layout + 'a> {
     offsets: L::Offsets<'a>,
 }
 
+unsafe impl<'a, C: Cursor, L: Layout + 'a> Send for OffsetIter<'a, C, L>
+where
+    C::Elem: Sync,
+    L::Offsets<'a>: Send,
+{
+}
+
+unsafe impl<'a, C: Cursor, L: Layout + 'a> Sync for OffsetIter<'a, C, L>
+where
+    C::Elem: Sync,
+    L::Offsets<'a>: Sync,
+{
+}
+
 impl<'a, C: Cursor, L: Layout + 'a> OffsetIter<'a, C, L> {
     pub(crate) fn new(array: &'a ArrayRef<C, L>) -> Self {
         Self {
