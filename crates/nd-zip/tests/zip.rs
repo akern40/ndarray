@@ -55,7 +55,13 @@ fn zip_supports_2_and_3_way_mut_views_bits_lanes_and_split_at() {
     assert_eq!(out2, [2, 6, 9, 8, 15, 18]);
 
     let mut arr = Array::try_new(OwnedBuf::from(vec![0_i32; 6]), layout, 0).unwrap();
-    for (dst_lane, src_lane) in arr.lanes_mut(1).unwrap().zip(va.lanes(1).unwrap()) {
+    for (dst_lane, src_lane) in arr
+        .axis_mut(1)
+        .unwrap()
+        .lanes()
+        .unwrap()
+        .zip(va.axis(1).unwrap().lanes().unwrap())
+    {
         Zip::try_from(dst_lane)
             .unwrap()
             .try_and(src_lane)

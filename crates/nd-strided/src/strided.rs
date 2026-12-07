@@ -8,10 +8,10 @@ use alloc::vec::Vec;
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
 use nd_layout::{
-    AffineAxis, AffinePlan, AffineTraversal, AxisChunkPlan, AxisChunks, Broadcast, ExactChunks,
-    IndexAxis, IndexSpace, InsertAxis, InvertAxis, LaneLayout, LanePlan, Lanes, Layout, MergeAxes,
-    Order, Ranked, ReorderAxes, ReorderShape, Reshape, ResizeAxis, Shape, ShapeN, SliceAxis,
-    SplitAt, SplitAxis, SplitLayouts, StepAxis, TilePlan, Windows,
+    AffineAxis, AffinePlan, AffineTraversal, AxisChunkPlan, AxisChunks, AxisWindows, Broadcast,
+    ExactChunks, IndexAxis, IndexSpace, InsertAxis, InvertAxis, LaneLayout, LanePlan, Lanes,
+    Layout, MergeAxes, Order, Ranked, ReorderAxes, ReorderShape, Reshape, ResizeAxis, Shape,
+    ShapeN, SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis, TilePlan, Windows,
 };
 
 #[cfg(feature = "alloc")]
@@ -431,6 +431,38 @@ where
             chunk_stride,
             remainder,
         ))
+    }
+}
+
+unsafe impl<Sh, St> AxisWindows for StridedLayout<Sh, St>
+where
+    Self: Layout<Shape = Sh>,
+    Sh: ResizeAxis<Resized = Sh> + Clone,
+    St: Strides<NDim = Sh::NDim> + Clone,
+{
+    type Outer = LaneLayout;
+    type Window = Self;
+
+    #[inline]
+    fn axis_windows_plan(
+        &self,
+        axis: usize,
+        window_size: usize,
+    ) -> Option<TilePlan<Self::Outer, Self::Window>> {
+        if window_size == 0 {
+            return None;
+        }
+        let axis_len = self.shape.axis_len(axis)?;
+        let axis_stride = self.strides.axis_stride(axis)?;
+        if window_size > axis_len {
+            let outer = LaneLayout::try_new(0, 0)?;
+            return Some(TilePlan::new(outer, self.clone()));
+        }
+        let count = axis_len - window_size + 1;
+        let outer = LaneLayout::try_new(count, axis_stride)?;
+        let inner_shape = self.shape.clone().resize_axis(axis, window_size)?;
+        let inner = Self::try_new(inner_shape, self.strides.clone())?;
+        Some(TilePlan::new(outer, inner))
     }
 }
 
@@ -1515,7 +1547,7 @@ impl InvertAxis for StridedLayoutDyn {
     }
 }
 
-impl<const N: usize> StepAxis for StridedLayoutN<N> {
+unsafe impl<const N: usize> StepAxis for StridedLayoutN<N> {
     type Stepped = Self;
 
     fn step_axis(self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)> {
@@ -1537,7 +1569,7 @@ impl<const N: usize> StepAxis for StridedLayoutN<N> {
 }
 
 #[cfg(feature = "alloc")]
-impl StepAxis for StridedLayoutDyn {
+unsafe impl StepAxis for StridedLayoutDyn {
     type Stepped = Self;
 
     fn step_axis(self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)> {
@@ -2782,5 +2814,80 @@ mod proofs {
         assert_eq!(sub.strides().as_array()[0], indexed.strides().as_array()[0]);
         assert_eq!(sub.offset_bounds(), indexed.offset_bounds());
         assert_eq!((idx as isize) * step, expected_off);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn axis_windows_stay_within_bounds_and_preserve_uniqueness() {
+        let d0: usize = kani::any();
+        let d1: usize = kani::any();
+        let s0: isize = kani::any();
+        let s1: isize = kani::any();
+        let axis: usize = kani::any();
+        let win: usize = kani::any();
+        kani::assume((1..=3).contains(&d0) && (1..=3).contains(&d1));
+        kani::assume((-3..=3).contains(&s0) && (-3..=3).contains(&s1));
+        kani::assume(axis < 2 && win <= 4);
+
+        let Some(layout) = StridedLayout::try_new(ShapeN::new([d0, d1]), StridesN::new([s0, s1]))
+        else {
+            return;
+        };
+        let Some(plan) = layout.axis_windows_plan(axis, win) else {
+            return;
+        };
+        if plan.outer().len() == 0 {
+            return;
+        }
+        let (min_off, max_off) = layout.offset_bounds().expect("non-empty bounds");
+        let o: usize = kani::any();
+        let i0: usize = kani::any();
+        let i1: usize = kani::any();
+        kani::assume(o < plan.outer().len());
+        kani::assume(i0 < plan.inner().shape().as_array()[0]);
+        kani::assume(i1 < plan.inner().shape().as_array()[1]);
+        let base = plan.outer().offset(&[o]).expect("outer offset");
+        let rel = plan.inner().offset(&[i0, i1]).expect("inner offset");
+        let total = base.checked_add(rel).expect("no overflow");
+        assert!(total >= min_off && total <= max_off);
+        if layout.is_unique() {
+            assert!(plan.inner().is_unique());
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn step_axis_stays_within_bounds_and_preserves_uniqueness() {
+        let d0: usize = kani::any();
+        let d1: usize = kani::any();
+        let s0: isize = kani::any();
+        let s1: isize = kani::any();
+        let axis: usize = kani::any();
+        let step: isize = kani::any();
+        kani::assume((1..=3).contains(&d0) && (1..=3).contains(&d1));
+        kani::assume((-3..=3).contains(&s0) && (-3..=3).contains(&s1));
+        kani::assume(axis < 2 && (-3..=3).contains(&step));
+
+        let Some(layout) = StridedLayout::try_new(ShapeN::new([d0, d1]), StridesN::new([s0, s1]))
+        else {
+            return;
+        };
+        let Some((stepped, translation)) = layout.step_axis(axis, step) else {
+            return;
+        };
+        let (min_off, max_off) = layout.offset_bounds().expect("non-empty bounds");
+        let [sd0, sd1] = *stepped.shape().as_array();
+        if sd0 == 0 || sd1 == 0 {
+            return;
+        }
+        let i0: usize = kani::any();
+        let i1: usize = kani::any();
+        kani::assume(i0 < sd0 && i1 < sd1);
+        let off = stepped.offset(&[i0, i1]).expect("stepped offset");
+        let total = translation.checked_add(off).expect("no overflow");
+        assert!(total >= min_off && total <= max_off);
+        if layout.is_unique() {
+            assert!(stepped.is_unique());
+        }
     }
 }

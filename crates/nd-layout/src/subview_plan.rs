@@ -155,3 +155,15 @@ pub unsafe trait AxisChunks: Layout + Sized {
     #[must_use]
     fn axis_chunks_plan(&self, axis: usize, chunk_size: usize) -> Option<AxisChunkPlan<Self>>;
 }
+
+pub unsafe trait AxisWindows: Layout + Sized {
+    type Outer: Layout;
+    type Window: Layout;
+
+    #[must_use]
+    fn axis_windows_plan(
+        &self,
+        axis: usize,
+        window_size: usize,
+    ) -> Option<TilePlan<Self::Outer, Self::Window>>;
+}

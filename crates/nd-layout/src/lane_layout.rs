@@ -1,8 +1,8 @@
 use core::iter::FusedIterator;
 
 use crate::{
-    AffineAxis, AffinePlan, AffineTraversal, ConstRank, IndexSpace, Lanes, Layout, Ranked, ShapeN,
-    TilePlan,
+    AffineAxis, AffinePlan, AffineTraversal, AxisWindows, ConstRank, IndexSpace, Lanes, Layout,
+    Ranked, ShapeN, StepAxis, TilePlan,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -242,6 +242,61 @@ unsafe impl Lanes for LaneLayout {
     }
 }
 
+unsafe impl StepAxis for LaneLayout {
+    type Stepped = Self;
+
+    #[inline]
+    fn step_axis(self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)> {
+        if axis != 0 || step == 0 {
+            return None;
+        }
+        let len = self.len();
+        let abs_step = step.unsigned_abs();
+        let new_len = if len == 0 {
+            0
+        } else if abs_step == 1 {
+            len
+        } else {
+            len.div_ceil(abs_step)
+        };
+        if new_len == 0 {
+            return Some((Self::try_new(0, self.stride)?, 0));
+        }
+        let first = if step > 0 { 0 } else { len - 1 };
+        let translation = isize::try_from(first).ok()?.checked_mul(self.stride)?;
+        let new_stride = if new_len <= 1 {
+            self.stride
+        } else {
+            self.stride.checked_mul(step)?
+        };
+        Some((Self::try_new(new_len, new_stride)?, translation))
+    }
+}
+
+unsafe impl AxisWindows for LaneLayout {
+    type Outer = Self;
+    type Window = Self;
+
+    #[inline]
+    fn axis_windows_plan(
+        &self,
+        axis: usize,
+        window_size: usize,
+    ) -> Option<TilePlan<Self::Outer, Self::Window>> {
+        if axis != 0 || window_size == 0 {
+            return None;
+        }
+        let len = self.len();
+        if window_size > len {
+            let outer = Self::try_new(0, 0)?;
+            return Some(TilePlan::new(outer, *self));
+        }
+        let outer = Self::try_new(len - window_size + 1, self.stride)?;
+        let inner = Self::try_new(window_size, self.stride)?;
+        Some(TilePlan::new(outer, inner))
+    }
+}
+
 unsafe impl AffineTraversal for LaneLayout {
     fn unordered_plan(&self) -> Option<AffinePlan> {
         AffinePlan::normalize_unordered([AffineAxis::new(self.len(), self.stride)])
@@ -307,6 +362,60 @@ mod kani_proofs {
                     .and_then(|s| s.checked_mul(inner.stride()))
                     .expect("plan step within bounds");
                 assert!(off_p >= min_off && off_p <= max_off);
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn lane_layout_step_axis_and_axis_windows_stay_within_bounds() {
+        let len: usize = kani::any();
+        let stride: isize = kani::any();
+        kani::assume(len <= 4);
+        kani::assume((-6..=6).contains(&stride));
+
+        let Some(layout) = LaneLayout::try_new(len, stride) else {
+            return;
+        };
+
+        let step: isize = kani::any();
+        kani::assume((-4..=4).contains(&step));
+        if let Some((stepped, translation)) = layout.step_axis(0, step) {
+            if stepped.len() > 0 {
+                let (min_off, max_off) = layout.offset_bounds().expect("non-empty bounds");
+                let i: usize = kani::any();
+                kani::assume(i < stepped.len());
+                let off = stepped.offset(&[i]).expect("in-bounds stepped offset");
+                let total = translation.checked_add(off).expect("no overflow");
+                assert!(total >= min_off && total <= max_off);
+
+                let j: usize = kani::any();
+                kani::assume(j < stepped.len() && i != j);
+                let off_j = stepped.offset(&[j]).expect("in-bounds stepped offset");
+                let total_j = translation.checked_add(off_j).expect("no overflow");
+                if layout.is_unique() {
+                    assert!(stepped.is_unique());
+                    assert_ne!(total, total_j);
+                }
+            }
+        }
+
+        let win: usize = kani::any();
+        kani::assume(win <= 5);
+        if let Some(plan) = layout.axis_windows_plan(0, win) {
+            if plan.outer().len() > 0 {
+                let (min_off, max_off) = layout.offset_bounds().expect("non-empty bounds");
+                let o: usize = kani::any();
+                let w: usize = kani::any();
+                kani::assume(o < plan.outer().len());
+                kani::assume(w < plan.inner().len());
+                let base = plan.outer().offset(&[o]).expect("outer offset");
+                let rel = plan.inner().offset(&[w]).expect("inner offset");
+                let total = base.checked_add(rel).expect("no overflow");
+                assert!(total >= min_off && total <= max_off);
+                if layout.is_unique() {
+                    assert!(plan.inner().is_unique());
+                }
             }
         }
     }

@@ -331,7 +331,7 @@ fn contiguous_lanes_fold_sum(bencher: Bencher<'_, '_>) {
         bencher,
         || &array,
         |array| {
-            let Some(lanes) = array.lanes(1) else {
+            let Some(lanes) = array.axis(1).and_then(nd_core::AxisView::lanes) else {
                 return 0_u64;
             };
             lanes.fold(0_u64, |acc, lane| {
@@ -358,10 +358,10 @@ fn contiguous_axis_iter_fold_sum(bencher: Bencher<'_, '_>) {
         bencher,
         || &array,
         |array| {
-            let Some(rows) = array.axis_iter(0) else {
+            let Some(axis) = array.axis(0) else {
                 return 0_u64;
             };
-            rows.fold(0_u64, |acc, row| {
+            axis.iter().fold(0_u64, |acc, row| {
                 acc.wrapping_add(row.fold(0_u64, |s, &x| s.wrapping_add(x)))
             })
         },
@@ -492,6 +492,103 @@ fn ndarray_contiguous_windows_fold_sum(bencher: Bencher<'_, '_>) {
             view.windows((4, 4)).into_iter().fold(0_u64, |acc, win| {
                 acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
             })
+        },
+    );
+}
+
+#[divan::bench]
+fn contiguous_axis_windows_fold_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        StridesN::new([COLS.cast_signed(), 1]),
+    ) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+
+    bench_with(
+        bencher,
+        || &array,
+        |array| {
+            let Some(windows) = array.axis(0).and_then(|axis| axis.windows(4)) else {
+                return 0_u64;
+            };
+            windows.fold(0_u64, |acc, win| {
+                acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
+            })
+        },
+    );
+}
+
+#[divan::bench]
+fn contiguous_windows_step_fold_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Some(layout) = StridedLayout::try_new(
+        ShapeN::new([ROWS, COLS]),
+        StridesN::new([COLS.cast_signed(), 1]),
+    ) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+
+    bench_with(
+        bencher,
+        || &array,
+        |array| {
+            let Some(windows) = array
+                .windows(&ShapeN::new([4, 4]))
+                .and_then(|w| w.step(&[2, 2]))
+            else {
+                return 0_u64;
+            };
+            windows.fold(0_u64, |acc, win| {
+                acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
+            })
+        },
+    );
+}
+
+#[divan::bench]
+fn ndarray_contiguous_axis_windows_fold_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Ok(view) = ArrayView2::from_shape((ROWS, COLS), &data) else {
+        unreachable!()
+    };
+
+    bench_with(
+        bencher,
+        || view,
+        |view| {
+            view.axis_windows(ndarray::Axis(0), 4)
+                .into_iter()
+                .fold(0_u64, |acc, win| {
+                    acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
+                })
+        },
+    );
+}
+
+#[divan::bench]
+fn ndarray_contiguous_windows_step_fold_sum(bencher: Bencher<'_, '_>) {
+    let data = contiguous_data();
+    let Ok(view) = ArrayView2::from_shape((ROWS, COLS), &data) else {
+        unreachable!()
+    };
+
+    bench_with(
+        bencher,
+        || view,
+        |view| {
+            view.windows_with_stride((4, 4), (2, 2))
+                .into_iter()
+                .fold(0_u64, |acc, win| {
+                    acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
+                })
         },
     );
 }
