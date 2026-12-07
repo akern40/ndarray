@@ -16,6 +16,7 @@ mod rank;
 mod shape;
 #[cfg(feature = "alloc")]
 mod shape_dyn;
+mod subview_plan;
 
 pub use affine_plan::{
     AffineAxis, AffinePlan, AffinePlanOffsets, AffineTraversal, IntoAffinePlanOffsets,
@@ -37,3 +38,4 @@ pub use shape::{
 };
 #[cfg(feature = "alloc")]
 pub use shape_dyn::ShapeDyn;
+pub use subview_plan::{AxisChunkPlan, AxisChunks, ExactChunks, TilePlan, Windows};
