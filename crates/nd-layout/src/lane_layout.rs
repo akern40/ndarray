@@ -203,4 +203,60 @@ unsafe impl AffineTraversal for LaneLayout {
         let outer = AffinePlan::try_from_axes(0, &[AffineAxis::new(1, 1)])?;
         Some(LanePlan::new(outer, *self))
     }
+
+    fn axis_stride(&self, axis: usize) -> Option<isize> {
+        (axis == 0).then_some(self.stride)
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn lane_layout_offsets_stay_within_bounds_and_uniqueness_holds() {
+        let len: usize = kani::any();
+        let stride: isize = kani::any();
+        kani::assume(len <= 4);
+        kani::assume((-8..=8).contains(&stride));
+
+        let Some(layout) = LaneLayout::try_new(len, stride) else {
+            return;
+        };
+
+        let bounds = layout.offset_bounds();
+        if len == 0 {
+            assert!(bounds.is_none());
+            assert!(layout.offsets().next().is_none());
+            return;
+        }
+
+        let (min_off, max_off) = bounds.expect("non-empty lane has bounds");
+        let i: usize = kani::any();
+        kani::assume(i < len);
+        let off = layout.offset(&[i]).expect("in-bounds index has offset");
+        assert!(off >= min_off && off <= max_off);
+
+        let j: usize = kani::any();
+        kani::assume(j < len && i != j);
+        let off_j = layout.offset(&[j]).expect("in-bounds index has offset");
+        if layout.is_unique() {
+            assert_ne!(off, off_j);
+        }
+
+        if let Some(plan) = layout.ordered_plan() {
+            assert_eq!(plan.base_offset(), 0);
+            if let Some(inner) = plan.inner() {
+                assert!(inner.len() <= len);
+                let step: usize = kani::any();
+                kani::assume(step < inner.len());
+                let off_p = isize::try_from(step)
+                    .ok()
+                    .and_then(|s| s.checked_mul(inner.stride()))
+                    .expect("plan step within bounds");
+                assert!(off_p >= min_off && off_p <= max_off);
+            }
+        }
+    }
 }

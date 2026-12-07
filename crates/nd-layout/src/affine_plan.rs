@@ -322,6 +322,10 @@ pub unsafe trait AffineTraversal: Layout {
     fn lane_plan(&self, _axis: usize) -> Option<LanePlan> {
         None
     }
+
+    fn axis_stride(&self, _axis: usize) -> Option<isize> {
+        None
+    }
 }
 
 fn coalesce_axes(axes: &mut PlanAxes) {
@@ -483,6 +487,43 @@ impl Iterator for AffinePlanOffsets<'_> {
 
         Some(offset)
     }
+
+    fn fold<B, F>(mut self, mut init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        if self.done {
+            return init;
+        }
+        let Some(inner) = self.plan.inner() else {
+            return init;
+        };
+        let stride = inner.stride;
+        while let Ok(start_step) = isize::try_from(self.inner_idx) {
+            let Some(mut offset) = start_step
+                .checked_mul(stride)
+                .and_then(|d| self.outer_offset.checked_add(d))
+            else {
+                break;
+            };
+            let rem = inner.len.saturating_sub(self.inner_idx);
+            for i in 0..rem {
+                init = f(init, offset);
+                if i + 1 < rem {
+                    let Some(next) = offset.checked_add(stride) else {
+                        return init;
+                    };
+                    offset = next;
+                }
+            }
+            self.inner_idx = 0;
+            if !self.advance_outer() {
+                self.done = true;
+                break;
+            }
+        }
+        init
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -563,5 +604,42 @@ impl Iterator for IntoAffinePlanOffsets {
         }
 
         Some(offset)
+    }
+
+    fn fold<B, F>(mut self, mut init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        if self.done {
+            return init;
+        }
+        let Some(inner) = self.plan.inner() else {
+            return init;
+        };
+        let stride = inner.stride;
+        while let Ok(start_step) = isize::try_from(self.inner_idx) {
+            let Some(mut offset) = start_step
+                .checked_mul(stride)
+                .and_then(|d| self.outer_offset.checked_add(d))
+            else {
+                break;
+            };
+            let rem = inner.len.saturating_sub(self.inner_idx);
+            for i in 0..rem {
+                init = f(init, offset);
+                if i + 1 < rem {
+                    let Some(next) = offset.checked_add(stride) else {
+                        return init;
+                    };
+                    offset = next;
+                }
+            }
+            self.inner_idx = 0;
+            if !self.advance_outer() {
+                self.done = true;
+                break;
+            }
+        }
+        init
     }
 }
