@@ -427,6 +427,8 @@ fn non_affine_custom_layout_supports_fold_reduce_for_each_map_and_collect() {
         where
             Self: 'a;
 
+        type IntoOffsets = core::array::IntoIter<isize, 4>;
+
         fn offset(&self, index: &Self::Index) -> Option<isize> {
             self.offsets.get(index[0]).copied()
         }
@@ -445,6 +447,10 @@ fn non_affine_custom_layout_supports_fold_reduce_for_each_map_and_collect() {
 
         fn offsets(&self) -> Self::Offsets<'_> {
             self.offsets.iter().copied()
+        }
+
+        fn into_offsets(self) -> Self::IntoOffsets {
+            self.offsets.into_iter()
         }
     }
 

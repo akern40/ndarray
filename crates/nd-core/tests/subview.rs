@@ -115,10 +115,10 @@ fn lanes_and_lanes_mut_work_with_negative_strides_and_reject_aliasing() {
     let mut aliased_view = ArrayViewMut::try_from_slice(&mut aliased_buf, aliased, 0).unwrap();
     assert!(aliased_view.lanes_mut(1).is_none());
 
-    assert_send::<TileIter<'_, PtrCursor<i32>, LaneLayout>>();
-    assert_sync::<TileIter<'_, PtrCursor<i32>, LaneLayout>>();
-    assert_send::<TileIterMut<'_, PtrCursor<i32>, LaneLayout>>();
-    assert_sync::<TileIterMut<'_, PtrCursor<i32>, LaneLayout>>();
+    assert_send::<TileIter<'_, PtrCursor<i32>, StridedLayoutN<1>, LaneLayout>>();
+    assert_sync::<TileIter<'_, PtrCursor<i32>, StridedLayoutN<1>, LaneLayout>>();
+    assert_send::<TileIterMut<'_, PtrCursor<i32>, StridedLayoutN<1>, LaneLayout>>();
+    assert_sync::<TileIterMut<'_, PtrCursor<i32>, StridedLayoutN<1>, LaneLayout>>();
 }
 
 #[hegel::test]
@@ -233,8 +233,8 @@ fn exact_chunks_windows_and_axis_chunks_iter_and_mut() {
     assert_eq!(data[0], 1001);
     assert_eq!(data[15], 2015);
 
-    assert_send::<WindowsMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
-    assert_sync::<WindowsMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
+    assert_send::<WindowsMut<'_, PtrCursor<i32>, StridedLayoutN<2>, StridedLayoutN<2>>>();
+    assert_sync::<WindowsMut<'_, PtrCursor<i32>, StridedLayoutN<2>, StridedLayoutN<2>>>();
     assert_send::<AxisChunksIter<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
     assert_sync::<AxisChunksIter<'_, PtrCursor<i32>, StridedLayoutN<2>>>();
     assert_send::<AxisChunksIterMut<'_, PtrCursor<i32>, StridedLayoutN<2>>>();

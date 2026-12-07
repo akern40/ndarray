@@ -1,42 +1,48 @@
 use core::cmp::Ordering;
 
-use crate::{AffinePlan, Layout};
+use crate::{ConstRank, Layout, Shape};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TilePlan<SubL> {
-    outer: AffinePlan,
-    inner: SubL,
+pub struct TilePlan<OuterL, InnerL> {
+    outer: OuterL,
+    inner: InnerL,
 }
 
-impl<SubL> TilePlan<SubL> {
+impl<OuterL, InnerL> TilePlan<OuterL, InnerL> {
     #[must_use]
-    pub const fn new(outer: AffinePlan, inner: SubL) -> Self {
+    pub const fn new(outer: OuterL, inner: InnerL) -> Self {
         Self { outer, inner }
     }
 
     #[must_use]
-    pub const fn outer(&self) -> &AffinePlan {
+    pub const fn outer(&self) -> &OuterL {
         &self.outer
     }
 
     #[must_use]
-    pub const fn inner(&self) -> &SubL {
+    pub const fn inner(&self) -> &InnerL {
         &self.inner
     }
 
     #[must_use]
-    pub fn into_parts(self) -> (AffinePlan, SubL) {
+    pub fn into_parts(self) -> (OuterL, InnerL) {
         (self.outer, self.inner)
     }
 
     #[must_use]
-    pub fn len(&self) -> Option<usize> {
-        self.outer.len()
+    pub fn len(&self) -> Option<usize>
+    where
+        OuterL: Layout,
+    {
+        self.outer.shape().size()
     }
 
     #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.outer.is_empty()
+    pub fn is_empty(&self) -> bool
+    where
+        OuterL: Layout,
+    {
+        self.outer.shape().size() == Some(0)
     }
 }
 
@@ -115,14 +121,34 @@ impl<SubL> AxisChunkPlan<SubL> {
     }
 }
 
-pub unsafe trait ExactChunks: Layout + Sized {
+pub unsafe trait Lanes: Layout + Sized {
+    type Outer: Layout;
+    type Lane: Layout<NDim = ConstRank<1>>;
+
     #[must_use]
-    fn exact_chunks_plan(&self, chunk_shape: &Self::Shape) -> Option<TilePlan<Self>>;
+    fn lanes_plan(&self, axis: usize) -> Option<TilePlan<Self::Outer, Self::Lane>>;
+}
+
+pub unsafe trait ExactChunks: Layout + Sized {
+    type Outer: Layout;
+    type Chunk: Layout;
+
+    #[must_use]
+    fn exact_chunks_plan(
+        &self,
+        chunk_shape: &Self::Shape,
+    ) -> Option<TilePlan<Self::Outer, Self::Chunk>>;
 }
 
 pub unsafe trait Windows: Layout + Sized {
+    type Outer: Layout;
+    type Window: Layout;
+
     #[must_use]
-    fn windows_plan(&self, window_shape: &Self::Shape) -> Option<TilePlan<Self>>;
+    fn windows_plan(
+        &self,
+        window_shape: &Self::Shape,
+    ) -> Option<TilePlan<Self::Outer, Self::Window>>;
 }
 
 pub unsafe trait AxisChunks: Layout + Sized {

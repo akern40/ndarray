@@ -200,3 +200,101 @@ fn zip_split_at_matches_whole_fold(tc: TestCase) {
     let right_sum = right.fold(0_i32, |acc, &x, &y| acc + x * y).unwrap();
     assert_eq!(left_sum + right_sum, whole);
 }
+
+#[test]
+fn zip_works_with_non_affine_custom_layout() {
+    use nd_layout::{ConstRank, IndexSpace, Layout, Ranked};
+
+    #[derive(Clone, Copy, Debug)]
+    struct GatherLayout {
+        shape: ShapeN<1>,
+        offsets: [isize; 4],
+    }
+
+    impl Ranked for GatherLayout {
+        type NDim = ConstRank<1>;
+
+        fn ndim(&self) -> usize {
+            1
+        }
+    }
+
+    impl IndexSpace for GatherLayout {
+        type Shape = ShapeN<1>;
+        type Index = [usize; 1];
+
+        fn shape(&self) -> &Self::Shape {
+            &self.shape
+        }
+
+        fn contains(&self, index: &Self::Index) -> bool {
+            self.shape.contains(index)
+        }
+    }
+
+    unsafe impl Layout for GatherLayout {
+        type Offsets<'a>
+            = core::iter::Copied<core::slice::Iter<'a, isize>>
+        where
+            Self: 'a;
+
+        type IntoOffsets = core::array::IntoIter<isize, 4>;
+
+        fn offset(&self, index: &Self::Index) -> Option<isize> {
+            self.offsets.get(index[0]).copied()
+        }
+
+        fn offset_unchecked(&self, index: &Self::Index) -> isize {
+            self.offsets[index[0]]
+        }
+
+        fn offset_bounds(&self) -> Option<(isize, isize)> {
+            Some((0, 5))
+        }
+
+        fn is_unique(&self) -> bool {
+            true
+        }
+
+        fn offsets(&self) -> Self::Offsets<'_> {
+            self.offsets.iter().copied()
+        }
+
+        fn into_offsets(self) -> Self::IntoOffsets {
+            self.offsets.into_iter()
+        }
+    }
+
+    let src_data = [10_i32, 20, 30, 40, 50, 60];
+    let gather = GatherLayout {
+        shape: ShapeN::new([4]),
+        offsets: [5, 0, 3, 1],
+    };
+    let mut dst_data = [0_i32; 4];
+    let dst_layout = StridedLayoutN::contiguous(ShapeN::new([4]), Order::RowMajor).unwrap();
+
+    let src_view = ArrayView::try_from_slice(&src_data, gather, 0).unwrap();
+    let dst_view = ArrayViewMut::try_from_slice(&mut dst_data, dst_layout, 0).unwrap();
+
+    Zip::try_from(dst_view)
+        .unwrap()
+        .try_and(src_view)
+        .unwrap()
+        .for_each(|dst, &src| *dst = src * 2)
+        .unwrap();
+    assert_eq!(dst_data, [120, 20, 80, 40]);
+
+    let gather_b = GatherLayout {
+        shape: ShapeN::new([4]),
+        offsets: [1, 2, 4, 0],
+    };
+    let va = ArrayView::try_from_slice(&src_data, gather, 0).unwrap();
+    let vb = ArrayView::try_from_slice(&src_data, gather_b, 0).unwrap();
+    let dot = Zip::try_from(va)
+        .unwrap()
+        .try_and(vb)
+        .unwrap()
+        .fold(0_i32, |acc, &x, &y| acc + x * y)
+        .unwrap();
+    assert_eq!(dot, 60 * 20 + 10 * 30 + 40 * 50 + 20 * 10);
+}

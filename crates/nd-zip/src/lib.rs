@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use nd_core::{ArrayView, ArrayViewMut};
-use nd_layout::{AffineTraversal, IndexSpace, Shape, SplitAt};
+use nd_layout::{IndexSpace, Layout, Shape, SplitAt};
 use nd_storage::{Cursor, CursorMut};
 
 const INLINE_CAP: usize = 12;
@@ -18,12 +18,15 @@ pub unsafe trait Producer: Sized {
     type Item;
     type Shape: Shape;
     type Cursor: Copy;
+    type IntoOffsets: Iterator<Item = isize>;
 
     #[must_use]
     fn shape(&self) -> &Self::Shape;
 
     #[must_use]
-    fn axis_stride(&self, axis: usize) -> Option<isize>;
+    fn axis_stride(&self, _axis: usize) -> Option<isize> {
+        None
+    }
 
     #[must_use]
     fn is_mutable(&self) -> bool {
@@ -38,6 +41,8 @@ pub unsafe trait Producer: Sized {
     #[must_use]
     fn into_cursor(self) -> Self::Cursor;
 
+    fn into_cursor_and_offsets(self) -> (Self::Cursor, Self::IntoOffsets);
+
     unsafe fn advance_cursor(cursor: &mut Self::Cursor, offset: isize);
 
     unsafe fn read_cursor(cursor: Self::Cursor) -> Self::Item;
@@ -51,11 +56,12 @@ pub unsafe trait SplitProducer: Producer {
 unsafe impl<'a, C, L> Producer for ArrayView<'a, C, L>
 where
     C: Cursor + 'a,
-    L: AffineTraversal,
+    L: Layout,
 {
     type Item = C::Item<'a>;
     type Shape = <L as IndexSpace>::Shape;
     type Cursor = C;
+    type IntoOffsets = L::IntoOffsets;
 
     fn shape(&self) -> &Self::Shape {
         self.layout().shape()
@@ -73,6 +79,11 @@ where
         self.into_parts().0
     }
 
+    fn into_cursor_and_offsets(self) -> (Self::Cursor, Self::IntoOffsets) {
+        let (cursor, layout) = self.into_parts();
+        (cursor, layout.into_offsets())
+    }
+
     unsafe fn advance_cursor(cursor: &mut Self::Cursor, offset: isize) {
         unsafe { cursor.advance(offset) };
     }
@@ -85,7 +96,7 @@ where
 unsafe impl<'a, C, L> SplitProducer for ArrayView<'a, C, L>
 where
     C: Cursor + 'a,
-    L: AffineTraversal + SplitAt<Part = L>,
+    L: Layout + SplitAt<Part = L>,
 {
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
         let (cursor, layout) = self.into_parts();
@@ -101,11 +112,12 @@ where
 unsafe impl<'a, C, L> Producer for ArrayViewMut<'a, C, L>
 where
     C: CursorMut + 'a,
-    L: AffineTraversal,
+    L: Layout,
 {
     type Item = C::ItemMut<'a>;
     type Shape = <L as IndexSpace>::Shape;
     type Cursor = C;
+    type IntoOffsets = L::IntoOffsets;
 
     fn shape(&self) -> &Self::Shape {
         self.layout().shape()
@@ -127,6 +139,11 @@ where
         self.into_parts().0
     }
 
+    fn into_cursor_and_offsets(self) -> (Self::Cursor, Self::IntoOffsets) {
+        let (cursor, layout) = self.into_parts();
+        (cursor, layout.into_offsets())
+    }
+
     unsafe fn advance_cursor(cursor: &mut Self::Cursor, offset: isize) {
         unsafe { cursor.advance(offset) };
     }
@@ -139,7 +156,7 @@ where
 unsafe impl<'a, C, L> SplitProducer for ArrayViewMut<'a, C, L>
 where
     C: CursorMut + 'a,
-    L: AffineTraversal + SplitAt<Part = L>,
+    L: Layout + SplitAt<Part = L>,
 {
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
         if !self.layout().is_unique() {
@@ -547,21 +564,38 @@ macro_rules! impl_zip_arity {
                 F: FnMut(B, $($P::Item),+) -> B,
             {
                 let ($($p,)+) = self.producers;
-                let plan = ZipPlan::<$k>::build(first_ident!($($p),+).shape(), |axis| {
+                match ZipPlan::<$k>::build(first_ident!($($p),+).shape(), |axis| {
                     Ok([$(
                         $p.axis_stride(axis).ok_or(ZipError::UnsupportedStrides)?
                     ),+])
-                })?;
-                $(let $c = $p.into_cursor();)+
-                Ok(plan.run(init, |acc, offsets| {
-                    $(
-                        let mut $p = $c;
-                        let offset = offsets.get($i).copied().unwrap_or(0);
-                        unsafe { $P::advance_cursor(&mut $p, offset) };
-                        let $p = unsafe { $P::read_cursor($p) };
-                    )+
-                    f(acc, $($p),+)
-                }))
+                }) {
+                    Ok(plan) => {
+                        $(let $c = $p.into_cursor();)+
+                        Ok(plan.run(init, |acc, offsets| {
+                            $(
+                                let mut $p = $c;
+                                let offset = offsets.get($i).copied().unwrap_or(0);
+                                unsafe { $P::advance_cursor(&mut $p, offset) };
+                                let $p = unsafe { $P::read_cursor($p) };
+                            )+
+                            f(acc, $($p),+)
+                        }))
+                    }
+                    Err(ZipError::UnsupportedStrides | ZipError::UnsupportedRank) => {
+                        $(let ($c, mut $r) = $p.into_cursor_and_offsets();)+
+                        let mut acc = init;
+                        while let ($(Some($p),)+) = ($($r.next(),)+) {
+                            $(
+                                let mut $l = $c;
+                                unsafe { $P::advance_cursor(&mut $l, $p) };
+                                let $p = unsafe { $P::read_cursor($l) };
+                            )+
+                            acc = f(acc, $($p),+);
+                        }
+                        Ok(acc)
+                    }
+                    Err(err) => Err(err),
+                }
             }
         }
     };

@@ -9,9 +9,9 @@ use alloc::vec::Vec;
 use nd_layout::ShapeDyn;
 use nd_layout::{
     AffineAxis, AffinePlan, AffineTraversal, AxisChunkPlan, AxisChunks, Broadcast, ExactChunks,
-    IndexAxis, IndexSpace, InsertAxis, InvertAxis, LaneLayout, LanePlan, Layout, MergeAxes, Order,
-    Ranked, ReorderAxes, ReorderShape, Reshape, ResizeAxis, Shape, ShapeN, SliceAxis, SplitAt,
-    SplitAxis, SplitLayouts, StepAxis, TilePlan, Windows,
+    IndexAxis, IndexSpace, InsertAxis, InvertAxis, LaneLayout, LanePlan, Lanes, Layout, MergeAxes,
+    Order, Ranked, ReorderAxes, ReorderShape, Reshape, ResizeAxis, Shape, ShapeN, SliceAxis,
+    SplitAt, SplitAxis, SplitLayouts, StepAxis, TilePlan, Windows,
 };
 
 #[cfg(feature = "alloc")]
@@ -209,67 +209,133 @@ where
     }
 }
 
-unsafe impl<Sh, St> ExactChunks for StridedLayout<Sh, St>
-where
-    Self: Layout<Shape = Sh>,
-    Sh: Shape + Clone,
-    St: Strides<NDim = Sh::NDim> + Clone,
-{
-    fn exact_chunks_plan(&self, chunk_shape: &Self::Shape) -> Option<TilePlan<Self>> {
-        if self.shape.ndim() != chunk_shape.ndim() {
-            return None;
-        }
+unsafe impl<const N: usize> ExactChunks for StridedLayoutN<N> {
+    type Outer = Self;
+    type Chunk = Self;
+
+    fn exact_chunks_plan(&self, chunk_shape: &Self::Shape) -> Option<TilePlan<Self, Self>> {
+        let mut outer_shape = [0_usize; N];
+        let mut outer_strides = [0_isize; N];
         let mut any_empty = false;
-        for (dim, chunk_dim) in self.shape.iter_lens().zip(chunk_shape.iter_lens()) {
+        for ((((&dim, &chunk_dim), &stride), out_dim), out_stride) in self
+            .shape
+            .as_array()
+            .iter()
+            .zip(chunk_shape.as_array().iter())
+            .zip(self.strides.as_array().iter())
+            .zip(outer_shape.iter_mut())
+            .zip(outer_strides.iter_mut())
+        {
             if chunk_dim == 0 {
                 return None;
             }
-            if dim < chunk_dim {
+            let count = dim / chunk_dim;
+            if count == 0 {
                 any_empty = true;
             }
+            *out_dim = count;
+            if count > 1 {
+                let chunk_step = isize::try_from(chunk_dim).ok()?;
+                *out_stride = chunk_step.checked_mul(stride)?;
+            }
         }
-        if any_empty {
-            return Some(TilePlan::new(AffinePlan::empty(), self.clone()));
-        }
-
-        let inner = Self::try_new(chunk_shape.clone(), self.strides.clone())?;
-        let mut outer_axes_ok = true;
-        let outer = AffinePlan::normalize_ordered(
-            self.shape
-                .iter_lens()
-                .zip(chunk_shape.iter_lens())
-                .zip(self.strides.iter_strides())
-                .map(|((dim, chunk_dim), stride)| {
-                    let count = dim / chunk_dim;
-                    if count <= 1 {
-                        AffineAxis::new(count, 0)
-                    } else if let Ok(chunk_step) = isize::try_from(chunk_dim)
-                        && let Some(outer_stride) = chunk_step.checked_mul(stride)
-                    {
-                        AffineAxis::new(count, outer_stride)
-                    } else {
-                        outer_axes_ok = false;
-                        AffineAxis::new(0, 0)
-                    }
-                }),
-        )?;
-        if !outer_axes_ok {
-            return None;
-        }
+        let outer = Self::try_new(ShapeN::new(outer_shape), StridesN::new(outer_strides))?;
+        let inner = if any_empty {
+            *self
+        } else {
+            Self::try_new(*chunk_shape, self.strides)?
+        };
         Some(TilePlan::new(outer, inner))
     }
 }
 
-unsafe impl<Sh, St> Windows for StridedLayout<Sh, St>
-where
-    Self: Layout<Shape = Sh>,
-    Sh: Shape + Clone,
-    St: Strides<NDim = Sh::NDim> + Clone,
-{
-    fn windows_plan(&self, window_shape: &Self::Shape) -> Option<TilePlan<Self>> {
+#[cfg(feature = "alloc")]
+unsafe impl ExactChunks for StridedLayoutDyn {
+    type Outer = Self;
+    type Chunk = Self;
+
+    fn exact_chunks_plan(&self, chunk_shape: &Self::Shape) -> Option<TilePlan<Self, Self>> {
+        if self.shape.ndim() != chunk_shape.ndim() {
+            return None;
+        }
+        let mut outer_shape = Vec::with_capacity(self.shape.ndim());
+        let mut outer_strides = Vec::with_capacity(self.shape.ndim());
+        let mut any_empty = false;
+        for ((dim, chunk_dim), stride) in self
+            .shape
+            .iter_lens()
+            .zip(chunk_shape.iter_lens())
+            .zip(self.strides.iter_strides())
+        {
+            if chunk_dim == 0 {
+                return None;
+            }
+            let count = dim / chunk_dim;
+            if count == 0 {
+                any_empty = true;
+            }
+            outer_shape.push(count);
+            if count > 1 {
+                let chunk_step = isize::try_from(chunk_dim).ok()?;
+                outer_strides.push(chunk_step.checked_mul(stride)?);
+            } else {
+                outer_strides.push(0);
+            }
+        }
+        let outer = Self::try_new(ShapeDyn::from(outer_shape), StridesDyn::from(outer_strides))?;
+        let inner = if any_empty {
+            self.clone()
+        } else {
+            Self::try_new(chunk_shape.clone(), self.strides.clone())?
+        };
+        Some(TilePlan::new(outer, inner))
+    }
+}
+
+unsafe impl<const N: usize> Windows for StridedLayoutN<N> {
+    type Outer = Self;
+    type Window = Self;
+
+    fn windows_plan(&self, window_shape: &Self::Shape) -> Option<TilePlan<Self, Self>> {
+        let mut outer_shape = [0_usize; N];
+        let mut any_empty = false;
+        for ((&dim, &win_dim), out_dim) in self
+            .shape
+            .as_array()
+            .iter()
+            .zip(window_shape.as_array().iter())
+            .zip(outer_shape.iter_mut())
+        {
+            if win_dim == 0 {
+                return None;
+            }
+            if win_dim > dim {
+                any_empty = true;
+                *out_dim = 0;
+            } else {
+                *out_dim = dim - win_dim + 1;
+            }
+        }
+        let outer = Self::try_new(ShapeN::new(outer_shape), self.strides)?;
+        let inner = if any_empty {
+            *self
+        } else {
+            Self::try_new(*window_shape, self.strides)?
+        };
+        Some(TilePlan::new(outer, inner))
+    }
+}
+
+#[cfg(feature = "alloc")]
+unsafe impl Windows for StridedLayoutDyn {
+    type Outer = Self;
+    type Window = Self;
+
+    fn windows_plan(&self, window_shape: &Self::Shape) -> Option<TilePlan<Self, Self>> {
         if self.shape.ndim() != window_shape.ndim() {
             return None;
         }
+        let mut outer_shape = Vec::with_capacity(self.shape.ndim());
         let mut any_empty = false;
         for (dim, win_dim) in self.shape.iter_lens().zip(window_shape.iter_lens()) {
             if win_dim == 0 {
@@ -277,20 +343,17 @@ where
             }
             if win_dim > dim {
                 any_empty = true;
+                outer_shape.push(0);
+            } else {
+                outer_shape.push(dim - win_dim + 1);
             }
         }
-        if any_empty {
-            return Some(TilePlan::new(AffinePlan::empty(), self.clone()));
-        }
-
-        let inner = Self::try_new(window_shape.clone(), self.strides.clone())?;
-        let outer = AffinePlan::normalize_ordered(
-            self.shape
-                .iter_lens()
-                .zip(window_shape.iter_lens())
-                .zip(self.strides.iter_strides())
-                .map(|((dim, win_dim), stride)| AffineAxis::new(dim - win_dim + 1, stride)),
-        )?;
+        let outer = Self::try_new(ShapeDyn::from(outer_shape), self.strides.clone())?;
+        let inner = if any_empty {
+            self.clone()
+        } else {
+            Self::try_new(window_shape.clone(), self.strides.clone())?
+        };
         Some(TilePlan::new(outer, inner))
     }
 }
@@ -566,6 +629,69 @@ impl Iterator for StridedOffsetsDyn<'_> {
             return init;
         };
         fold_strided_offsets(self.shape, self.strides, &mut index, self.offset, init, f)
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[derive(Debug, Clone)]
+pub struct IntoStridedOffsetsDyn {
+    shape: ShapeDyn,
+    strides: StridesDyn,
+    index: Option<Vec<usize>>,
+    offset: isize,
+}
+
+#[cfg(feature = "alloc")]
+impl IntoStridedOffsetsDyn {
+    fn new(layout: StridedLayoutDyn) -> Self {
+        let index = layout
+            .shape
+            .as_slice()
+            .iter()
+            .all(|len| *len > 0)
+            .then(|| vec![0_usize; layout.shape.as_slice().len()]);
+        Self {
+            shape: layout.shape,
+            strides: layout.strides,
+            index,
+            offset: 0,
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl Iterator for IntoStridedOffsetsDyn {
+    type Item = isize;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let index = self.index.as_mut()?;
+        let current = self.offset;
+        if !advance_offsets(
+            self.shape.as_slice(),
+            self.strides.as_slice(),
+            index,
+            &mut self.offset,
+        ) {
+            self.index = None;
+        }
+        Some(current)
+    }
+
+    fn fold<Acc, G>(self, init: Acc, f: G) -> Acc
+    where
+        G: FnMut(Acc, Self::Item) -> Acc,
+    {
+        let Some(mut index) = self.index else {
+            return init;
+        };
+        fold_strided_offsets(
+            self.shape.as_slice(),
+            self.strides.as_slice(),
+            &mut index,
+            self.offset,
+            init,
+            f,
+        )
     }
 }
 
@@ -943,6 +1069,8 @@ unsafe impl<const N: usize> Layout for StridedLayoutN<N> {
     where
         Self: 'a;
 
+    type IntoOffsets = StridedOffsets<N>;
+
     fn offset(&self, index: &Self::Index) -> Option<isize> {
         checked_offset_in_bounds(self.shape.as_slice(), self.strides.as_slice(), index)
     }
@@ -970,6 +1098,10 @@ unsafe impl<const N: usize> Layout for StridedLayoutN<N> {
 
     fn offsets(&self) -> Self::Offsets<'_> {
         StridedOffsets::new(self)
+    }
+
+    fn into_offsets(self) -> Self::IntoOffsets {
+        StridedOffsets::new(&self)
     }
 
     #[inline]
@@ -1008,6 +1140,8 @@ unsafe impl Layout for StridedLayoutDyn {
     where
         Self: 'a;
 
+    type IntoOffsets = IntoStridedOffsetsDyn;
+
     fn offset(&self, index: &Self::Index) -> Option<isize> {
         checked_offset_in_bounds(self.shape.as_slice(), self.strides.as_slice(), index)
     }
@@ -1035,6 +1169,10 @@ unsafe impl Layout for StridedLayoutDyn {
 
     fn offsets(&self) -> Self::Offsets<'_> {
         StridedOffsetsDyn::new(self)
+    }
+
+    fn into_offsets(self) -> Self::IntoOffsets {
+        IntoStridedOffsetsDyn::new(self)
     }
 
     #[inline]
@@ -1869,9 +2007,56 @@ impl<const N: usize> StridedLayoutN<N> {
     }
 }
 
+fn remove_axis_fixed<const N: usize, const M: usize>(
+    shape: &[usize; N],
+    strides: &[isize; N],
+    axis: usize,
+) -> Option<([usize; M], [isize; M])> {
+    if axis >= N || M + 1 != N {
+        return None;
+    }
+    let mut out_shape = [0_usize; M];
+    let mut out_strides = [0_isize; M];
+    let mut dst = 0_usize;
+    for (src, (&dim, &stride)) in shape.iter().zip(strides.iter()).enumerate() {
+        if src != axis {
+            if let Some(slot) = out_shape.get_mut(dst) {
+                *slot = dim;
+            }
+            if let Some(slot) = out_strides.get_mut(dst) {
+                *slot = stride;
+            }
+            dst += 1;
+        }
+    }
+    Some((out_shape, out_strides))
+}
+
 macro_rules! impl_rank_step {
     ($(($higher:literal, $lower:literal)),* $(,)?) => {
         $(
+            unsafe impl Lanes for StridedLayoutN<$higher> {
+                type Outer = StridedLayoutN<$lower>;
+                type Lane = LaneLayout;
+
+                fn lanes_plan(&self, axis: usize) -> Option<TilePlan<Self::Outer, Self::Lane>> {
+                    let len = self.shape.axis_len(axis)?;
+                    let stride = self.strides.axis_stride(axis)?;
+                    let lane = LaneLayout::try_new(len, stride)?;
+                    let (outer_shape, outer_strides) =
+                        remove_axis_fixed::<$higher, $lower>(
+                            self.shape.as_array(),
+                            self.strides.as_array(),
+                            axis,
+                        )?;
+                    let outer = StridedLayoutN::<$lower>::try_new(
+                        ShapeN::new(outer_shape),
+                        StridesN::new(outer_strides),
+                    )?;
+                    Some(TilePlan::new(outer, lane))
+                }
+            }
+
             unsafe impl IndexAxis for StridedLayoutN<$higher> {
                 type Indexed = StridedLayoutN<$lower>;
 
@@ -1932,6 +2117,24 @@ impl StridedLayoutDyn {
             strides: StridesN::new(strides),
             offset_bounds: self.offset_bounds,
         })
+    }
+}
+
+#[cfg(feature = "alloc")]
+unsafe impl Lanes for StridedLayoutDyn {
+    type Outer = Self;
+    type Lane = LaneLayout;
+
+    fn lanes_plan(&self, axis: usize) -> Option<TilePlan<Self::Outer, Self::Lane>> {
+        let len = self.shape.axis_len(axis)?;
+        let stride = self.strides.axis_stride(axis)?;
+        let lane = LaneLayout::try_new(len, stride)?;
+        let mut shape = Vec::from(self.shape.as_slice());
+        let mut strides = Vec::from(self.strides.as_slice());
+        shape.remove(axis);
+        strides.remove(axis);
+        let outer = Self::try_new(ShapeDyn::from(shape), StridesDyn::from(strides))?;
+        Some(TilePlan::new(outer, lane))
     }
 }
 
@@ -2323,6 +2526,7 @@ mod proofs {
         let Some(plan) = layout.exact_chunks_plan(&ShapeN::new([c0, c1])) else {
             return;
         };
+        let outer = *plan.outer();
         let inner = *plan.inner();
         if layout.is_unique() {
             assert!(inner.is_unique());
@@ -2335,10 +2539,47 @@ mod proofs {
             let i0: usize = kani::any();
             let i1: usize = kani::any();
             kani::assume(b0 < n0 && b1 < n1 && i0 < c0 && i1 < c1);
-            let base = (b0 * c0) as isize * s0 + (b1 * c1) as isize * s1;
+            let base = outer.offset(&[b0, b1]).expect("valid outer chunk index");
             let elem = base + inner.offset(&[i0, i1]).expect("valid inner index");
             assert!(elem >= min_off && elem <= max_off);
         }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn lanes_plan_stays_within_bounds_and_preserves_uniqueness() {
+        let d0: usize = kani::any();
+        let d1: usize = kani::any();
+        let s0: isize = kani::any();
+        let s1: isize = kani::any();
+        let axis: usize = kani::any();
+        kani::assume((1..=3).contains(&d0) && (1..=3).contains(&d1));
+        kani::assume((-3..=3).contains(&s0) && (-3..=3).contains(&s1));
+        kani::assume(axis < 2);
+
+        let Some(layout) = StridedLayout::try_new(ShapeN::new([d0, d1]), StridesN::new([s0, s1]))
+        else {
+            return;
+        };
+        let Some((min_off, max_off)) = layout.offset_bounds() else {
+            return;
+        };
+        let Some(plan) = layout.lanes_plan(axis) else {
+            return;
+        };
+        let outer = *plan.outer();
+        let lane = *plan.inner();
+        if layout.is_unique() {
+            assert!(outer.is_unique());
+            assert!(lane.is_unique());
+        }
+        let outer_len = outer.shape().as_array()[0];
+        let o: usize = kani::any();
+        let i: usize = kani::any();
+        kani::assume(o < outer_len && i < lane.len());
+        let base = outer.offset(&[o]).expect("valid outer lane index");
+        let elem = base + lane.offset(&[i]).expect("valid lane index");
+        assert!(elem >= min_off && elem <= max_off);
     }
 
     #[kani::proof]
@@ -2364,6 +2605,7 @@ mod proofs {
         let Some(plan) = layout.windows_plan(&ShapeN::new([w0, w1])) else {
             return;
         };
+        let outer = *plan.outer();
         let inner = *plan.inner();
         if layout.is_unique() {
             assert!(inner.is_unique());
@@ -2374,7 +2616,7 @@ mod proofs {
             let i0: usize = kani::any();
             let i1: usize = kani::any();
             kani::assume(b0 <= d0 - w0 && b1 <= d1 - w1 && i0 < w0 && i1 < w1);
-            let base = (b0 as isize) * s0 + (b1 as isize) * s1;
+            let base = outer.offset(&[b0, b1]).expect("valid outer window index");
             let elem = base + inner.offset(&[i0, i1]).expect("valid window index");
             assert!(elem >= min_off && elem <= max_off);
         }
