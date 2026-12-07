@@ -1,6 +1,6 @@
 use divan::Bencher;
 use nd_bits::BitSlice;
-use nd_core::ArrayBase;
+use nd_core::ArrayView;
 use nd_layout::{Order, ShapeN};
 use nd_strided::StridedLayoutN;
 
@@ -34,7 +34,7 @@ fn bit_slice_contiguous_reduce_ones(bencher: Bencher<'_, '_>) {
     let Some(layout) = StridedLayoutN::contiguous(ShapeN::new([bit_len]), Order::RowMajor) else {
         unreachable!();
     };
-    let Some(array) = ArrayBase::try_compose(bits, layout, 0) else {
+    let Some(array) = ArrayView::try_new(&bits, layout, 0) else {
         unreachable!();
     };
 

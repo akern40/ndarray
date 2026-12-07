@@ -299,7 +299,7 @@ impl AffinePlan {
     }
 }
 
-pub trait AffineTraversal: Layout {
+pub unsafe trait AffineTraversal: Layout {
     fn unordered_plan(&self) -> Option<AffinePlan>;
     fn ordered_plan(&self) -> Option<AffinePlan>;
 }

@@ -391,6 +391,7 @@ dependencies = [
  "codspeed-divan-compat",
  "hegeltest",
  "nd-layout",
+ "nd-owned",
  "nd-storage",
  "nd-strided",
  "ndarray",

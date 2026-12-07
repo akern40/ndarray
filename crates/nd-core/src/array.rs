@@ -1,106 +1,157 @@
 use core::borrow::Borrow;
+use core::fmt;
+use core::marker::PhantomData;
 use core::mem::size_of;
+use core::ops::{Deref, DerefMut};
+use core::ptr;
 
 use nd_layout::{AffineTraversal, IndexSpace, Layout, Ranked, Shape};
-use nd_storage::{Cursor, CursorStorage, MutAccess, Storage};
+use nd_storage::{Cursor, CursorMut, CursorStorage, CursorStorageMut, PtrCursor, StableStorage};
 
-use crate::traversal::{
-    collect_mapped_array, fold_fallback, fold_validated, for_each_validated, validate_plan,
-};
+use crate::traversal::{collect_mapped_array, fold_fallback, fold_plan, for_each_plan};
 use crate::{FromArray, Map, OffsetIter};
 
-#[derive(Debug, Clone, Copy)]
-pub struct ArrayBase<S: Storage, L: Layout> {
-    storage: S,
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ArrayParts<C: Cursor, L: Layout, Tail: ?Sized> {
+    cursor: C,
     layout: L,
-    zero_position: usize,
+    _dst: Tail,
 }
 
-impl<S: Storage, L: Layout> ArrayBase<S, L> {
-    #[must_use]
-    pub fn try_compose(storage: S, layout: L, zero_position: usize) -> Option<Self> {
-        validate_storage_layout(&storage, &layout, zero_position)?;
-        Some(Self {
-            storage,
+type ArrayPartsSized<C, L> = ArrayParts<C, L, [(); 0]>;
+type ArrayPartsUnsized<C, L> = ArrayParts<C, L, [()]>;
+
+impl<C: Cursor, L: Layout> ArrayPartsSized<C, L> {
+    #[inline]
+    const fn new(cursor: C, layout: L) -> Self {
+        Self {
+            cursor,
             layout,
-            zero_position,
-        })
+            _dst: [],
+        }
     }
 
-    #[must_use]
-    pub const fn storage(&self) -> &S {
-        &self.storage
+    #[inline]
+    const fn as_array_ref(&self) -> &ArrayRef<C, L> {
+        let unsized_ref: &ArrayPartsUnsized<C, L> = self;
+        let ptr = ptr::from_ref(unsized_ref) as *const ArrayRef<C, L>;
+        unsafe { &*ptr }
     }
 
-    #[must_use]
-    pub const fn storage_mut(&mut self) -> &mut S {
-        &mut self.storage
+    #[inline]
+    const fn as_array_ref_mut(&mut self) -> &mut ArrayRef<C, L> {
+        let unsized_ref: &mut ArrayPartsUnsized<C, L> = self;
+        let ptr = ptr::from_mut(unsized_ref) as *mut ArrayRef<C, L>;
+        unsafe { &mut *ptr }
     }
+}
 
+impl<C: Cursor + fmt::Debug, L: Layout + fmt::Debug> fmt::Debug for ArrayPartsSized<C, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ArrayParts")
+            .field("cursor", &self.cursor)
+            .field("layout", &self.layout)
+            .finish()
+    }
+}
+
+#[repr(transparent)]
+pub struct ArrayRef<C: Cursor, L: Layout>(ArrayPartsUnsized<C, L>);
+
+impl<C: Cursor + fmt::Debug, L: Layout + fmt::Debug> fmt::Debug for ArrayRef<C, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ArrayRef")
+            .field("cursor", &self.0.cursor)
+            .field("layout", &self.0.layout)
+            .finish()
+    }
+}
+
+impl<C: Cursor, L: Layout> ArrayRef<C, L> {
+    #[inline]
     #[must_use]
     pub const fn layout(&self) -> &L {
-        &self.layout
+        &self.0.layout
     }
 
+    #[inline]
     #[must_use]
-    pub const fn zero_position(&self) -> usize {
-        self.zero_position
+    pub const fn cursor(&self) -> C {
+        self.0.cursor
     }
 
+    #[inline]
     #[must_use]
-    pub fn into_parts(self) -> (S, L, usize) {
-        (self.storage, self.layout, self.zero_position)
-    }
-}
-
-impl<S: CursorStorage, L: Layout> ArrayBase<S, L> {
-    #[must_use]
-    pub fn get<'a>(&'a self, index: &L::Index) -> Option<<S::Cursor as Cursor>::Item<'a>>
+    pub fn view(&self) -> ArrayView<'_, C, L>
     where
-        S::Cursor: 'a,
+        L: Clone,
     {
-        let offset = self.layout.offset(index)?;
-        let position = self.storage.displace(self.zero_position, offset)?;
-        if position >= self.storage.cursor_len() {
-            return None;
+        ArrayView {
+            parts: ArrayPartsSized::new(self.0.cursor, self.0.layout.clone()),
+            _marker: PhantomData,
         }
-        let cursor = unsafe { self.storage.cursor_at(position) };
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn get(&self, index: &L::Index) -> Option<C::Item<'_>> {
+        let offset = self.0.layout.offset(index)?;
+        let mut cursor = self.0.cursor;
+        unsafe { cursor.advance(offset) };
         Some(unsafe { cursor.read() })
     }
 
+    #[inline]
     #[must_use]
-    pub fn iter(&self) -> OffsetIter<'_, S, L> {
+    pub fn iter(&self) -> OffsetIter<'_, C, L> {
         OffsetIter::new(self)
     }
 }
 
-impl<S: CursorStorage, L: AffineTraversal> ArrayBase<S, L> {
-    pub fn for_each<'a, F>(&'a self, mut f: F)
+impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
+    #[inline]
+    #[must_use]
+    pub fn view_mut(&mut self) -> ArrayViewMut<'_, C, L>
     where
-        S::Cursor: 'a,
-        F: FnMut(<S::Cursor as Cursor>::Item<'a>),
+        L: Clone,
     {
-        if let Some(plan) = self.layout.unordered_plan()
-            && let Some(validated) =
-                validate_plan(self.storage.cursor_len(), self.zero_position, &plan)
-        {
-            for_each_validated(&self.storage, validated, f);
+        ArrayViewMut {
+            parts: ArrayPartsSized::new(self.0.cursor, self.0.layout.clone()),
+            _marker: PhantomData,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn get_mut(&mut self, index: &L::Index) -> Option<C::ItemMut<'_>> {
+        let offset = self.0.layout.offset(index)?;
+        let mut cursor = self.0.cursor;
+        unsafe { cursor.advance(offset) };
+        Some(unsafe { cursor.read_mut() })
+    }
+}
+
+impl<C: Cursor, L: AffineTraversal> ArrayRef<C, L> {
+    pub fn for_each<'a, F>(&'a self, f: F)
+    where
+        F: FnMut(C::Item<'a>),
+    {
+        if let Some(plan) = self.0.layout.unordered_plan() {
+            for_each_plan(self.0.cursor, &plan, f);
             return;
         }
+        let mut f = f;
         fold_fallback(self, (), |(), item| f(item));
     }
 
     #[must_use]
     pub fn reduce<'a, B, F>(&'a self, init: B, f: F) -> B
     where
-        S::Cursor: 'a,
-        F: FnMut(B, <S::Cursor as Cursor>::Item<'a>) -> B,
+        F: FnMut(B, C::Item<'a>) -> B,
     {
-        if let Some(plan) = self.layout.unordered_plan()
-            && let Some(validated) =
-                validate_plan(self.storage.cursor_len(), self.zero_position, &plan)
-        {
-            return fold_validated(&self.storage, validated, init, f);
+        if let Some(plan) = self.0.layout.unordered_plan() {
+            return fold_plan(self.0.cursor, &plan, init, f);
         }
         fold_fallback(self, init, f)
     }
@@ -108,91 +159,366 @@ impl<S: CursorStorage, L: AffineTraversal> ArrayBase<S, L> {
     #[must_use]
     pub fn fold<'a, B, F>(&'a self, init: B, f: F) -> B
     where
-        S::Cursor: 'a,
-        F: FnMut(B, <S::Cursor as Cursor>::Item<'a>) -> B,
+        F: FnMut(B, C::Item<'a>) -> B,
     {
-        if let Some(plan) = self.layout.ordered_plan()
-            && let Some(validated) =
-                validate_plan(self.storage.cursor_len(), self.zero_position, &plan)
-        {
-            return fold_validated(&self.storage, validated, init, f);
+        if let Some(plan) = self.0.layout.ordered_plan() {
+            return fold_plan(self.0.cursor, &plan, init, f);
         }
         fold_fallback(self, init, f)
     }
 
     #[must_use]
-    pub const fn map<'a, U, F>(&'a self, f: F) -> Map<'a, S, L, F>
+    pub const fn map<'a, U, F>(&'a self, f: F) -> Map<'a, C, L, F>
     where
-        S::Cursor: 'a,
-        F: FnMut(<S::Cursor as Cursor>::Item<'a>) -> U,
+        F: FnMut(C::Item<'a>) -> U,
     {
         Map::new(self, f)
     }
 
     #[must_use]
-    pub fn collect<'a, C>(&'a self) -> C
+    pub fn collect<'a, Out>(&'a self) -> Out
     where
-        S::Cursor: 'a,
-        S::Elem: Clone,
-        <S::Cursor as Cursor>::Item<'a>: Borrow<S::Elem>,
-        C: FromArray<S::Elem>,
+        C::Elem: Clone,
+        C::Item<'a>: Borrow<C::Elem>,
+        Out: FromArray<C::Elem>,
     {
         collect_mapped_array(self, |item| item.borrow().clone())
     }
 }
 
-impl<'a, S: CursorStorage, L: Layout> IntoIterator for &'a ArrayBase<S, L>
-where
-    S::Cursor: 'a,
-{
-    type Item = <S::Cursor as Cursor>::Item<'a>;
-    type IntoIter = OffsetIter<'a, S, L>;
+impl<'a, C: Cursor, L: Layout> IntoIterator for &'a ArrayRef<C, L> {
+    type Item = C::Item<'a>;
+    type IntoIter = OffsetIter<'a, C, L>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
 }
 
-impl<S: MutAccess, L: Layout> ArrayBase<S, L> {
-    #[must_use]
-    pub fn get_mut(&mut self, index: &L::Index) -> Option<&mut S::Elem> {
-        let offset = self.layout.offset(index)?;
-        let position = self.storage.displace(self.zero_position, offset)?;
-        self.storage.get_mut(position)
-    }
-}
-
-impl<S: Storage, L: Layout> Ranked for ArrayBase<S, L> {
+impl<C: Cursor, L: Layout> Ranked for ArrayRef<C, L> {
     type NDim = L::NDim;
 
     fn ndim(&self) -> usize {
-        self.layout.ndim()
+        self.0.layout.ndim()
     }
 }
 
-impl<S: Storage, L: Layout> IndexSpace for ArrayBase<S, L> {
+impl<C: Cursor, L: Layout> IndexSpace for ArrayRef<C, L> {
     type Shape = L::Shape;
     type Index = L::Index;
 
     fn shape(&self) -> &Self::Shape {
-        self.layout.shape()
+        self.0.layout.shape()
     }
 
     fn contains(&self, index: &Self::Index) -> bool {
-        self.layout.contains(index)
+        self.0.layout.contains(index)
     }
 }
 
-fn validate_storage_layout<S: Storage, L: Layout>(
+#[derive(Clone, Copy)]
+pub struct ArrayView<'a, C: Cursor, L: Layout> {
+    parts: ArrayPartsSized<C, L>,
+    _marker: PhantomData<&'a ()>,
+}
+
+impl<C: Cursor + fmt::Debug, L: Layout + fmt::Debug> fmt::Debug for ArrayView<'_, C, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ArrayView")
+            .field("cursor", &self.parts.cursor)
+            .field("layout", &self.parts.layout)
+            .finish()
+    }
+}
+
+impl<'a, C: Cursor, L: Layout> ArrayView<'a, C, L> {
+    #[must_use]
+    pub fn try_new<S>(storage: &'a S, layout: L, zero_position: usize) -> Option<Self>
+    where
+        S: CursorStorage<Cursor = C>,
+    {
+        validate_cursor_storage_layout(storage, &layout, zero_position)?;
+        let cursor = unsafe { storage.cursor_at(zero_position) };
+        Some(Self {
+            parts: ArrayPartsSized::new(cursor, layout),
+            _marker: PhantomData,
+        })
+    }
+
+    #[inline]
+    #[must_use]
+    pub const unsafe fn from_raw_parts(cursor: C, layout: L) -> Self {
+        Self {
+            parts: ArrayPartsSized::new(cursor, layout),
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<'a, T, L: Layout> ArrayView<'a, PtrCursor<T>, L> {
+    #[must_use]
+    pub fn try_from_slice(slice: &'a [T], layout: L, zero_position: usize) -> Option<Self> {
+        validate_cursor_storage_layout(&slice, &layout, zero_position)?;
+        let cursor = unsafe { slice.cursor_at(zero_position) };
+        Some(Self {
+            parts: ArrayPartsSized::new(cursor, layout),
+            _marker: PhantomData,
+        })
+    }
+}
+
+impl<C: Cursor, L: Layout> Deref for ArrayView<'_, C, L> {
+    type Target = ArrayRef<C, L>;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.parts.as_array_ref()
+    }
+}
+
+impl<'a, C: Cursor, L: Layout> IntoIterator for &'a ArrayView<'_, C, L> {
+    type Item = C::Item<'a>;
+    type IntoIter = OffsetIter<'a, C, L>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<C: Cursor, L: Layout> Ranked for ArrayView<'_, C, L> {
+    type NDim = L::NDim;
+
+    fn ndim(&self) -> usize {
+        self.parts.layout.ndim()
+    }
+}
+
+impl<C: Cursor, L: Layout> IndexSpace for ArrayView<'_, C, L> {
+    type Shape = L::Shape;
+    type Index = L::Index;
+
+    fn shape(&self) -> &Self::Shape {
+        self.parts.layout.shape()
+    }
+
+    fn contains(&self, index: &Self::Index) -> bool {
+        self.parts.layout.contains(index)
+    }
+}
+
+pub struct ArrayViewMut<'a, C: CursorMut, L: Layout> {
+    parts: ArrayPartsSized<C, L>,
+    _marker: PhantomData<&'a mut ()>,
+}
+
+impl<C: CursorMut + fmt::Debug, L: Layout + fmt::Debug> fmt::Debug for ArrayViewMut<'_, C, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ArrayViewMut")
+            .field("cursor", &self.parts.cursor)
+            .field("layout", &self.parts.layout)
+            .finish()
+    }
+}
+
+impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
+    #[must_use]
+    pub fn try_new<S>(storage: &'a mut S, layout: L, zero_position: usize) -> Option<Self>
+    where
+        S: CursorStorageMut<Cursor = C>,
+    {
+        validate_cursor_storage_layout(storage, &layout, zero_position)?;
+        let cursor = unsafe { storage.cursor_at(zero_position) };
+        Some(Self {
+            parts: ArrayPartsSized::new(cursor, layout),
+            _marker: PhantomData,
+        })
+    }
+
+    #[inline]
+    #[must_use]
+    pub const unsafe fn from_raw_parts(cursor: C, layout: L) -> Self {
+        Self {
+            parts: ArrayPartsSized::new(cursor, layout),
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<'a, T, L: Layout> ArrayViewMut<'a, PtrCursor<T>, L> {
+    #[must_use]
+    pub fn try_from_slice(slice: &'a mut [T], layout: L, zero_position: usize) -> Option<Self> {
+        validate_cursor_storage_layout(&slice, &layout, zero_position)?;
+        let cursor = unsafe { slice.cursor_at(zero_position) };
+        Some(Self {
+            parts: ArrayPartsSized::new(cursor, layout),
+            _marker: PhantomData,
+        })
+    }
+}
+
+impl<C: CursorMut, L: Layout> Deref for ArrayViewMut<'_, C, L> {
+    type Target = ArrayRef<C, L>;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.parts.as_array_ref()
+    }
+}
+
+impl<C: CursorMut, L: Layout> DerefMut for ArrayViewMut<'_, C, L> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.parts.as_array_ref_mut()
+    }
+}
+
+impl<'a, C: CursorMut, L: Layout> IntoIterator for &'a ArrayViewMut<'_, C, L> {
+    type Item = C::Item<'a>;
+    type IntoIter = OffsetIter<'a, C, L>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<C: CursorMut, L: Layout> Ranked for ArrayViewMut<'_, C, L> {
+    type NDim = L::NDim;
+
+    fn ndim(&self) -> usize {
+        self.parts.layout.ndim()
+    }
+}
+
+impl<C: CursorMut, L: Layout> IndexSpace for ArrayViewMut<'_, C, L> {
+    type Shape = L::Shape;
+    type Index = L::Index;
+
+    fn shape(&self) -> &Self::Shape {
+        self.parts.layout.shape()
+    }
+
+    fn contains(&self, index: &Self::Index) -> bool {
+        self.parts.layout.contains(index)
+    }
+}
+
+pub struct Array<O: StableStorage, L: Layout> {
+    parts: ArrayPartsSized<O::Cursor, L>,
+    owner: O,
+}
+
+impl<O, L> fmt::Debug for Array<O, L>
+where
+    O: StableStorage + fmt::Debug,
+    O::Cursor: fmt::Debug,
+    L: Layout + fmt::Debug,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Array")
+            .field("cursor", &self.parts.cursor)
+            .field("layout", &self.parts.layout)
+            .field("owner", &self.owner)
+            .finish()
+    }
+}
+
+impl<O: StableStorage, L: Layout> Array<O, L> {
+    #[must_use]
+    pub fn try_new(owner: O, layout: L, zero_position: usize) -> Option<Self> {
+        validate_cursor_storage_layout(&owner, &layout, zero_position)?;
+        let cursor = unsafe { owner.cursor_at(zero_position) };
+        Some(Self {
+            parts: ArrayPartsSized::new(cursor, layout),
+            owner,
+        })
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn owner(&self) -> &O {
+        &self.owner
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn into_parts(self) -> (O, L) {
+        (self.owner, self.parts.layout)
+    }
+}
+
+impl<O: StableStorage, L: Layout> Deref for Array<O, L> {
+    type Target = ArrayRef<O::Cursor, L>;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.parts.as_array_ref()
+    }
+}
+
+impl<O, L: Layout> DerefMut for Array<O, L>
+where
+    O: StableStorage + CursorStorageMut,
+    O::Cursor: CursorMut,
+{
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.parts.as_array_ref_mut()
+    }
+}
+
+impl<'a, O: StableStorage, L: Layout> IntoIterator for &'a Array<O, L>
+where
+    O::Cursor: 'a,
+{
+    type Item = <O::Cursor as Cursor>::Item<'a>;
+    type IntoIter = OffsetIter<'a, O::Cursor, L>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<O: StableStorage, L: Layout> Ranked for Array<O, L> {
+    type NDim = L::NDim;
+
+    fn ndim(&self) -> usize {
+        self.parts.layout.ndim()
+    }
+}
+
+impl<O: StableStorage, L: Layout> IndexSpace for Array<O, L> {
+    type Shape = L::Shape;
+    type Index = L::Index;
+
+    fn shape(&self) -> &Self::Shape {
+        self.parts.layout.shape()
+    }
+
+    fn contains(&self, index: &Self::Index) -> bool {
+        self.parts.layout.contains(index)
+    }
+}
+
+fn validate_cursor_storage_layout<S: CursorStorage, L: Layout>(
     storage: &S,
     layout: &L,
     zero_position: usize,
 ) -> Option<()> {
     validate_nonzero_axis_product(layout.shape())?;
 
+    let cursor_len = storage.cursor_len();
+    if zero_position > cursor_len {
+        return None;
+    }
+
     if let Some((min, max)) = layout.offset_bounds() {
         let element_span = element_span(min, max)?;
         validate_byte_span::<S::Elem>(element_span)?;
+        let min_pos = storage.displace(zero_position, min)?;
+        let max_pos = storage.displace(zero_position, max)?;
+        if min_pos >= cursor_len || max_pos >= cursor_len {
+            return None;
+        }
     }
 
     if layout.shape().iter_lens().any(|len| len == 0) {
@@ -202,7 +528,7 @@ fn validate_storage_layout<S: Storage, L: Layout>(
 
     for offset in layout.offsets() {
         let position = storage.displace(zero_position, offset)?;
-        if !storage.contains_position(position) {
+        if position >= cursor_len || !storage.contains_position(position) {
             return None;
         }
     }

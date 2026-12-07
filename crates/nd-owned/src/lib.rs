@@ -8,7 +8,9 @@ use core::marker::PhantomData;
 use core::mem::ManuallyDrop;
 use core::ptr::NonNull;
 
-use nd_storage::{CursorStorage, IntoElements, PtrCursor, StableStorage, Storage};
+use nd_storage::{
+    CursorStorage, CursorStorageMut, IntoElements, PtrCursor, StableStorage, Storage,
+};
 
 pub struct OwnedBuf<T> {
     ptr: NonNull<T>,
@@ -166,6 +168,8 @@ unsafe impl<T> CursorStorage for OwnedBuf<T> {
         PtrCursor::from_ptr(ptr)
     }
 }
+
+unsafe impl<T> CursorStorageMut for OwnedBuf<T> {}
 
 unsafe impl<T> StableStorage for OwnedBuf<T> {}
 

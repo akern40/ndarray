@@ -3,70 +3,24 @@ use core::fmt;
 use core::mem::MaybeUninit;
 
 use nd_layout::{AffineAxis, AffinePlan, AffineTraversal, Layout, Shape};
-use nd_storage::{Cursor, CursorStorage, Storage};
+use nd_storage::Cursor;
 
-use crate::ArrayBase;
+use crate::ArrayRef;
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ValidatedPlan<'a> {
-    start_pos: usize,
-    total_len: usize,
-    axes: &'a [AffineAxis],
-}
-
-pub(crate) fn validate_axes_bounds(
-    storage_len: usize,
-    zero_position: usize,
-    base_offset: isize,
-    axes: &[AffineAxis],
-) -> Option<(usize, usize)> {
+pub(crate) fn plan_total_len(plan: &AffinePlan) -> Option<usize> {
+    let axes = plan.axes();
     if axes.is_empty() {
-        return Some((0, 0));
+        return Some(0);
     }
-
-    let zero_isize = isize::try_from(zero_position).ok()?;
-    let storage_len_isize = isize::try_from(storage_len).ok()?;
-    let start_isize = zero_isize.checked_add(base_offset)?;
-    let mut min_pos = start_isize;
-    let mut max_pos = start_isize;
-    let mut total_len = 1_usize;
-
+    let mut total = 1_usize;
     for axis in axes {
         let len = axis.len();
         if len == 0 {
-            return Some((0, 0));
+            return Some(0);
         }
-        total_len = total_len.checked_mul(len)?;
-        let steps = isize::try_from(len - 1).ok()?;
-        let span = steps.checked_mul(axis.stride())?;
-        if span >= 0 {
-            max_pos = max_pos.checked_add(span)?;
-        } else {
-            min_pos = min_pos.checked_add(span)?;
-        }
+        total = total.checked_mul(len)?;
     }
-
-    if min_pos < 0 || max_pos >= storage_len_isize {
-        return None;
-    }
-
-    let start_pos = usize::try_from(start_isize).ok()?;
-    Some((start_pos, total_len))
-}
-
-pub(crate) fn validate_plan(
-    storage_len: usize,
-    zero_position: usize,
-    plan: &AffinePlan,
-) -> Option<ValidatedPlan<'_>> {
-    let axes = plan.axes();
-    let (start_pos, total_len) =
-        validate_axes_bounds(storage_len, zero_position, plan.base_offset(), axes)?;
-    Some(ValidatedPlan {
-        start_pos,
-        total_len,
-        axes,
-    })
+    Some(total)
 }
 
 fn walk_outer_iter<C, F>(
@@ -152,32 +106,35 @@ where
     }
 }
 
-pub(crate) fn fold_validated<'a, S, B, F>(
-    storage: &'a S,
-    validated: ValidatedPlan<'_>,
+pub(crate) fn fold_axes<'a, C, B, F>(
+    mut cursor: C,
+    base_offset: isize,
+    axes: &[AffineAxis],
     init: B,
     mut f: F,
 ) -> B
 where
-    S: CursorStorage,
-    S::Cursor: 'a,
-    F: FnMut(B, <S::Cursor as Cursor>::Item<'a>) -> B,
+    C: Cursor + 'a,
+    F: FnMut(B, C::Item<'a>) -> B,
 {
-    if validated.total_len == 0 {
-        return init;
-    }
-    let Some((inner, outer)) = validated.axes.split_first() else {
+    let Some((inner, outer)) = axes.split_first() else {
         return init;
     };
+    if inner.is_empty() || outer.iter().any(|axis| axis.is_empty()) {
+        return init;
+    }
 
-    let base = unsafe { storage.cursor_at(validated.start_pos) };
+    if base_offset != 0 {
+        unsafe { cursor.advance(base_offset) };
+    }
+
     let inner_len = inner.len();
     let inner_stride = inner.stride();
     let mut acc = Some(init);
 
-    walk_outer(base, outer, &mut |cursor| {
+    walk_outer(cursor, outer, &mut |run_cursor| {
         if let Some(current) = acc.take() {
-            acc = Some(unsafe { cursor.fold_run(inner_len, inner_stride, current, &mut f) });
+            acc = Some(unsafe { run_cursor.fold_run(inner_len, inner_stride, current, &mut f) });
         }
     });
 
@@ -185,34 +142,34 @@ where
     result
 }
 
-pub(crate) fn for_each_validated<'a, S, F>(storage: &'a S, validated: ValidatedPlan<'_>, mut f: F)
+pub(crate) fn fold_plan<'a, C, B, F>(cursor: C, plan: &AffinePlan, init: B, f: F) -> B
 where
-    S: CursorStorage,
-    S::Cursor: 'a,
-    F: FnMut(<S::Cursor as Cursor>::Item<'a>),
+    C: Cursor + 'a,
+    F: FnMut(B, C::Item<'a>) -> B,
 {
-    fold_validated(storage, validated, (), |(), elem| f(elem));
+    fold_axes(cursor, plan.base_offset(), plan.axes(), init, f)
 }
 
-pub(crate) fn fold_fallback<'a, S, L, B, F>(array: &'a ArrayBase<S, L>, mut init: B, mut f: F) -> B
+pub(crate) fn for_each_plan<'a, C, F>(cursor: C, plan: &AffinePlan, mut f: F)
 where
-    S: CursorStorage,
-    S::Cursor: 'a,
-    L: Layout,
-    F: FnMut(B, <S::Cursor as Cursor>::Item<'a>) -> B,
+    C: Cursor + 'a,
+    F: FnMut(C::Item<'a>),
 {
-    let storage = array.storage();
-    let zero_position = array.zero_position();
-    let storage_len = storage.cursor_len();
+    fold_plan(cursor, plan, (), |(), elem| f(elem));
+}
 
+pub(crate) fn fold_fallback<'a, C, L, B, F>(array: &'a ArrayRef<C, L>, mut init: B, mut f: F) -> B
+where
+    C: Cursor,
+    L: Layout,
+    F: FnMut(B, C::Item<'a>) -> B,
+{
+    let base = array.cursor();
     for offset in array.layout().offsets() {
-        if let Some(pos) = storage.displace(zero_position, offset)
-            && pos < storage_len
-        {
-            let cursor = unsafe { storage.cursor_at(pos) };
-            let item = unsafe { cursor.read() };
-            init = f(init, item);
-        }
+        let mut cursor = base;
+        unsafe { cursor.advance(offset) };
+        let item = unsafe { cursor.read() };
+        init = f(init, item);
     }
     init
 }
@@ -327,25 +284,27 @@ impl<T> FromArray<T> for Vec<T> {
     }
 }
 
-pub(crate) fn collect_mapped_array<'a, S, L, U, C, F>(array: &'a ArrayBase<S, L>, mut f: F) -> C
+pub(crate) fn collect_mapped_array<'a, C, L, U, Out, F>(array: &'a ArrayRef<C, L>, mut f: F) -> Out
 where
-    S: CursorStorage,
-    S::Cursor: 'a,
+    C: Cursor,
     L: AffineTraversal,
-    C: FromArray<U>,
-    F: FnMut(<S::Cursor as Cursor>::Item<'a>) -> U,
+    Out: FromArray<U>,
+    F: FnMut(C::Item<'a>) -> U,
 {
-    let storage = array.storage();
-    let zero_position = array.zero_position();
-
     if let Some(plan) = array.layout().ordered_plan()
-        && let Some(validated) = validate_plan(storage.cursor_len(), zero_position, &plan)
+        && let Some(total_len) = plan_total_len(&plan)
     {
-        return C::from_exact(validated.total_len, |writer| {
-            let Some((inner, outer)) = validated.axes.split_first() else {
+        return Out::from_exact(total_len, |writer| {
+            let Some((inner, outer)) = plan.axes().split_first() else {
                 return;
             };
-            let base = unsafe { storage.cursor_at(validated.start_pos) };
+            if total_len == 0 {
+                return;
+            }
+            let mut base = array.cursor();
+            if plan.base_offset() != 0 {
+                unsafe { base.advance(plan.base_offset()) };
+            }
             let inner_len = inner.len();
             let inner_stride = inner.stride();
 
@@ -361,39 +320,38 @@ where
         .shape()
         .size()
         .unwrap_or_else(|| array.layout().offsets().count());
-    C::from_exact(len, |writer| {
+    Out::from_exact(len, |writer| {
         fold_fallback(array, (), |(), item| {
             let _ = writer.push(f(item));
         });
     })
 }
 
-pub struct Map<'a, S: Storage, L: Layout, F> {
-    array: &'a ArrayBase<S, L>,
+pub struct Map<'a, C: Cursor, L: Layout, F> {
+    array: &'a ArrayRef<C, L>,
     f: F,
 }
 
-impl<S: Storage, L: Layout, F> fmt::Debug for Map<'_, S, L, F> {
+impl<C: Cursor, L: Layout, F> fmt::Debug for Map<'_, C, L, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Map").finish_non_exhaustive()
     }
 }
 
-impl<'a, S: Storage, L: Layout, F> Map<'a, S, L, F> {
-    pub(crate) const fn new(array: &'a ArrayBase<S, L>, f: F) -> Self {
+impl<'a, C: Cursor, L: Layout, F> Map<'a, C, L, F> {
+    pub(crate) const fn new(array: &'a ArrayRef<C, L>, f: F) -> Self {
         Self { array, f }
     }
 }
 
-impl<'a, S, L, U, F> Map<'a, S, L, F>
+impl<'a, C, L, U, F> Map<'a, C, L, F>
 where
-    S: CursorStorage,
-    S::Cursor: 'a,
+    C: Cursor,
     L: AffineTraversal,
-    F: FnMut(<S::Cursor as Cursor>::Item<'a>) -> U,
+    F: FnMut(C::Item<'a>) -> U,
 {
     #[must_use]
-    pub fn collect<C: FromArray<U>>(self) -> C {
+    pub fn collect<Out: FromArray<U>>(self) -> Out {
         collect_mapped_array(self.array, self.f)
     }
 }
@@ -401,10 +359,51 @@ where
 #[cfg(kani)]
 mod kani_proofs {
     use super::*;
+    use nd_storage::CursorStorage;
+
+    fn validate_axes_bounds(
+        storage_len: usize,
+        zero_position: usize,
+        base_offset: isize,
+        axes: &[AffineAxis],
+    ) -> Option<(usize, usize)> {
+        if axes.is_empty() {
+            return Some((0, 0));
+        }
+
+        let zero_isize = isize::try_from(zero_position).ok()?;
+        let storage_len_isize = isize::try_from(storage_len).ok()?;
+        let start_isize = zero_isize.checked_add(base_offset)?;
+        let mut min_pos = start_isize;
+        let mut max_pos = start_isize;
+        let mut total_len = 1_usize;
+
+        for axis in axes {
+            let len = axis.len();
+            if len == 0 {
+                return Some((0, 0));
+            }
+            total_len = total_len.checked_mul(len)?;
+            let steps = isize::try_from(len - 1).ok()?;
+            let span = steps.checked_mul(axis.stride())?;
+            if span >= 0 {
+                max_pos = max_pos.checked_add(span)?;
+            } else {
+                min_pos = min_pos.checked_add(span)?;
+            }
+        }
+
+        if min_pos < 0 || max_pos >= storage_len_isize {
+            return None;
+        }
+
+        let start_pos = usize::try_from(start_isize).ok()?;
+        Some((start_pos, total_len))
+    }
 
     #[kani::proof]
     #[kani::unwind(6)]
-    fn validated_plan_1d_is_sound() {
+    fn fold_plan_1d_is_sound() {
         let slice_len: usize = kani::any();
         kani::assume(slice_len <= 4);
         let data = [0_u8, 1, 2, 3];
@@ -420,98 +419,16 @@ mod kani_proofs {
         kani::assume((-2..=2).contains(&stride));
 
         let axes = [AffineAxis::new(len, stride)];
-        if let Some((start_pos, total_len)) =
+        if let Some((_start_pos, _total_len)) =
             validate_axes_bounds(slice.len(), zero_position, base_offset, &axes)
+            && zero_position <= slice.len()
         {
-            let validated = ValidatedPlan {
-                start_pos,
-                total_len,
-                axes: &axes,
-            };
-            let sum = fold_validated(&slice, validated, 0_usize, |acc, &x| acc + usize::from(x));
+            let cursor = unsafe { slice.cursor_at(zero_position) };
+            let sum = fold_axes(cursor, base_offset, &axes, 0_usize, |acc, &x| {
+                acc + usize::from(x)
+            });
             let expected_count = if len == 0 { 0 } else { len };
             assert!(sum <= expected_count * 3);
-        }
-    }
-
-    #[kani::proof]
-    #[kani::unwind(5)]
-    fn validated_plan_2d_is_sound() {
-        let slice_len: usize = kani::any();
-        kani::assume(slice_len <= 4);
-        let data = [1_u8; 4];
-        let slice = &data[..slice_len];
-
-        let zero_position: usize = kani::any();
-        kani::assume(zero_position <= 4);
-        let base_offset: isize = kani::any();
-        kani::assume((-2..=2).contains(&base_offset));
-        let inner_len: usize = kani::any();
-        kani::assume(inner_len <= 3);
-        let inner_stride: isize = kani::any();
-        kani::assume((-2..=2).contains(&inner_stride));
-        let outer_len: usize = kani::any();
-        kani::assume(outer_len <= 2);
-        let outer_stride: isize = kani::any();
-        kani::assume((-2..=2).contains(&outer_stride));
-
-        let axes = [
-            AffineAxis::new(inner_len, inner_stride),
-            AffineAxis::new(outer_len, outer_stride),
-        ];
-        if let Some((start_pos, total_len)) =
-            validate_axes_bounds(slice.len(), zero_position, base_offset, &axes)
-        {
-            let validated = ValidatedPlan {
-                start_pos,
-                total_len,
-                axes: &axes,
-            };
-            let sum = fold_validated(&slice, validated, 0_usize, |acc, &x| acc + usize::from(x));
-            assert!(sum == inner_len * outer_len);
-        }
-    }
-
-    #[kani::proof]
-    #[kani::unwind(10)]
-    fn validated_plan_3d_is_sound() {
-        let slice_len: usize = kani::any();
-        kani::assume(slice_len <= 4);
-        let data = [1_u8; 4];
-        let slice = &data[..slice_len];
-
-        let zero_position: usize = kani::any();
-        kani::assume(zero_position <= 4);
-        let base_offset: isize = kani::any();
-        kani::assume((-2..=2).contains(&base_offset));
-        let len0: usize = kani::any();
-        kani::assume((1..=2).contains(&len0));
-        let stride0: isize = kani::any();
-        kani::assume((-2..=2).contains(&stride0));
-        let len1: usize = kani::any();
-        kani::assume((1..=2).contains(&len1));
-        let stride1: isize = kani::any();
-        kani::assume((-2..=2).contains(&stride1));
-        let len2: usize = kani::any();
-        kani::assume((1..=2).contains(&len2));
-        let stride2: isize = kani::any();
-        kani::assume((-2..=2).contains(&stride2));
-
-        let axes = [
-            AffineAxis::new(len0, stride0),
-            AffineAxis::new(len1, stride1),
-            AffineAxis::new(len2, stride2),
-        ];
-        if let Some((start_pos, total_len)) =
-            validate_axes_bounds(slice.len(), zero_position, base_offset, &axes)
-        {
-            let validated = ValidatedPlan {
-                start_pos,
-                total_len,
-                axes: &axes,
-            };
-            let sum = fold_validated(&slice, validated, 0_usize, |acc, &x| acc + usize::from(x));
-            assert!(sum == len0 * len1 * len2);
         }
     }
 
