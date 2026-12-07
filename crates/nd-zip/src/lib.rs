@@ -23,6 +23,8 @@ pub unsafe trait Producer: Sized {
     type Cursor: Clone;
     type IntoItems: Iterator<Item = Self::Item>;
 
+    const CAN_COALESCE: bool = true;
+
     #[must_use]
     fn shape(&self) -> &Self::Shape;
 
@@ -47,6 +49,23 @@ pub unsafe trait Producer: Sized {
     fn into_items(self) -> Self::IntoItems;
 
     unsafe fn advance_cursor(cursor: &mut Self::Cursor, offset: isize);
+
+    #[inline]
+    unsafe fn advance_axis(cursor: &mut Self::Cursor, _axis: usize, step: isize, stride: isize) {
+        unsafe { Self::advance_cursor(cursor, step.wrapping_mul(stride)) };
+    }
+
+    #[inline]
+    unsafe fn read_at_step(
+        base: &Self::Cursor,
+        axis: usize,
+        step: usize,
+        stride: isize,
+    ) -> Self::Item {
+        let mut cursor = base.clone();
+        unsafe { Self::advance_axis(&mut cursor, axis, step.cast_signed(), stride) };
+        unsafe { Self::read_cursor(cursor) }
+    }
 
     unsafe fn read_cursor(cursor: Self::Cursor) -> Self::Item;
 }
@@ -403,8 +422,10 @@ where
 unsafe impl<const N: usize> Producer for Indices<ShapeN<N>> {
     type Item = [usize; N];
     type Shape = ShapeN<N>;
-    type Cursor = ();
+    type Cursor = [usize; N];
     type IntoItems = IndicesIter<ShapeN<N>>;
+
+    const CAN_COALESCE: bool = false;
 
     #[inline]
     fn shape(&self) -> &Self::Shape {
@@ -412,7 +433,14 @@ unsafe impl<const N: usize> Producer for Indices<ShapeN<N>> {
     }
 
     #[inline]
-    fn into_cursor(self) -> Self::Cursor {}
+    fn axis_stride(&self, axis: usize) -> Option<isize> {
+        (axis < N).then_some(0)
+    }
+
+    #[inline]
+    fn into_cursor(self) -> Self::Cursor {
+        *self.origin().as_array()
+    }
 
     #[inline]
     fn into_items(self) -> Self::IntoItems {
@@ -423,8 +451,28 @@ unsafe impl<const N: usize> Producer for Indices<ShapeN<N>> {
     unsafe fn advance_cursor(_cursor: &mut Self::Cursor, _offset: isize) {}
 
     #[inline]
-    unsafe fn read_cursor(_cursor: Self::Cursor) -> Self::Item {
-        [0; N]
+    unsafe fn advance_axis(cursor: &mut Self::Cursor, axis: usize, step: isize, _stride: isize) {
+        if let Some(slot) = cursor.get_mut(axis) {
+            *slot = slot.wrapping_add_signed(step);
+        }
+    }
+
+    #[inline]
+    unsafe fn read_at_step(
+        base: &Self::Cursor,
+        axis: usize,
+        step: usize,
+        _stride: isize,
+    ) -> Self::Item {
+        core::array::from_fn(|i| {
+            let v = base.get(i).copied().unwrap_or(0);
+            if i == axis { v.wrapping_add(step) } else { v }
+        })
+    }
+
+    #[inline]
+    unsafe fn read_cursor(cursor: Self::Cursor) -> Self::Item {
+        cursor
     }
 }
 
@@ -499,6 +547,7 @@ impl fmt::Display for ZipError {
 
 #[derive(Clone, Copy, Debug)]
 struct ZipAxis<const K: usize> {
+    axis: usize,
     len: usize,
     strides: [isize; K],
 }
@@ -540,13 +589,18 @@ struct ZipPlan<const K: usize> {
 
 impl<const K: usize> ZipPlan<K> {
     #[inline]
-    fn build<Sh: Shape, F>(shape: &Sh, mut strides_for_axis: F) -> Result<Self, ZipError>
+    fn build<Sh: Shape, F>(
+        shape: &Sh,
+        allow_coalesce: bool,
+        mut strides_for_axis: F,
+    ) -> Result<Self, ZipError>
     where
         F: FnMut(usize) -> Result<[isize; K], ZipError>,
     {
         let rank = shape.ndim();
         let mut is_empty = false;
         let mut raw_inline = [ZipAxis {
+            axis: 0,
             len: 0,
             strides: [0; K],
         }; INLINE_CAP];
@@ -565,9 +619,12 @@ impl<const K: usize> ZipPlan<K> {
             if len == 0 {
                 is_empty = true;
             }
+            if !allow_coalesce && isize::try_from(len).is_err() {
+                return Err(ZipError::UnsupportedStrides);
+            }
             let strides = strides_for_axis(axis)?;
             if len > 1 {
-                let entry = ZipAxis { len, strides };
+                let entry = ZipAxis { axis, len, strides };
                 if use_heap {
                     #[cfg(feature = "alloc")]
                     raw_heap.push(entry);
@@ -582,12 +639,14 @@ impl<const K: usize> ZipPlan<K> {
             return Ok(Self {
                 outer: AxisStorage::Inline {
                     axes: [ZipAxis {
+                        axis: 0,
                         len: 0,
                         strides: [0; K],
                     }; INLINE_CAP],
                     len: 0,
                 },
                 inner: ZipAxis {
+                    axis: 0,
                     len: 0,
                     strides: [0; K],
                 },
@@ -611,7 +670,7 @@ impl<const K: usize> ZipPlan<K> {
             }
         };
 
-        let (inner, outer_len) = select_and_coalesce_inner(&mut storage);
+        let (inner, outer_len) = select_and_coalesce_inner(&mut storage, allow_coalesce);
 
         match &mut storage {
             AxisStorage::Inline { len, .. } => *len = outer_len,
@@ -691,11 +750,15 @@ impl<const K: usize> ZipPlan<K> {
 }
 
 #[inline]
-fn select_and_coalesce_inner<const K: usize>(storage: &mut AxisStorage<K>) -> (ZipAxis<K>, usize) {
+fn select_and_coalesce_inner<const K: usize>(
+    storage: &mut AxisStorage<K>,
+    allow_coalesce: bool,
+) -> (ZipAxis<K>, usize) {
     let slice = storage.as_mut_slice();
     let Some(last_idx) = slice.len().checked_sub(1) else {
         return (
             ZipAxis {
+                axis: 0,
                 len: 1,
                 strides: [0; K],
             },
@@ -716,11 +779,15 @@ fn select_and_coalesce_inner<const K: usize>(storage: &mut AxisStorage<K>) -> (Z
     }
     slice.swap(best_idx, last_idx);
     let mut inner = slice.get(last_idx).copied().unwrap_or(ZipAxis {
+        axis: 0,
         len: 1,
         strides: [0; K],
     });
 
     let mut outer_len = last_idx;
+    if !allow_coalesce {
+        return (inner, outer_len);
+    }
     let mut merged = true;
     while merged && outer_len > 0 {
         merged = false;
@@ -873,6 +940,91 @@ macro_rules! zip_fold_fallback {
     }};
 }
 
+macro_rules! zip_fold_lockstep {
+    ($plan:expr, $init:expr, $f:expr; $(($P:ident, $p:ident, $c:ident, $i:tt)),+) => {{
+        let mut init = $init;
+        if !$plan.is_empty {
+            let outer = $plan.outer.as_slice();
+            let inner = $plan.inner;
+            $(let mut $c = $p.into_cursor();)+
+            if outer.is_empty() {
+                for step_idx in 0..inner.len {
+                    init = $f(
+                        init,
+                        $(unsafe {
+                            $P::read_at_step(
+                                &$c,
+                                inner.axis,
+                                step_idx,
+                                inner.strides.get($i).copied().unwrap_or(0),
+                            )
+                        }),+
+                    );
+                }
+            } else {
+                let outer_len = outer.len();
+                let mut inline_coords = [0_usize; INLINE_CAP];
+                #[cfg(feature = "alloc")]
+                let mut heap_coords = if outer_len > INLINE_CAP {
+                    alloc::vec![0_usize; outer_len]
+                } else {
+                    Vec::new()
+                };
+                let coords: &mut [usize] = if outer_len <= INLINE_CAP {
+                    inline_coords.get_mut(..outer_len).unwrap_or(&mut [])
+                } else {
+                    #[cfg(feature = "alloc")]
+                    {
+                        heap_coords.as_mut_slice()
+                    }
+                    #[cfg(not(feature = "alloc"))]
+                    {
+                        &mut []
+                    }
+                };
+                loop {
+                    for step_idx in 0..inner.len {
+                        init = $f(
+                            init,
+                            $(unsafe {
+                                $P::read_at_step(
+                                    &$c,
+                                    inner.axis,
+                                    step_idx,
+                                    inner.strides.get($i).copied().unwrap_or(0),
+                                )
+                            }),+
+                        );
+                    }
+                    let mut advanced = false;
+                    for (ax, coord) in outer.iter().zip(coords.iter_mut()).rev() {
+                        let cur = *coord;
+                        if cur + 1 < ax.len {
+                            *coord = cur + 1;
+                            $(
+                                let stride = ax.strides.get($i).copied().unwrap_or(0);
+                                unsafe { $P::advance_axis(&mut $c, ax.axis, 1, stride) };
+                            )+
+                            advanced = true;
+                            break;
+                        }
+                        *coord = 0;
+                        let reset = cur.cast_signed().wrapping_neg();
+                        $(
+                            let stride = ax.strides.get($i).copied().unwrap_or(0);
+                            unsafe { $P::advance_axis(&mut $c, ax.axis, reset, stride) };
+                        )+
+                    }
+                    if !advanced {
+                        break;
+                    }
+                }
+            }
+        }
+        init
+    }};
+}
+
 macro_rules! impl_zip_arity {
     ($k:expr; $(($P:ident, $p:ident, $c:ident, $l:ident, $r:ident, $i:tt)),+) => {
         impl<$($P: Producer),+> Zip<($($P,)+)> {
@@ -906,23 +1058,28 @@ macro_rules! impl_zip_arity {
                 F: FnMut(B, $($P::Item),+) -> B,
             {
                 let ($($p,)+) = self.producers;
+                let allow_coalesce = const { $($P::CAN_COALESCE)&&+ };
                 let shape = first_ident!($($p),+).shape();
-                match ZipPlan::<$k>::build(shape, |axis| {
+                match ZipPlan::<$k>::build(shape, allow_coalesce, |axis| {
                     Ok([$(
                         $p.axis_stride(axis).ok_or(ZipError::UnsupportedStrides)?
                     ),+])
                 }) {
                     Ok(plan) => {
-                        $(let $c = $p.into_cursor();)+
-                        Ok(plan.run(init, |acc, offsets| {
-                            $(
-                                let mut $p = $c.clone();
-                                let offset = offsets.get($i).copied().unwrap_or(0);
-                                unsafe { $P::advance_cursor(&mut $p, offset) };
-                                let $p = unsafe { $P::read_cursor($p) };
-                            )+
-                            f(acc, $($p),+)
-                        }))
+                        if allow_coalesce {
+                            $(let $c = $p.into_cursor();)+
+                            Ok(plan.run(init, |acc, offsets| {
+                                $(
+                                    let mut $p = $c.clone();
+                                    let offset = offsets.get($i).copied().unwrap_or(0);
+                                    unsafe { $P::advance_cursor(&mut $p, offset) };
+                                    let $p = unsafe { $P::read_cursor($p) };
+                                )+
+                                f(acc, $($p),+)
+                            }))
+                        } else {
+                            Ok(zip_fold_lockstep!(plan, init, f; $(($P, $p, $c, $i)),+))
+                        }
                     }
                     Err(ZipError::UnsupportedStrides | ZipError::UnsupportedRank) => {
                         Ok(zip_fold_fallback!(init, f; $(($p, $r)),+))
@@ -1038,6 +1195,33 @@ mod kani_proofs {
             count += 1;
         }
         assert_eq!(count, rows * cols);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn zip_indices_lockstep_mut_stays_in_bounds() {
+        let mut dst = [0_u8; 2];
+        let len: usize = kani::any();
+        let stride: isize = kani::any();
+        kani::assume(len <= 2);
+        kani::assume((-2..=2).contains(&stride));
+        let Some(layout) = LaneLayout::try_new(len, stride) else {
+            return;
+        };
+        let Some(view) = ArrayViewMut::try_from_slice(&mut dst, layout, 0) else {
+            return;
+        };
+        let Ok(zip) = Zip::try_from(Indices::new(ShapeN::new([len]))).and_then(|z| z.try_and(view))
+        else {
+            return;
+        };
+        let mut visited = 0_usize;
+        let _ = zip.for_each(|[idx], d| {
+            assert!(idx < len);
+            *d = idx as u8;
+            visited += 1;
+        });
+        assert_eq!(visited, len);
     }
 
     #[kani::proof]
