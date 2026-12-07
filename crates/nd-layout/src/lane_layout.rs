@@ -207,6 +207,38 @@ unsafe impl AffineTraversal for LaneLayout {
     fn axis_stride(&self, axis: usize) -> Option<isize> {
         (axis == 0).then_some(self.stride)
     }
+
+    #[inline]
+    fn fold_ordered_runs<B, F>(&self, init: B, mut f: F) -> Result<B, B>
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        let len = self.len();
+        if len == 0 {
+            return Ok(init);
+        }
+        Ok(f(init, 0, len, self.stride))
+    }
+
+    #[inline]
+    fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> Result<B, B>
+    where
+        F: FnMut(B, isize, usize, isize) -> B,
+    {
+        let len = self.len();
+        if len == 0 {
+            return Ok(init);
+        }
+        if self.stride < 0
+            && len > 1
+            && let Some(neg_stride) = self.stride.checked_neg()
+            && let Ok(span) = isize::try_from(len - 1)
+            && let Some(base) = span.checked_mul(self.stride)
+        {
+            return Ok(f(init, base, len, neg_stride));
+        }
+        Ok(f(init, 0, len, self.stride))
+    }
 }
 
 #[cfg(kani)]
