@@ -171,7 +171,7 @@ where
     #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.ensure_owned();
-        self.parts.as_array_ref_mut()
+        unsafe { self.parts.as_array_ref_mut() }
     }
 }
 
