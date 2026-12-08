@@ -104,13 +104,18 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(clippy::expect_used, reason = "panicking shorthand for try_lanes")]
     pub fn lanes(self) -> Tiles<'a, C, L::Outer, L::Lane>
     where
         L: Lanes,
     {
-        self.try_lanes().expect("lanes plan unavailable for axis")
+        let axis = self.axis;
+        let ndim = self.array.layout().ndim();
+        let Some(tiles) = self.try_lanes() else {
+            panic_lanes_unavailable(axis, ndim);
+        };
+        tiles
     }
 
     #[inline]
@@ -127,13 +132,18 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(clippy::expect_used, reason = "panicking shorthand for try_chunks")]
     pub fn chunks(self, chunk_size: usize) -> AxisChunksIter<'a, C, L>
     where
         L: AxisChunks,
     {
-        self.try_chunks(chunk_size).expect("invalid chunk size")
+        let axis = self.axis;
+        let len = self.len;
+        let Some(iter) = self.try_chunks(chunk_size) else {
+            panic_invalid_axis_size("chunks", chunk_size, axis, len);
+        };
+        iter
     }
 
     #[inline]
@@ -151,13 +161,18 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(clippy::expect_used, reason = "panicking shorthand for try_windows")]
     pub fn windows(self, window_size: usize) -> Tiles<'a, C, L::Outer, L::Window>
     where
         L: AxisWindows,
     {
-        self.try_windows(window_size).expect("invalid window size")
+        let axis = self.axis;
+        let len = self.len;
+        let Some(tiles) = self.try_windows(window_size) else {
+            panic_invalid_axis_size("windows", window_size, axis, len);
+        };
+        tiles
     }
 }
 
@@ -222,13 +237,18 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(clippy::expect_used, reason = "panicking shorthand for try_lanes")]
     pub fn lanes(self) -> TilesMut<'a, C, L::Outer, L::Lane>
     where
         L: Lanes,
     {
-        self.try_lanes().expect("lanes plan unavailable for axis")
+        let axis = self.axis;
+        let ndim = self.array.layout().ndim();
+        let Some(tiles) = self.try_lanes() else {
+            panic_lanes_unavailable(axis, ndim);
+        };
+        tiles
     }
 
     #[inline]
@@ -245,13 +265,18 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(clippy::expect_used, reason = "panicking shorthand for try_chunks")]
     pub fn chunks(self, chunk_size: usize) -> AxisChunksIterMut<'a, C, L>
     where
         L: AxisChunks,
     {
-        self.try_chunks(chunk_size).expect("invalid chunk size")
+        let axis = self.axis;
+        let len = self.len;
+        let Some(iter) = self.try_chunks(chunk_size) else {
+            panic_invalid_axis_size("chunks", chunk_size, axis, len);
+        };
+        iter
     }
 
     #[inline]
@@ -269,13 +294,18 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(clippy::expect_used, reason = "panicking shorthand for try_windows")]
     pub fn windows(self, window_size: usize) -> WindowsMut<'a, C, L::Outer, L::Window>
     where
         L: AxisWindows,
     {
-        self.try_windows(window_size).expect("invalid window size")
+        let axis = self.axis;
+        let len = self.len;
+        let Some(windows) = self.try_windows(window_size) else {
+            panic_invalid_axis_size("windows", window_size, axis, len);
+        };
+        windows
     }
 }
 
@@ -618,13 +648,17 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(clippy::expect_used, reason = "panicking shorthand for try_step_axis")]
     pub fn step_axis(self, axis: usize, step: isize) -> Tiles<'a, C, OuterL::Stepped, InnerL>
     where
         OuterL: StepAxis,
     {
-        self.try_step_axis(axis, step).expect("invalid axis step")
+        let ndim = self.outer.ndim();
+        let Some(tiles) = self.try_step_axis(axis, step) else {
+            panic_invalid_axis_step(axis, step, ndim);
+        };
+        tiles
     }
 
     #[inline]
@@ -638,13 +672,17 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(clippy::expect_used, reason = "panicking shorthand for try_step")]
     pub fn step(self, steps: &[isize]) -> Self
     where
         OuterL: StepAxis<Stepped = OuterL>,
     {
-        self.try_step(steps).expect("invalid tile steps")
+        let ndim = self.outer.ndim();
+        let Some(tiles) = self.try_step(steps) else {
+            panic_invalid_tile_steps(steps, ndim);
+        };
+        tiles
     }
 
     #[inline]
@@ -864,13 +902,17 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(clippy::expect_used, reason = "panicking shorthand for try_step_axis")]
     pub fn step_axis(self, axis: usize, step: isize) -> TilesMut<'a, C, OuterL::Stepped, InnerL>
     where
         OuterL: StepAxis,
     {
-        self.try_step_axis(axis, step).expect("invalid axis step")
+        let ndim = self.outer.ndim();
+        let Some(tiles) = self.try_step_axis(axis, step) else {
+            panic_invalid_axis_step(axis, step, ndim);
+        };
+        tiles
     }
 
     #[inline]
@@ -884,13 +926,17 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(clippy::expect_used, reason = "panicking shorthand for try_step")]
     pub fn step(self, steps: &[isize]) -> Self
     where
         OuterL: StepAxis<Stepped = OuterL>,
     {
-        self.try_step(steps).expect("invalid tile steps")
+        let ndim = self.outer.ndim();
+        let Some(tiles) = self.try_step(steps) else {
+            panic_invalid_tile_steps(steps, ndim);
+        };
+        tiles
     }
 
     #[inline]
@@ -1123,13 +1169,22 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(clippy::expect_used, reason = "panicking shorthand for try_step_axis")]
     pub fn step_axis(self, axis: usize, step: isize) -> WindowsMut<'a, C, OuterL::Stepped, InnerL>
     where
         OuterL: StepAxis,
     {
-        self.try_step_axis(axis, step).expect("invalid axis step")
+        let TileState::Fresh(outer) = self.outer else {
+            panic_windows_mut_consumed("step_axis");
+        };
+        let ndim = outer.ndim();
+        let Some((stepped, translation)) = outer.step_axis(axis, step) else {
+            panic_invalid_axis_step(axis, step, ndim);
+        };
+        let mut cursor = self.cursor;
+        unsafe { cursor.advance(translation) };
+        unsafe { WindowsMut::new(cursor, stepped, self.inner) }
     }
 
     #[inline]
@@ -1146,13 +1201,20 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(clippy::expect_used, reason = "panicking shorthand for try_step")]
     pub fn step(self, steps: &[isize]) -> Self
     where
         OuterL: StepAxis<Stepped = OuterL>,
     {
-        self.try_step(steps).expect("invalid tile steps")
+        let TileState::Fresh(outer) = self.outer else {
+            panic_windows_mut_consumed("step");
+        };
+        let ndim = outer.ndim();
+        let Some((cursor, outer)) = (unsafe { step_tile_outer(self.cursor, outer, steps) }) else {
+            panic_invalid_tile_steps(steps, ndim);
+        };
+        unsafe { Self::new(cursor, outer, self.inner) }
     }
 
     #[must_use]
@@ -1413,6 +1475,46 @@ impl<C: CursorMut, L: Layout + Clone> DoubleEndedIterator for AxisChunksIterMut<
 impl<C: CursorMut, L: Layout + Clone> ExactSizeIterator for AxisChunksIterMut<'_, C, L> {}
 
 impl<C: CursorMut, L: Layout + Clone> FusedIterator for AxisChunksIterMut<'_, C, L> {}
+
+#[cold]
+#[inline(never)]
+#[track_caller]
+#[expect(clippy::panic, reason = "panicking shorthand helper")]
+fn panic_lanes_unavailable(axis: usize, ndim: usize) -> ! {
+    panic!("lanes plan unavailable for axis {axis} of array with rank {ndim}");
+}
+
+#[cold]
+#[inline(never)]
+#[track_caller]
+#[expect(clippy::panic, reason = "panicking shorthand helper")]
+fn panic_invalid_axis_size(op: &str, size: usize, axis: usize, axis_len: usize) -> ! {
+    panic!("invalid {op} size {size} for axis {axis} of length {axis_len}");
+}
+
+#[cold]
+#[inline(never)]
+#[track_caller]
+#[expect(clippy::panic, reason = "panicking shorthand helper")]
+fn panic_invalid_axis_step(axis: usize, step: isize, ndim: usize) -> ! {
+    panic!("invalid step {step} for axis {axis} of tile grid with rank {ndim}");
+}
+
+#[cold]
+#[inline(never)]
+#[track_caller]
+#[expect(clippy::panic, reason = "panicking shorthand helper")]
+fn panic_invalid_tile_steps(steps: &[isize], ndim: usize) -> ! {
+    panic!("invalid tile steps {steps:?} for tile grid of rank {ndim}");
+}
+
+#[cold]
+#[inline(never)]
+#[track_caller]
+#[expect(clippy::panic, reason = "panicking shorthand helper")]
+fn panic_windows_mut_consumed(op: &str) -> ! {
+    panic!("cannot call {op} on WindowsMut after iteration has started");
+}
 
 #[cfg(kani)]
 mod kani_proofs {

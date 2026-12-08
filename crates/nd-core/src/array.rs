@@ -308,10 +308,14 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(clippy::expect_used, reason = "panicking shorthand for try_axis_mut")]
     pub fn axis_mut(&mut self, axis: usize) -> AxisViewMut<'_, C, L> {
-        self.try_axis_mut(axis).expect("axis out of bounds")
+        let ndim = self.0.layout.shape().ndim();
+        let Some(view) = self.try_axis_mut(axis) else {
+            panic_axis_out_of_bounds(axis, ndim);
+        };
+        view
     }
 }
 
@@ -323,10 +327,13 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(clippy::expect_used, reason = "panicking shorthand for try_axis")]
     pub fn axis(&self, axis: usize) -> AxisView<'_, C, L> {
-        self.try_axis(axis).expect("axis out of bounds")
+        let Some(view) = self.try_axis(axis) else {
+            panic_axis_out_of_bounds(axis, self.0.layout.shape().ndim());
+        };
+        view
     }
 }
 
@@ -342,14 +349,14 @@ impl<C: Cursor, L: ExactChunks> ArrayRef<C, L> {
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(
-        clippy::expect_used,
-        reason = "panicking shorthand for try_exact_chunks"
-    )]
     pub fn exact_chunks(&self, chunk_shape: &L::Shape) -> Tiles<'_, C, L::Outer, L::Chunk> {
-        self.try_exact_chunks(chunk_shape)
-            .expect("invalid exact_chunks shape")
+        let Some(plan) = self.0.layout.exact_chunks_plan(chunk_shape) else {
+            panic_invalid_tile_shape("exact_chunks", chunk_shape, self.0.layout.shape());
+        };
+        let (outer, inner) = plan.into_parts();
+        Tiles::new(self.0.cursor, outer, inner)
     }
 }
 
@@ -365,17 +372,17 @@ impl<C: CursorMut, L: ExactChunks> ArrayRef<C, L> {
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(
-        clippy::expect_used,
-        reason = "panicking shorthand for try_exact_chunks_mut"
-    )]
     pub fn exact_chunks_mut(
         &mut self,
         chunk_shape: &L::Shape,
     ) -> TilesMut<'_, C, L::Outer, L::Chunk> {
-        self.try_exact_chunks_mut(chunk_shape)
-            .expect("invalid exact_chunks shape")
+        let Some(plan) = self.0.layout.exact_chunks_plan(chunk_shape) else {
+            panic_invalid_tile_shape("exact_chunks_mut", chunk_shape, self.0.layout.shape());
+        };
+        let (outer, inner) = plan.into_parts();
+        unsafe { TilesMut::new(self.0.cursor, outer, inner) }
     }
 }
 
@@ -393,14 +400,11 @@ impl<C: Cursor, L: Windows> ArrayRef<C, L> {
     #[inline]
     #[track_caller]
     #[must_use]
-    #[expect(clippy::expect_used, reason = "panicking shorthand for try_windows")]
     pub fn windows(&self, window_shape: &L::Shape) -> Tiles<'_, C, L::Outer, L::Window> {
-        let (outer, inner) = self
-            .0
-            .layout
-            .windows_plan(window_shape)
-            .expect("invalid windows shape")
-            .into_parts();
+        let Some(plan) = self.0.layout.windows_plan(window_shape) else {
+            panic_invalid_tile_shape("windows", window_shape, self.0.layout.shape());
+        };
+        let (outer, inner) = plan.into_parts();
         Tiles::new(self.0.cursor, outer, inner)
     }
 }
@@ -417,17 +421,17 @@ impl<C: CursorMut, L: Windows> ArrayRef<C, L> {
     }
 
     #[inline]
+    #[track_caller]
     #[must_use]
-    #[expect(
-        clippy::expect_used,
-        reason = "panicking shorthand for try_windows_mut"
-    )]
     pub fn windows_mut(
         &mut self,
         window_shape: &L::Shape,
     ) -> WindowsMut<'_, C, L::Outer, L::Window> {
-        self.try_windows_mut(window_shape)
-            .expect("invalid windows shape")
+        let Some(plan) = self.0.layout.windows_plan(window_shape) else {
+            panic_invalid_tile_shape("windows_mut", window_shape, self.0.layout.shape());
+        };
+        let (outer, inner) = plan.into_parts();
+        unsafe { WindowsMut::new(self.0.cursor, outer, inner) }
     }
 }
 
@@ -909,4 +913,39 @@ fn element_span(min: isize, max: isize) -> Option<usize> {
 fn validate_byte_span<T>(element_span: usize) -> Option<()> {
     let byte_span = element_span.checked_mul(size_of::<T>())?;
     (byte_span <= isize::MAX.unsigned_abs()).then_some(())
+}
+
+struct ShapeDisplay<'a, S: Shape + ?Sized>(&'a S);
+
+impl<S: Shape + ?Sized> fmt::Display for ShapeDisplay<'_, S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[")?;
+        for (i, len) in self.0.iter_lens().enumerate() {
+            if i > 0 {
+                f.write_str(", ")?;
+            }
+            write!(f, "{len}")?;
+        }
+        f.write_str("]")
+    }
+}
+
+#[cold]
+#[inline(never)]
+#[track_caller]
+#[expect(clippy::panic, reason = "panicking shorthand helper")]
+fn panic_axis_out_of_bounds(axis: usize, ndim: usize) -> ! {
+    panic!("axis {axis} out of bounds for array of rank {ndim}");
+}
+
+#[cold]
+#[inline(never)]
+#[track_caller]
+#[expect(clippy::panic, reason = "panicking shorthand helper")]
+fn panic_invalid_tile_shape<S: Shape + ?Sized>(op: &str, tile_shape: &S, array_shape: &S) -> ! {
+    panic!(
+        "invalid {op} shape {} for array of shape {}",
+        ShapeDisplay(tile_shape),
+        ShapeDisplay(array_shape),
+    );
 }

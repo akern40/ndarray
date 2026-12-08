@@ -12,7 +12,7 @@ use core::marker::PhantomData;
 use nd_core::{ArrayView, ArrayViewMut, TileIter, TileIterMut, Tiles, TilesMut};
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
-use nd_layout::{IndexSpace, Indices, IndicesIter, Layout, Shape, ShapeN, SplitAt};
+use nd_layout::{IndexSpace, Indices, IndicesIter, Layout, Ranked, Shape, ShapeN, SplitAt};
 use nd_storage::{Cursor, CursorMut};
 
 const INLINE_CAP: usize = 12;
@@ -980,12 +980,18 @@ macro_rules! impl_zip_arity {
                 ))
             }
 
+            #[track_caller]
             #[must_use]
             pub fn split_at(self, axis: usize, index: usize) -> (Self, Self)
             where
                 $($P: SplitProducer,)+
             {
-                self.try_split_at(axis, index).expect("invalid split_at axis or index")
+                let ndim = self.producers.0.shape().ndim();
+                let axis_len = self.producers.0.shape().axis_len(axis);
+                let Some(pair) = self.try_split_at(axis, index) else {
+                    panic_zip_split_at(axis, index, ndim, axis_len);
+                };
+                pair
             }
 
             pub fn for_each<F>(self, mut f: F)
@@ -1044,9 +1050,16 @@ macro_rules! impl_zip_and {
                 })
             }
 
+            #[track_caller]
             #[must_use]
             pub fn and<$Q: Producer>(self, next: $Q) -> Zip<($($P,)+ $Q,)> {
-                self.try_and(next).expect("zip producer shapes do not match")
+                if !shapes_equal(self.producers.0.shape(), next.shape()) {
+                    panic_zip_shape_mismatch(self.producers.0.shape(), next.shape());
+                }
+                let ($($p,)+) = self.producers;
+                Zip {
+                    producers: ($($p,)+ next,),
+                }
             }
         }
     };
@@ -1076,6 +1089,47 @@ impl_zip_and!(P0: p0, P1: p1, P2: p2, P3: p3, P4: p4, P5: p5, P6: p6, P7: p7 => 
 impl_zip_and!(P0: p0, P1: p1, P2: p2, P3: p3, P4: p4, P5: p5, P6: p6, P7: p7, P8: p8 => P9);
 impl_zip_and!(P0: p0, P1: p1, P2: p2, P3: p3, P4: p4, P5: p5, P6: p6, P7: p7, P8: p8, P9: p9 => P10);
 impl_zip_and!(P0: p0, P1: p1, P2: p2, P3: p3, P4: p4, P5: p5, P6: p6, P7: p7, P8: p8, P9: p9, P10: p10 => P11);
+
+struct ShapeDisplay<'a, S: Shape + ?Sized>(&'a S);
+
+impl<S: Shape + ?Sized> fmt::Display for ShapeDisplay<'_, S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[")?;
+        for (i, len) in self.0.iter_lens().enumerate() {
+            if i > 0 {
+                f.write_str(", ")?;
+            }
+            write!(f, "{len}")?;
+        }
+        f.write_str("]")
+    }
+}
+
+#[cold]
+#[inline(never)]
+#[track_caller]
+#[expect(clippy::panic, reason = "panicking shorthand helper")]
+fn panic_zip_shape_mismatch<S0: Shape + ?Sized, S1: Shape + ?Sized>(
+    expected: &S0,
+    actual: &S1,
+) -> ! {
+    panic!(
+        "zip producer shape mismatch: expected {}, got {}",
+        ShapeDisplay(expected),
+        ShapeDisplay(actual),
+    );
+}
+
+#[cold]
+#[inline(never)]
+#[track_caller]
+#[expect(clippy::panic, reason = "panicking shorthand helper")]
+fn panic_zip_split_at(axis: usize, index: usize, ndim: usize, axis_len: Option<usize>) -> ! {
+    if let Some(len) = axis_len {
+        panic!("split_at index {index} out of bounds for axis {axis} of length {len}");
+    }
+    panic!("split_at axis {axis} out of bounds for zip of rank {ndim}");
+}
 
 #[cfg(kani)]
 mod kani_proofs {
