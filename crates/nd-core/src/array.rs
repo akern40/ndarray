@@ -286,81 +286,152 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
 
     #[inline]
     #[must_use]
-    pub fn try_iter_mut(&mut self) -> Option<OffsetIterMut<'_, C, L>> {
+    pub fn iter_mut(&mut self) -> OffsetIterMut<'_, C, L> {
         OffsetIterMut::new(self)
     }
 
     #[inline]
     #[must_use]
-    pub fn try_indexed_iter_mut(&mut self) -> Option<Indexed<OffsetIterMut<'_, C, L>, L::Shape>>
+    pub fn indexed_iter_mut(&mut self) -> Indexed<OffsetIterMut<'_, C, L>, L::Shape>
     where
         L::Shape: Clone,
         Indices<L::Shape>: From<L::Shape> + IntoIterator<IntoIter = IndicesIter<L::Shape>>,
     {
         let indices = Indices::from(self.0.layout.shape().clone());
-        Some(Indexed::new(self.try_iter_mut()?, indices))
+        Indexed::new(self.iter_mut(), indices)
     }
 
     #[inline]
     #[must_use]
-    pub fn axis_mut(&mut self, axis: usize) -> Option<AxisViewMut<'_, C, L>> {
+    pub fn try_axis_mut(&mut self, axis: usize) -> Option<AxisViewMut<'_, C, L>> {
         AxisViewMut::new(self, axis)
+    }
+
+    #[inline]
+    #[track_caller]
+    #[must_use]
+    pub fn axis_mut(&mut self, axis: usize) -> AxisViewMut<'_, C, L> {
+        let ndim = self.0.layout.shape().ndim();
+        let Some(view) = self.try_axis_mut(axis) else {
+            panic_axis_out_of_bounds(axis, ndim);
+        };
+        view
     }
 }
 
 impl<C: Cursor, L: Layout> ArrayRef<C, L> {
     #[inline]
     #[must_use]
-    pub fn axis(&self, axis: usize) -> Option<AxisView<'_, C, L>> {
+    pub fn try_axis(&self, axis: usize) -> Option<AxisView<'_, C, L>> {
         AxisView::new(self, axis)
+    }
+
+    #[inline]
+    #[track_caller]
+    #[must_use]
+    pub fn axis(&self, axis: usize) -> AxisView<'_, C, L> {
+        let Some(view) = self.try_axis(axis) else {
+            panic_axis_out_of_bounds(axis, self.0.layout.shape().ndim());
+        };
+        view
     }
 }
 
 impl<C: Cursor, L: ExactChunks> ArrayRef<C, L> {
     #[inline]
     #[must_use]
-    pub fn exact_chunks(&self, chunk_shape: &L::Shape) -> Option<Tiles<'_, C, L::Outer, L::Chunk>> {
+    pub fn try_exact_chunks(
+        &self,
+        chunk_shape: &L::Shape,
+    ) -> Option<Tiles<'_, C, L::Outer, L::Chunk>> {
         let (outer, inner) = self.0.layout.exact_chunks_plan(chunk_shape)?.into_parts();
         Some(Tiles::new(self.0.cursor, outer, inner))
+    }
+
+    #[inline]
+    #[track_caller]
+    #[must_use]
+    pub fn exact_chunks(&self, chunk_shape: &L::Shape) -> Tiles<'_, C, L::Outer, L::Chunk> {
+        let Some(plan) = self.0.layout.exact_chunks_plan(chunk_shape) else {
+            panic_invalid_tile_shape("exact_chunks", chunk_shape, self.0.layout.shape());
+        };
+        let (outer, inner) = plan.into_parts();
+        Tiles::new(self.0.cursor, outer, inner)
     }
 }
 
 impl<C: CursorMut, L: ExactChunks> ArrayRef<C, L> {
     #[inline]
     #[must_use]
-    pub fn exact_chunks_mut(
+    pub fn try_exact_chunks_mut(
         &mut self,
         chunk_shape: &L::Shape,
     ) -> Option<TilesMut<'_, C, L::Outer, L::Chunk>> {
-        if !self.0.layout.is_unique() {
-            return None;
-        }
         let (outer, inner) = self.0.layout.exact_chunks_plan(chunk_shape)?.into_parts();
         Some(unsafe { TilesMut::new(self.0.cursor, outer, inner) })
+    }
+
+    #[inline]
+    #[track_caller]
+    #[must_use]
+    pub fn exact_chunks_mut(
+        &mut self,
+        chunk_shape: &L::Shape,
+    ) -> TilesMut<'_, C, L::Outer, L::Chunk> {
+        let Some(plan) = self.0.layout.exact_chunks_plan(chunk_shape) else {
+            panic_invalid_tile_shape("exact_chunks_mut", chunk_shape, self.0.layout.shape());
+        };
+        let (outer, inner) = plan.into_parts();
+        unsafe { TilesMut::new(self.0.cursor, outer, inner) }
     }
 }
 
 impl<C: Cursor, L: Windows> ArrayRef<C, L> {
     #[inline]
     #[must_use]
-    pub fn windows(&self, window_shape: &L::Shape) -> Option<Tiles<'_, C, L::Outer, L::Window>> {
+    pub fn try_windows(
+        &self,
+        window_shape: &L::Shape,
+    ) -> Option<Tiles<'_, C, L::Outer, L::Window>> {
         let (outer, inner) = self.0.layout.windows_plan(window_shape)?.into_parts();
         Some(Tiles::new(self.0.cursor, outer, inner))
+    }
+
+    #[inline]
+    #[track_caller]
+    #[must_use]
+    pub fn windows(&self, window_shape: &L::Shape) -> Tiles<'_, C, L::Outer, L::Window> {
+        let Some(plan) = self.0.layout.windows_plan(window_shape) else {
+            panic_invalid_tile_shape("windows", window_shape, self.0.layout.shape());
+        };
+        let (outer, inner) = plan.into_parts();
+        Tiles::new(self.0.cursor, outer, inner)
     }
 }
 
 impl<C: CursorMut, L: Windows> ArrayRef<C, L> {
     #[inline]
     #[must_use]
-    pub fn windows_mut(
+    pub fn try_windows_mut(
         &mut self,
         window_shape: &L::Shape,
     ) -> Option<WindowsMut<'_, C, L::Outer, L::Window>> {
-        if !self.0.layout.is_unique() {
-            return None;
-        }
         let (outer, inner) = self.0.layout.windows_plan(window_shape)?.into_parts();
         Some(unsafe { WindowsMut::new(self.0.cursor, outer, inner) })
+    }
+
+    #[inline]
+    #[track_caller]
+    #[must_use]
+    pub fn windows_mut(
+        &mut self,
+        window_shape: &L::Shape,
+    ) -> WindowsMut<'_, C, L::Outer, L::Window> {
+        let Some(plan) = self.0.layout.windows_plan(window_shape) else {
+            panic_invalid_tile_shape("windows_mut", window_shape, self.0.layout.shape());
+        };
+        let (outer, inner) = plan.into_parts();
+        unsafe { WindowsMut::new(self.0.cursor, outer, inner) }
     }
 }
 
@@ -370,6 +441,15 @@ impl<'a, C: Cursor, L: Layout> IntoIterator for &'a ArrayRef<C, L> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
+    }
+}
+
+impl<'a, C: CursorMut, L: Layout> IntoIterator for &'a mut ArrayRef<C, L> {
+    type Item = C::ItemMut<'a>;
+    type IntoIter = OffsetIterMut<'a, C, L>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
     }
 }
 
@@ -538,6 +618,9 @@ impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
     where
         S: CursorStorageMut<Cursor = C>,
     {
+        if !layout.is_unique() {
+            return None;
+        }
         validate_cursor_storage_layout(storage, &layout, zero_position)?;
         let cursor = unsafe { storage.cursor_at_mut(zero_position) };
         Some(Self {
@@ -565,6 +648,9 @@ impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
 impl<'a, T, L: Layout> ArrayViewMut<'a, PtrCursor<T>, L> {
     #[must_use]
     pub fn try_from_slice(mut slice: &'a mut [T], layout: L, zero_position: usize) -> Option<Self> {
+        if !layout.is_unique() {
+            return None;
+        }
         validate_cursor_storage_layout(&slice, &layout, zero_position)?;
         let cursor = unsafe { slice.cursor_at_mut(zero_position) };
         Some(Self {
@@ -596,6 +682,15 @@ impl<'a, C: CursorMut, L: Layout> IntoIterator for &'a ArrayViewMut<'_, C, L> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
+    }
+}
+
+impl<'a, C: CursorMut, L: Layout> IntoIterator for &'a mut ArrayViewMut<'_, C, L> {
+    type Item = C::ItemMut<'a>;
+    type IntoIter = OffsetIterMut<'a, C, L>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
     }
 }
 
@@ -657,6 +752,9 @@ where
 impl<O: StableStorage, L: Layout> Array<O, L> {
     #[must_use]
     pub fn try_new(owner: O, layout: L, zero_position: usize) -> Option<Self> {
+        if !layout.is_unique() {
+            return None;
+        }
         validate_cursor_storage_layout(&owner, &layout, zero_position)?;
         let cursor = unsafe { owner.cursor_at(zero_position) };
         Some(Self {
@@ -716,6 +814,19 @@ where
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
+    }
+}
+
+impl<'a, O, L: Layout> IntoIterator for &'a mut Array<O, L>
+where
+    O: StableStorage + CursorStorageMut,
+    O::Cursor: CursorMut + 'a,
+{
+    type Item = <O::Cursor as CursorMut>::ItemMut<'a>;
+    type IntoIter = OffsetIterMut<'a, O::Cursor, L>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
     }
 }
 
@@ -802,4 +913,39 @@ fn element_span(min: isize, max: isize) -> Option<usize> {
 fn validate_byte_span<T>(element_span: usize) -> Option<()> {
     let byte_span = element_span.checked_mul(size_of::<T>())?;
     (byte_span <= isize::MAX.unsigned_abs()).then_some(())
+}
+
+struct ShapeDisplay<'a, S: Shape + ?Sized>(&'a S);
+
+impl<S: Shape + ?Sized> fmt::Display for ShapeDisplay<'_, S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[")?;
+        for (i, len) in self.0.iter_lens().enumerate() {
+            if i > 0 {
+                f.write_str(", ")?;
+            }
+            write!(f, "{len}")?;
+        }
+        f.write_str("]")
+    }
+}
+
+#[cold]
+#[inline(never)]
+#[track_caller]
+#[expect(clippy::panic, reason = "panicking shorthand helper")]
+fn panic_axis_out_of_bounds(axis: usize, ndim: usize) -> ! {
+    panic!("axis {axis} out of bounds for array of rank {ndim}");
+}
+
+#[cold]
+#[inline(never)]
+#[track_caller]
+#[expect(clippy::panic, reason = "panicking shorthand helper")]
+fn panic_invalid_tile_shape<S: Shape + ?Sized>(op: &str, tile_shape: &S, array_shape: &S) -> ! {
+    panic!(
+        "invalid {op} shape {} for array of shape {}",
+        ShapeDisplay(tile_shape),
+        ShapeDisplay(array_shape),
+    );
 }

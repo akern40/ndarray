@@ -40,6 +40,9 @@ impl<O: StableStorage, L: Layout> ArcArray<O, L> {
 
     #[must_use]
     pub fn try_from_arc(owner: Arc<O>, layout: L, zero_position: usize) -> Option<Self> {
+        if !layout.is_unique() {
+            return None;
+        }
         validate_cursor_storage_layout(&*owner, &layout, zero_position)?;
         let cursor = unsafe { owner.cursor_at(zero_position) };
         let parts = unsafe { RawArrayParts::new(cursor, layout) };
@@ -198,6 +201,9 @@ impl<O: StableStorage, L: Layout> RcArray<O, L> {
 
     #[must_use]
     pub fn try_from_rc(owner: Rc<O>, layout: L, zero_position: usize) -> Option<Self> {
+        if !layout.is_unique() {
+            return None;
+        }
         validate_cursor_storage_layout(&*owner, &layout, zero_position)?;
         let cursor = unsafe { owner.cursor_at(zero_position) };
         let parts = unsafe { RawArrayParts::new(cursor, layout) };

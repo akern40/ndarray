@@ -202,3 +202,12 @@ fn ensure_unique_is_panic_safe_on_old_owner_drop_and_arc_is_send_sync() {
         assert_eq!(arr.get(&[1]).map(|x| x.value), Some(40));
     }
 }
+
+#[test]
+fn shared_arrays_reject_non_unique_layouts() {
+    let Some(aliased) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([0, 1])) else {
+        unreachable!();
+    };
+    assert!(ArcArray::try_new(OwnedBuf::from(vec![1_i32, 2, 3]), aliased, 0).is_none());
+    assert!(RcArray::try_new(OwnedBuf::from(vec![1_i32, 2, 3]), aliased, 0).is_none());
+}
