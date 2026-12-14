@@ -3,7 +3,7 @@ use core::fmt;
 use core::mem::MaybeUninit;
 
 use nd_layout::{Layout, Order, Shape};
-use nd_storage::{Cursor, CursorMut};
+use nd_storage::Cursor;
 
 use crate::ArrayRef;
 
@@ -154,64 +154,6 @@ where
                 });
         }
     })
-}
-
-pub struct UnordTraversalMut<'a, C: CursorMut, L: Layout> {
-    cursor: C,
-    layout: &'a L,
-    _marker: core::marker::PhantomData<&'a mut C>,
-}
-
-impl<C: CursorMut, L: Layout> fmt::Debug for UnordTraversalMut<'_, C, L> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("UnordTraversalMut").finish_non_exhaustive()
-    }
-}
-
-impl<'a, C: CursorMut, L: Layout> UnordTraversalMut<'a, C, L> {
-    pub(crate) fn new(array: &'a mut ArrayRef<C, L>) -> Self {
-        Self {
-            cursor: array.cursor(),
-            layout: array.layout(),
-            _marker: core::marker::PhantomData,
-        }
-    }
-
-    #[inline]
-    pub fn for_each<F>(self, mut f: F)
-    where
-        F: FnMut(C::ItemMut<'a>),
-    {
-        let base = self.cursor;
-        self.layout
-            .fold_unordered_runs((), |(), offset, len, stride| {
-                for step in 0..len {
-                    let mut cursor = base;
-                    let run_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
-                    unsafe { cursor.advance(run_offset) };
-                    f(unsafe { cursor.read_mut() });
-                }
-            });
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn fold<B, F>(self, init: B, mut f: F) -> B
-    where
-        F: FnMut(B, C::ItemMut<'a>) -> B,
-    {
-        let base = self.cursor;
-        self.layout
-            .fold_unordered_runs(init, |mut acc, offset, len, stride| {
-                for step in 0..len {
-                    let mut cursor = base;
-                    let run_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
-                    unsafe { cursor.advance(run_offset) };
-                    acc = f(acc, unsafe { cursor.read_mut() });
-                }
-                acc
-            })
-    }
 }
 
 #[cfg(kani)]
