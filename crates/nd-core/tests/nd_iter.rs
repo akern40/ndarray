@@ -232,3 +232,82 @@ fn unordered_indexed_walks_true_memory_order_for_col_major_and_inverted() {
         ]
     );
 }
+
+#[test]
+fn subarray_tiles_lanes_chunks_windows() {
+    let mut arr = make_2d((1..=16).collect(), [4, 4]);
+
+    // 1D lanes -> nested 1D IntoIterator!
+    let row_sums: Vec<i32> = arr
+        .axis(1)
+        .lanes()
+        .into_iter_ord(Order::RowMajor)
+        .map(|lane| lane.into_iter().copied().sum::<i32>())
+        .into_iter()
+        .collect();
+    assert_eq!(row_sums, vec![10, 26, 42, 58]);
+
+    // 2D exact chunks -> ordered ColMajor with .indexed() and nested IntoNdIter
+    let chunk_shape = ShapeN::new([2, 2]);
+    let chunk_sums: Vec<([usize; 2], i32)> = arr
+        .exact_chunks(&chunk_shape)
+        .into_iter_ord(Order::ColMajor)
+        .map(|tile| tile.into_iter_unord().fold(0, |a, &x| a + x))
+        .indexed()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        chunk_sums,
+        vec![
+            ([0, 0], 1 + 2 + 5 + 6),
+            ([1, 0], 9 + 10 + 13 + 14),
+            ([0, 1], 3 + 4 + 7 + 8),
+            ([1, 1], 11 + 12 + 15 + 16),
+        ]
+    );
+
+    // 2D windows -> unordered fold + split_at
+    let (wl, wr) = arr
+        .windows(&chunk_shape)
+        .into_iter_unord()
+        .axis(0)
+        .and_then(|ax| ax.split_at(1))
+        .unwrap();
+    let count_l = wl.fold(0usize, |c, _w| c + 1);
+    let count_r = wr.fold(0usize, |c, _w| c + 1);
+    assert_eq!((count_l, count_r), (3, 6));
+
+    // Mutable exact chunks via IntoNdIter: add tile index * 100 to each tile
+    arr.exact_chunks_mut(&chunk_shape)
+        .into_iter_unord()
+        .for_each_indexed(|[tr, tc], tile| {
+            let delta = i32::try_from(tr * 2 + tc).unwrap() * 100;
+            tile.into_iter_unord().for_each(|x| *x += delta);
+        });
+    assert_eq!(arr.get(&[0, 0]), Some(&1));
+    assert_eq!(arr.get(&[0, 2]), Some(&103));
+    assert_eq!(arr.get(&[2, 0]), Some(&209));
+    assert_eq!(arr.get(&[2, 2]), Some(&311));
+
+    // Keep ArrayView import exercised
+    let _: ArrayView<'_, _, _> = arr.view();
+}
+
+#[test]
+fn unordered_indexed_tiles_walk_col_major_outer_order() {
+    let tile_data: Vec<i32> = (1..=16).collect();
+    let cm_4x4 = StridedLayoutN::col_major(ShapeN::new([4, 4])).unwrap();
+    let cm_arr = ArrayView::try_from_slice(&tile_data, cm_4x4, 0).unwrap();
+    let chunk_shape = ShapeN::new([2, 2]);
+    let mut tile_coords = Vec::new();
+    cm_arr
+        .exact_chunks(&chunk_shape)
+        .into_iter_unord()
+        .for_each_indexed(|&idx, tile| {
+            tile_coords.push((idx, *tile.get(&[0, 0]).unwrap()));
+        });
+    assert_eq!(
+        tile_coords,
+        vec![([0, 0], 1), ([1, 0], 3), ([0, 1], 9), ([1, 1], 11)]
+    );
+}
