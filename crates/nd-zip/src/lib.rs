@@ -6,10 +6,13 @@ extern crate alloc;
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 
+use core::borrow::Borrow;
 use core::fmt;
 use core::marker::PhantomData;
+use core::ops::ControlFlow;
 
 use nd_core::{ArrayView, ArrayViewMut, TileIter, TileIterMut, Tiles, TilesMut};
+use nd_iter::{IndexOwned, IntoNdIter, NdIter, OrderedNdIter, SplitNdIter, TrustedNdIter};
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
 use nd_layout::{
@@ -700,6 +703,89 @@ impl<const K: usize> ZipPlan<K> {
         }
         init
     }
+
+    #[inline]
+    fn try_run_indexed<Sh, B, F>(&self, shape: &Sh, mut init: B, mut f: F) -> ControlFlow<B, B>
+    where
+        Sh: IndexOwned,
+        F: FnMut(B, &<Sh as IndexSpace>::Index, [isize; K]) -> ControlFlow<B, B>,
+    {
+        if self.is_empty {
+            return ControlFlow::Continue(init);
+        }
+        let mut logical = shape.zero_index();
+        let outer = self.outer.as_slice();
+        let inner = self.inner;
+        if outer.is_empty() {
+            let mut offsets = [0_isize; K];
+            for step in 0..inner.len {
+                if let Some(slot) = Sh::index_as_mut_slice(&mut logical).get_mut(inner.axis) {
+                    *slot = step;
+                }
+                match f(init, Sh::index_ref(&logical), offsets) {
+                    ControlFlow::Continue(next) => init = next,
+                    ControlFlow::Break(done) => return ControlFlow::Break(done),
+                }
+                for (off, &stride) in offsets.iter_mut().zip(inner.strides.iter()) {
+                    *off = off.wrapping_add(stride);
+                }
+            }
+            return ControlFlow::Continue(init);
+        }
+
+        let outer_len = outer.len();
+        if outer_len <= INLINE_CAP {
+            let mut coords = [0_usize; INLINE_CAP];
+            let mut base = [0_isize; K];
+            loop {
+                let mut offsets = base;
+                for step in 0..inner.len {
+                    if let Some(slot) = Sh::index_as_mut_slice(&mut logical).get_mut(inner.axis) {
+                        *slot = step;
+                    }
+                    match f(init, Sh::index_ref(&logical), offsets) {
+                        ControlFlow::Continue(next) => init = next,
+                        ControlFlow::Break(done) => return ControlFlow::Break(done),
+                    }
+                    for (off, &stride) in offsets.iter_mut().zip(inner.strides.iter()) {
+                        *off = off.wrapping_add(stride);
+                    }
+                }
+                let Some(coord_slice) = coords.get_mut(..outer_len) else {
+                    break;
+                };
+                if !advance_outer_indexed::<K, Sh>(outer, coord_slice, &mut logical, &mut base) {
+                    break;
+                }
+            }
+            return ControlFlow::Continue(init);
+        }
+
+        #[cfg(feature = "alloc")]
+        {
+            let mut coords = alloc::vec![0_usize; outer_len];
+            let mut base = [0_isize; K];
+            loop {
+                let mut offsets = base;
+                for step in 0..inner.len {
+                    if let Some(slot) = Sh::index_as_mut_slice(&mut logical).get_mut(inner.axis) {
+                        *slot = step;
+                    }
+                    match f(init, Sh::index_ref(&logical), offsets) {
+                        ControlFlow::Continue(next) => init = next,
+                        ControlFlow::Break(done) => return ControlFlow::Break(done),
+                    }
+                    for (off, &stride) in offsets.iter_mut().zip(inner.strides.iter()) {
+                        *off = off.wrapping_add(stride);
+                    }
+                }
+                if !advance_outer_indexed::<K, Sh>(outer, &mut coords, &mut logical, &mut base) {
+                    break;
+                }
+            }
+        }
+        ControlFlow::Continue(init)
+    }
 }
 
 #[inline]
@@ -876,6 +962,41 @@ fn advance_outer<const K: usize>(
     false
 }
 
+fn advance_outer_indexed<const K: usize, Sh: IndexOwned>(
+    outer: &[ZipAxis<K>],
+    coords: &mut [usize],
+    logical: &mut Sh::OwnedIndex,
+    base: &mut [isize; K],
+) -> bool {
+    let logical_slice = Sh::index_as_mut_slice(logical);
+    for (axis, coord) in outer.iter().zip(coords.iter_mut()).rev() {
+        let cur = *coord;
+        if cur + 1 < axis.len {
+            let next = cur + 1;
+            *coord = next;
+            if let Some(slot) = logical_slice.get_mut(axis.axis) {
+                *slot = next;
+            }
+            for (off, &stride) in base.iter_mut().zip(axis.strides.iter()) {
+                *off = off.wrapping_add(stride);
+            }
+            return true;
+        }
+        *coord = 0;
+        if let Some(slot) = logical_slice.get_mut(axis.axis) {
+            *slot = 0;
+        }
+        let Ok(reset) = isize::try_from(cur) else {
+            recompute_base(outer, coords, base);
+            return true;
+        };
+        for (off, &stride) in base.iter_mut().zip(axis.strides.iter()) {
+            *off = off.wrapping_sub(reset.wrapping_mul(stride));
+        }
+    }
+    false
+}
+
 fn recompute_base<const K: usize>(outer: &[ZipAxis<K>], coords: &[usize], base: &mut [isize; K]) {
     *base = [0_isize; K];
     for (axis, &coord) in outer.iter().zip(coords.iter()) {
@@ -1026,6 +1147,130 @@ macro_rules! zip_fold_lockstep {
     }};
 }
 
+macro_rules! zip_try_fold_indexed_lockstep {
+    ($plan:expr, $shape:expr, $init:expr, $f:expr; $(($P:ident, $p:ident, $c:ident, $i:tt)),+) => {{
+        let mut init = $init;
+        if !$plan.is_empty {
+            let mut logical = $shape.zero_index();
+            let outer = $plan.outer.as_slice();
+            let inner = $plan.inner;
+            $(let mut $c = $p.into_cursor();)+
+            if outer.is_empty() {
+                for step_idx in 0..inner.len {
+                    if let Some(slot) = <P0::Shape as IndexOwned>::index_as_mut_slice(&mut logical).get_mut(inner.axis) {
+                        *slot = step_idx;
+                    }
+                    let item = (
+                        $(unsafe {
+                            $P::read_at_step(
+                                &$c,
+                                inner.axis,
+                                step_idx,
+                                inner.strides.get($i).copied().unwrap_or(0),
+                            )
+                        },)+
+                    );
+                    match $f(init, <P0::Shape as IndexOwned>::index_ref(&logical), item) {
+                        ControlFlow::Continue(next) => init = next,
+                        ControlFlow::Break(done) => return ControlFlow::Break(done),
+                    }
+                }
+            } else {
+                let outer_len = outer.len();
+                let mut inline_coords = [0_usize; INLINE_CAP];
+                #[cfg(feature = "alloc")]
+                let mut heap_coords = if outer_len > INLINE_CAP {
+                    alloc::vec![0_usize; outer_len]
+                } else {
+                    Vec::new()
+                };
+                let coords: &mut [usize] = if outer_len <= INLINE_CAP {
+                    inline_coords.get_mut(..outer_len).unwrap_or(&mut [])
+                } else {
+                    #[cfg(feature = "alloc")]
+                    {
+                        heap_coords.as_mut_slice()
+                    }
+                    #[cfg(not(feature = "alloc"))]
+                    {
+                        &mut []
+                    }
+                };
+                loop {
+                    for step_idx in 0..inner.len {
+                        if let Some(slot) = <P0::Shape as IndexOwned>::index_as_mut_slice(&mut logical).get_mut(inner.axis) {
+                            *slot = step_idx;
+                        }
+                        let item = (
+                            $(unsafe {
+                                $P::read_at_step(
+                                    &$c,
+                                    inner.axis,
+                                    step_idx,
+                                    inner.strides.get($i).copied().unwrap_or(0),
+                                )
+                            },)+
+                        );
+                        match $f(init, <P0::Shape as IndexOwned>::index_ref(&logical), item) {
+                            ControlFlow::Continue(next) => init = next,
+                            ControlFlow::Break(done) => return ControlFlow::Break(done),
+                        }
+                    }
+                    let mut advanced = false;
+                    let logical_slice = <P0::Shape as IndexOwned>::index_as_mut_slice(&mut logical);
+                    for (ax, coord) in outer.iter().zip(coords.iter_mut()).rev() {
+                        let cur = *coord;
+                        if cur + 1 < ax.len {
+                            let next = cur + 1;
+                            *coord = next;
+                            if let Some(slot) = logical_slice.get_mut(ax.axis) {
+                                *slot = next;
+                            }
+                            $(
+                                let stride = ax.strides.get($i).copied().unwrap_or(0);
+                                unsafe { $P::advance_axis(&mut $c, ax.axis, 1, stride) };
+                            )+
+                            advanced = true;
+                            break;
+                        }
+                        *coord = 0;
+                        if let Some(slot) = logical_slice.get_mut(ax.axis) {
+                            *slot = 0;
+                        }
+                        if cur > 0 {
+                            let reset = cur.cast_signed().wrapping_neg();
+                            $(
+                                let stride = ax.strides.get($i).copied().unwrap_or(0);
+                                unsafe { $P::advance_axis(&mut $c, ax.axis, reset, stride) };
+                            )+
+                        }
+                    }
+                    if !advanced {
+                        break;
+                    }
+                }
+            }
+        }
+        ControlFlow::Continue(init)
+    }};
+}
+
+#[derive(Debug)]
+pub struct ZipOrdIter<P> {
+    producers: P,
+    order: Order,
+}
+
+#[derive(Debug)]
+pub struct ZipUnordIter<P> {
+    producers: P,
+}
+
+#[derive(Debug)]
+pub struct ZipIntoIter<I> {
+    iters: I,
+}
+
 macro_rules! impl_zip_arity {
     ($k:expr; $(($P:ident, $p:ident, $c:ident, $l:ident, $r:ident, $i:tt)),+) => {
         impl<$($P: Producer),+> Zip<($($P,)+)> {
@@ -1118,6 +1363,290 @@ macro_rules! impl_zip_arity {
                         }
                     }
                     None => zip_fold_fallback!(order.unwrap_or(Order::RowMajor), init, f; $(($p, $r)),+),
+                }
+            }
+        }
+
+        impl<$($P: Iterator),+> Iterator for ZipIntoIter<($($P,)+)> {
+            type Item = ($($P::Item,)+);
+
+            #[inline]
+            fn next(&mut self) -> Option<Self::Item> {
+                Some(($(self.iters.$i.next()?,)+))
+            }
+
+            #[inline]
+            fn size_hint(&self) -> (usize, Option<usize>) {
+                self.iters.0.size_hint()
+            }
+        }
+
+        impl<$($P: Producer),+> IntoIterator for ZipOrdIter<($($P,)+)> {
+            type Item = ($($P::Item,)+);
+            type IntoIter = ZipIntoIter<($($P::IntoItems,)+)>;
+
+            #[inline]
+            fn into_iter(self) -> Self::IntoIter {
+                let order = self.order;
+                let ($($p,)+) = self.producers;
+                ZipIntoIter {
+                    iters: ($($p.into_items(order),)+),
+                }
+            }
+        }
+
+        impl<$($P: Producer),+> NdIter for ZipOrdIter<($($P,)+)>
+        where
+            P0::Shape: IndexOwned + Clone,
+            Indices<P0::Shape>: From<P0::Shape> + IterInOrder<P0::Shape>,
+            IndicesIter<P0::Shape>: Iterator<Item = <P0::Shape as IndexOwned>::OwnedIndex>,
+            <P0::Shape as IndexOwned>::OwnedIndex: Borrow<<P0::Shape as IndexSpace>::Index>,
+        {
+            type Item = ($($P::Item,)+);
+            type Shape = P0::Shape;
+
+            #[inline]
+            fn shape(&self) -> &Self::Shape {
+                self.producers.0.shape()
+            }
+
+            #[inline]
+            fn fold<B, F>(self, init: B, mut f: F) -> B
+            where
+                F: FnMut(B, Self::Item) -> B,
+            {
+                let zip_iter = ZipIter {
+                    producers: self.producers,
+                    order: Some(self.order),
+                };
+                zip_iter.fold(init, |acc, $($p),+| f(acc, ($($p,)+)))
+            }
+
+            #[inline]
+            fn try_fold_indexed<B, F>(self, mut init: B, mut f: F) -> ControlFlow<B, B>
+            where
+                F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
+            {
+                let order = self.order;
+                let ($($p,)+) = self.producers;
+                let allow_coalesce = const { $($P::CAN_COALESCE)&&+ };
+                let shape = first_ident!($($p),+).shape().clone();
+                match ZipPlan::<$k>::build(&shape, false, Some(order), |axis| {
+                    Some([$($p.axis_stride(axis)?),+])
+                }) {
+                    Some(plan) => {
+                        if allow_coalesce {
+                            $(let $c = $p.into_cursor();)+
+                            plan.try_run_indexed(&shape, init, |acc, idx, offsets| {
+                                $(
+                                    let mut $p = $c.clone();
+                                    let offset = offsets.get($i).copied().unwrap_or(0);
+                                    unsafe { $P::advance_cursor(&mut $p, offset) };
+                                    let $p = unsafe { $P::read_cursor($p) };
+                                )+
+                                f(acc, idx, ($($p,)+))
+                            })
+                        } else {
+                            zip_try_fold_indexed_lockstep!(plan, &shape, init, f; $(($P, $p, $c, $i)),+)
+                        }
+                    }
+                    None => {
+                        let indices = Indices::from(shape).iter_in(order);
+                        let mut items = ZipIntoIter {
+                            iters: ($($p.into_items(order),)+),
+                        };
+                        for owned in indices {
+                            let Some(item) = items.next() else {
+                                break;
+                            };
+                            match f(init, owned.borrow(), item) {
+                                ControlFlow::Continue(next) => init = next,
+                                ControlFlow::Break(done) => return ControlFlow::Break(done),
+                            }
+                        }
+                        ControlFlow::Continue(init)
+                    }
+                }
+            }
+        }
+
+        // SAFETY: `Indices::iter_in` visits every coordinate in `0..shape` exactly once.
+        unsafe impl<$($P: Producer),+> TrustedNdIter for ZipOrdIter<($($P,)+)>
+        where
+            P0::Shape: IndexOwned + Clone,
+            Indices<P0::Shape>: From<P0::Shape> + IterInOrder<P0::Shape>,
+            IndicesIter<P0::Shape>: Iterator<Item = <P0::Shape as IndexOwned>::OwnedIndex>,
+            <P0::Shape as IndexOwned>::OwnedIndex: Borrow<<P0::Shape as IndexSpace>::Index>,
+        {
+        }
+
+        impl<$($P: Producer),+> OrderedNdIter for ZipOrdIter<($($P,)+)>
+        where
+            P0::Shape: IndexOwned + Clone,
+            Indices<P0::Shape>: From<P0::Shape> + IterInOrder<P0::Shape>,
+            IndicesIter<P0::Shape>: Iterator<Item = <P0::Shape as IndexOwned>::OwnedIndex>,
+            <P0::Shape as IndexOwned>::OwnedIndex: Borrow<<P0::Shape as IndexSpace>::Index>,
+        {
+            #[inline]
+            fn order(&self) -> Order {
+                self.order
+            }
+        }
+
+        impl<$($P: SplitProducer),+> SplitNdIter for ZipOrdIter<($($P,)+)>
+        where
+            P0::Shape: IndexOwned + Clone,
+            Indices<P0::Shape>: From<P0::Shape> + IterInOrder<P0::Shape>,
+            IndicesIter<P0::Shape>: Iterator<Item = <P0::Shape as IndexOwned>::OwnedIndex>,
+            <P0::Shape as IndexOwned>::OwnedIndex: Borrow<<P0::Shape as IndexSpace>::Index>,
+        {
+            #[inline]
+            fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
+                let ($($p,)+) = self.producers;
+                $(let ($l, $r) = $p.split_at(axis, index)?;)+
+                Some((
+                    Self {
+                        producers: ($($l,)+),
+                        order: self.order,
+                    },
+                    Self {
+                        producers: ($($r,)+),
+                        order: self.order,
+                    },
+                ))
+            }
+        }
+
+        impl<$($P: Producer),+> NdIter for ZipUnordIter<($($P,)+)>
+        where
+            P0::Shape: IndexOwned + Clone,
+            Indices<P0::Shape>: From<P0::Shape> + IterInOrder<P0::Shape>,
+            IndicesIter<P0::Shape>: Iterator<Item = <P0::Shape as IndexOwned>::OwnedIndex>,
+            <P0::Shape as IndexOwned>::OwnedIndex: Borrow<<P0::Shape as IndexSpace>::Index>,
+        {
+            type Item = ($($P::Item,)+);
+            type Shape = P0::Shape;
+
+            #[inline]
+            fn shape(&self) -> &Self::Shape {
+                self.producers.0.shape()
+            }
+
+            #[inline]
+            fn fold<B, F>(self, init: B, mut f: F) -> B
+            where
+                F: FnMut(B, Self::Item) -> B,
+            {
+                let zip_iter = ZipIter {
+                    producers: self.producers,
+                    order: None,
+                };
+                zip_iter.fold(init, |acc, $($p),+| f(acc, ($($p,)+)))
+            }
+
+            #[inline]
+            fn try_fold_indexed<B, F>(self, mut init: B, mut f: F) -> ControlFlow<B, B>
+            where
+                F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
+            {
+                let ($($p,)+) = self.producers;
+                let allow_coalesce = const { $($P::CAN_COALESCE)&&+ };
+                let shape = first_ident!($($p),+).shape().clone();
+                match ZipPlan::<$k>::build(&shape, false, None, |axis| {
+                    Some([$($p.axis_stride(axis)?),+])
+                }) {
+                    Some(plan) => {
+                        if allow_coalesce {
+                            $(let $c = $p.into_cursor();)+
+                            plan.try_run_indexed(&shape, init, |acc, idx, offsets| {
+                                $(
+                                    let mut $p = $c.clone();
+                                    let offset = offsets.get($i).copied().unwrap_or(0);
+                                    unsafe { $P::advance_cursor(&mut $p, offset) };
+                                    let $p = unsafe { $P::read_cursor($p) };
+                                )+
+                                f(acc, idx, ($($p,)+))
+                            })
+                        } else {
+                            zip_try_fold_indexed_lockstep!(plan, &shape, init, f; $(($P, $p, $c, $i)),+)
+                        }
+                    }
+                    None => {
+                        let indices = Indices::from(shape).iter_in(Order::RowMajor);
+                        let mut items = ZipIntoIter {
+                            iters: ($($p.into_items(Order::RowMajor),)+),
+                        };
+                        for owned in indices {
+                            let Some(item) = items.next() else {
+                                break;
+                            };
+                            match f(init, owned.borrow(), item) {
+                                ControlFlow::Continue(next) => init = next,
+                                ControlFlow::Break(done) => return ControlFlow::Break(done),
+                            }
+                        }
+                        ControlFlow::Continue(init)
+                    }
+                }
+            }
+        }
+
+        // SAFETY: `Indices::iter_in` visits every coordinate in `0..shape` exactly once.
+        unsafe impl<$($P: Producer),+> TrustedNdIter for ZipUnordIter<($($P,)+)>
+        where
+            P0::Shape: IndexOwned + Clone,
+            Indices<P0::Shape>: From<P0::Shape> + IterInOrder<P0::Shape>,
+            IndicesIter<P0::Shape>: Iterator<Item = <P0::Shape as IndexOwned>::OwnedIndex>,
+            <P0::Shape as IndexOwned>::OwnedIndex: Borrow<<P0::Shape as IndexSpace>::Index>,
+        {
+        }
+
+        impl<$($P: SplitProducer),+> SplitNdIter for ZipUnordIter<($($P,)+)>
+        where
+            P0::Shape: IndexOwned + Clone,
+            Indices<P0::Shape>: From<P0::Shape> + IterInOrder<P0::Shape>,
+            IndicesIter<P0::Shape>: Iterator<Item = <P0::Shape as IndexOwned>::OwnedIndex>,
+            <P0::Shape as IndexOwned>::OwnedIndex: Borrow<<P0::Shape as IndexSpace>::Index>,
+        {
+            #[inline]
+            fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
+                let ($($p,)+) = self.producers;
+                $(let ($l, $r) = $p.split_at(axis, index)?;)+
+                Some((
+                    Self {
+                        producers: ($($l,)+),
+                    },
+                    Self {
+                        producers: ($($r,)+),
+                    },
+                ))
+            }
+        }
+
+        impl<$($P: Producer),+> IntoNdIter for Zip<($($P,)+)>
+        where
+            P0::Shape: IndexOwned + Clone,
+            Indices<P0::Shape>: From<P0::Shape> + IterInOrder<P0::Shape>,
+            IndicesIter<P0::Shape>: Iterator<Item = <P0::Shape as IndexOwned>::OwnedIndex>,
+            <P0::Shape as IndexOwned>::OwnedIndex: Borrow<<P0::Shape as IndexSpace>::Index>,
+        {
+            type Item = ($($P::Item,)+);
+            type Shape = P0::Shape;
+            type Ord = ZipOrdIter<($($P,)+)>;
+            type Unord = ZipUnordIter<($($P,)+)>;
+
+            #[inline]
+            fn into_iter_ord(self, order: Order) -> Self::Ord {
+                ZipOrdIter {
+                    producers: self.producers,
+                    order,
+                }
+            }
+
+            #[inline]
+            fn into_iter_unord(self) -> Self::Unord {
+                ZipUnordIter {
+                    producers: self.producers,
                 }
             }
         }
