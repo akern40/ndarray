@@ -1,15 +1,19 @@
 use core::borrow::Borrow;
 use core::fmt;
 use core::marker::PhantomData;
+use core::mem::MaybeUninit;
 use core::ops::ControlFlow;
 
 use nd_iter::{
-    IndexOwned, IndexedPlan, IntoNdIter, NdIter, OrderedNdIter, SplitNdIter, TrustedNdIter,
+    CollectError, IndexOwned, IndexedPlan, IntoNdIter, NdIter, NdSink, NdSinkUninit, OrderedNdIter,
+    SplitNdIter, TrustedNdIter,
 };
-use nd_layout::{IndexSpace, Indices, IndicesIter, IterInOrder, Layout, Order, SplitAt};
-use nd_storage::{Cursor, CursorMut};
+use nd_layout::{
+    ConstRank, IndexSpace, Indices, IndicesIter, IterInOrder, Layout, Order, Shape, SplitAt,
+};
+use nd_storage::{Cursor, CursorMut, CursorStorageMut, PtrCursor, StableStorage};
 
-use crate::{ArrayRef, ArrayView, ArrayViewMut};
+use crate::{Array, ArrayRef, ArrayView, ArrayViewMut, OffsetIter, OffsetIterMut};
 
 #[inline]
 fn try_fold_layout_indexed<L, B, F>(
@@ -822,5 +826,172 @@ where
     #[inline]
     fn into_iter_unord(self) -> Self::Unord {
         self.view_mut().into_iter_unord()
+    }
+}
+
+// --- 1-D degenerate-order IntoIterator impls (ConstRank<1>) ---
+
+impl<C: Cursor, L: Layout<NDim = ConstRank<1>>> ArrayRef<C, L> {
+    #[inline]
+    #[must_use]
+    pub fn iter(&self) -> OffsetIter<'_, C, L> {
+        self.iter_ord(Order::RowMajor)
+    }
+}
+
+impl<C: CursorMut, L: Layout<NDim = ConstRank<1>>> ArrayRef<C, L> {
+    #[inline]
+    #[must_use]
+    pub fn iter_mut(&mut self) -> OffsetIterMut<'_, C, L> {
+        self.iter_ord_mut(Order::RowMajor)
+    }
+}
+
+impl<'a, C: Cursor + 'a, L: Layout<NDim = ConstRank<1>>> IntoIterator for &'a ArrayRef<C, L> {
+    type Item = C::Item<'a>;
+    type IntoIter = OffsetIter<'a, C, L>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a, C: CursorMut + 'a, L: Layout<NDim = ConstRank<1>>> IntoIterator
+    for &'a mut ArrayRef<C, L>
+{
+    type Item = C::ItemMut<'a>;
+    type IntoIter = OffsetIterMut<'a, C, L>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
+}
+
+impl<'a, C: Cursor + 'a, L: Layout<NDim = ConstRank<1>>> IntoIterator for ArrayView<'a, C, L> {
+    type Item = C::Item<'a>;
+    type IntoIter = ArrayIntoIter<'a, C, L>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        let (cursor, layout) = self.into_parts();
+        ArrayIntoIter {
+            cursor,
+            offsets: layout.into_offsets(Order::RowMajor),
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<'a, C: CursorMut + 'a, L: Layout<NDim = ConstRank<1>>> IntoIterator
+    for ArrayViewMut<'a, C, L>
+{
+    type Item = C::ItemMut<'a>;
+    type IntoIter = ArrayIntoIterMut<'a, C, L>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        let (cursor, layout) = self.into_parts();
+        ArrayIntoIterMut {
+            cursor,
+            offsets: layout.into_offsets(Order::RowMajor),
+            _marker: PhantomData,
+        }
+    }
+}
+
+// --- NdSink / NdSinkUninit destination impls ---
+
+impl<T, L> NdSink<T, L::Shape> for ArrayRef<PtrCursor<T>, L>
+where
+    L: Layout,
+    L::Shape: IndexOwned,
+    <L::Shape as IndexSpace>::Index: Borrow<L::Index>,
+{
+    #[inline]
+    fn try_collect_from<I>(&mut self, iter: I) -> Result<(), CollectError>
+    where
+        I: NdIter<Item = T, Shape = L::Shape>,
+    {
+        if !self.layout().shape().eq_shape(iter.shape()) {
+            return Err(CollectError::ShapeMismatch);
+        }
+        let base = self.cursor();
+        let layout = self.layout();
+        iter.for_each_indexed(|idx, item| {
+            let offset = layout.offset_unchecked(idx.borrow());
+            let mut cursor = base;
+            // SAFETY: `shapes_equal` verified `idx` is in `0..layout.shape()`.
+            unsafe { cursor.advance(offset) };
+            // SAFETY: `&mut ArrayRef` guarantees unique mutable access to every element.
+            let slot = unsafe { cursor.read_mut() };
+            *slot = item;
+        });
+        Ok(())
+    }
+}
+
+impl<T, L> NdSink<T, L::Shape> for ArrayViewMut<'_, PtrCursor<T>, L>
+where
+    L: Layout,
+    L::Shape: IndexOwned,
+    <L::Shape as IndexSpace>::Index: Borrow<L::Index>,
+{
+    #[inline]
+    fn try_collect_from<I>(&mut self, iter: I) -> Result<(), CollectError>
+    where
+        I: NdIter<Item = T, Shape = L::Shape>,
+    {
+        (**self).try_collect_from(iter)
+    }
+}
+
+impl<T, O, L> NdSink<T, L::Shape> for Array<O, L>
+where
+    O: StableStorage<Cursor = PtrCursor<T>> + CursorStorageMut,
+    L: Layout,
+    L::Shape: IndexOwned,
+    <L::Shape as IndexSpace>::Index: Borrow<L::Index>,
+{
+    #[inline]
+    fn try_collect_from<I>(&mut self, iter: I) -> Result<(), CollectError>
+    where
+        I: NdIter<Item = T, Shape = L::Shape>,
+    {
+        (**self).try_collect_from(iter)
+    }
+}
+
+impl<'a, T, L> NdSinkUninit<T, L::Shape> for ArrayViewMut<'a, PtrCursor<MaybeUninit<T>>, L>
+where
+    L: Layout,
+    L::Shape: IndexOwned,
+    <L::Shape as IndexSpace>::Index: Borrow<L::Index>,
+{
+    type Initialized = ArrayViewMut<'a, PtrCursor<T>, L>;
+
+    #[inline]
+    fn try_collect_from_uninit<I>(self, iter: I) -> Result<Self::Initialized, CollectError>
+    where
+        I: TrustedNdIter<Item = T, Shape = L::Shape>,
+    {
+        if !self.layout().shape().eq_shape(iter.shape()) {
+            return Err(CollectError::ShapeMismatch);
+        }
+        let (base, layout) = self.into_parts();
+        iter.for_each_indexed(|idx, item| {
+            let offset = layout.offset_unchecked(idx.borrow());
+            let mut cursor = base;
+            // SAFETY: `shapes_equal` verified `idx` is in `0..layout.shape()`.
+            unsafe { cursor.advance(offset) };
+            // SAFETY: unique mutable layout guarantees non-aliasing access to each slot.
+            let slot = unsafe { cursor.read_mut() };
+            slot.write(item);
+        });
+        let init_cursor = PtrCursor::from_ptr(base.as_ptr().cast::<T>());
+        // SAFETY: `iter: TrustedNdIter` visited and initialized every logical index
+        // of `layout` exactly once, and `MaybeUninit<T>` has the same layout as `T`.
+        Ok(unsafe { ArrayViewMut::from_raw_parts(init_cursor, layout) })
     }
 }
