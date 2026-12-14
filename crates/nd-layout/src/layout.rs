@@ -1,4 +1,4 @@
-use crate::IndexSpace;
+use crate::{IndexSpace, Order};
 
 pub unsafe trait Layout: IndexSpace {
     type Offsets<'a>: Iterator<Item = isize>
@@ -29,26 +29,22 @@ pub unsafe trait Layout: IndexSpace {
         None
     }
 
-    fn offsets(&self) -> Self::Offsets<'_>;
+    fn offsets(&self, order: Order) -> Self::Offsets<'_>;
 
-    fn into_offsets(self) -> Self::IntoOffsets
+    fn into_offsets(self, order: Order) -> Self::IntoOffsets
     where
         Self: Sized;
 
     #[inline]
-    fn fold_ordered_runs<B, F>(&self, init: B, mut f: F) -> B
+    fn fold_ordered_runs<B, F>(&self, order: Order, init: B, mut f: F) -> B
     where
         F: FnMut(B, isize, usize, isize) -> B,
     {
-        self.offsets()
+        self.offsets(order)
             .fold(init, |acc, offset| f(acc, offset, 1, 1))
     }
 
-    #[inline]
     fn fold_unordered_runs<B, F>(&self, init: B, f: F) -> B
     where
-        F: FnMut(B, isize, usize, isize) -> B,
-    {
-        self.fold_ordered_runs(init, f)
-    }
+        F: FnMut(B, isize, usize, isize) -> B;
 }

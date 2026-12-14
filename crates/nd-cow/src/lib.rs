@@ -7,7 +7,7 @@ use core::fmt;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
 
-use nd_core::{Array, ArrayRef, ArrayView, OffsetIter, RawArrayParts};
+use nd_core::{Array, ArrayRef, ArrayView, RawArrayParts};
 use nd_layout::{IndexSpace, Layout, Order, Ranked};
 use nd_owned::OwnedBuf;
 use nd_storage::{Cursor, CursorMut, CursorStorageMut, PtrCursor, StableStorage};
@@ -21,7 +21,7 @@ impl<T: Clone, const N: usize> ToOwnedArray<StridedLayoutN<N>> for OwnedBuf<T> {
     fn to_owned_array(
         array: &ArrayRef<PtrCursor<T>, StridedLayoutN<N>>,
     ) -> Array<Self, StridedLayoutN<N>> {
-        let data: Vec<T> = array.collect();
+        let data: Vec<T> = array.collect_ord(Order::RowMajor);
         let buf = Self::from(data);
         let Some(layout) = StridedLayoutN::contiguous(*array.layout().shape(), Order::RowMajor)
         else {
@@ -38,7 +38,7 @@ impl<T: Clone> ToOwnedArray<StridedLayoutDyn> for OwnedBuf<T> {
     fn to_owned_array(
         array: &ArrayRef<PtrCursor<T>, StridedLayoutDyn>,
     ) -> Array<Self, StridedLayoutDyn> {
-        let data: Vec<T> = array.collect();
+        let data: Vec<T> = array.collect_ord(Order::RowMajor);
         let buf = Self::from(data);
         let Some(layout) =
             StridedLayoutDyn::contiguous(array.layout().shape().clone(), Order::RowMajor)
@@ -188,15 +188,6 @@ where
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.ensure_owned();
         unsafe { self.parts.as_array_ref_mut() }
-    }
-}
-
-impl<'a, O: StableStorage, L: Layout> IntoIterator for &'a CowArray<'_, O, L> {
-    type Item = <O::Cursor as Cursor>::Item<'a>;
-    type IntoIter = OffsetIter<'a, O::Cursor, L>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
     }
 }
 

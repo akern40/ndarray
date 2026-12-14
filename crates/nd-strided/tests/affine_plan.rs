@@ -28,7 +28,7 @@ fn empty_layout_produces_empty_plans() {
     let Some(unordered) = layout.unordered_plan() else {
         unreachable!()
     };
-    let Some(ordered) = layout.ordered_plan() else {
+    let Some(ordered) = layout.ordered_plan(Order::RowMajor) else {
         unreachable!()
     };
 
@@ -52,9 +52,9 @@ fn rank_zero_and_all_unit_layouts_yield_single_zero_offset() {
 
     for plan in [
         rank0.unordered_plan(),
-        rank0.ordered_plan(),
+        rank0.ordered_plan(Order::RowMajor),
         units.unordered_plan(),
-        units.ordered_plan(),
+        units.ordered_plan(Order::RowMajor),
     ] {
         let Some(plan) = plan else { unreachable!() };
         assert_eq!(plan.base_offset(), 0);
@@ -75,7 +75,7 @@ fn contiguous_row_and_col_major_coalesce_to_single_unit_axis() {
     let Some(row_unordered) = row.unordered_plan() else {
         unreachable!()
     };
-    let Some(row_ordered) = row.ordered_plan() else {
+    let Some(row_ordered) = row.ordered_plan(Order::RowMajor) else {
         unreachable!()
     };
     let Some(col_unordered) = col.unordered_plan() else {
@@ -96,7 +96,7 @@ fn negative_strides_flip_in_unordered_and_stay_negative_in_ordered() {
     let Some(unordered) = layout.unordered_plan() else {
         unreachable!()
     };
-    let Some(ordered) = layout.ordered_plan() else {
+    let Some(ordered) = layout.ordered_plan(Order::RowMajor) else {
         unreachable!()
     };
 
@@ -125,7 +125,7 @@ fn zero_strides_stay_outermost_in_unordered_and_coalesce_together() {
     let Some(unordered) = layout.unordered_plan() else {
         unreachable!()
     };
-    let Some(ordered) = layout.ordered_plan() else {
+    let Some(ordered) = layout.ordered_plan(Order::RowMajor) else {
         unreachable!()
     };
 
@@ -166,7 +166,7 @@ fn high_rank_dynamic_layout_uses_heap_fallback_correctly() {
         unreachable!()
     };
 
-    let Some(ordered) = layout.ordered_plan() else {
+    let Some(ordered) = layout.ordered_plan(Order::RowMajor) else {
         unreachable!()
     };
     let Some(unordered) = layout.unordered_plan() else {
@@ -176,15 +176,15 @@ fn high_rank_dynamic_layout_uses_heap_fallback_correctly() {
     assert_eq!(ordered.ndim(), 14);
     assert_eq!(unordered.ndim(), 14);
 
-    let expected: Vec<_> = layout.offsets().collect();
+    let expected: Vec<_> = layout.offsets(Order::RowMajor).collect();
     assert_eq!(ordered.offsets().collect::<Vec<_>>(), expected);
     assert_eq!(unordered.offsets().collect::<Vec<_>>(), expected);
 }
 
 fn check_layout_plans<L: AffineTraversal>(layout: &L) {
-    let expected: Vec<_> = layout.offsets().collect();
+    let expected: Vec<_> = layout.offsets(Order::RowMajor).collect();
 
-    let Some(ordered) = layout.ordered_plan() else {
+    let Some(ordered) = layout.ordered_plan(Order::RowMajor) else {
         unreachable!()
     };
     assert_minimally_coalesced(&ordered);
@@ -275,13 +275,13 @@ fn lane_plan_covers_exact_layout_offsets_3d(tc: TestCase) {
 
     let mut visited = Vec::new();
     for base in outer.into_offsets() {
-        for rel in lane.offsets() {
+        for rel in lane.offsets(Order::RowMajor) {
             visited.push(base + rel);
         }
     }
     visited.sort_unstable();
 
-    let mut expected: Vec<_> = layout.offsets().collect();
+    let mut expected: Vec<_> = layout.offsets(Order::RowMajor).collect();
     expected.sort_unstable();
     assert_eq!(visited, expected);
     assert_eq!(layout.lane_plan(3), None);

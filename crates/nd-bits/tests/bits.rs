@@ -13,10 +13,12 @@ fn bit_slice_cursor_traversal_and_collect_across_word_types() {
     let layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), Order::RowMajor).unwrap();
     let array = ArrayView::try_new(&bits, layout, 0).unwrap();
 
-    let collected: Vec<bool> = array.collect();
+    let collected: Vec<bool> = array.collect_ord(Order::RowMajor);
     assert_eq!(collected, vec![false, true, false, true, true, false]);
 
-    let ones = array.reduce(0_usize, |acc, bit| acc + usize::from(bit));
+    let ones = array
+        .iter_ord(Order::RowMajor)
+        .fold(0_usize, |acc, bit| acc + usize::from(bit));
     assert_eq!(ones, 3);
 
     let byte_words = [0b0110_1010_u8, 0b0000_0101_u8];
@@ -24,14 +26,14 @@ fn bit_slice_cursor_traversal_and_collect_across_word_types() {
     let byte_layout = StridedLayoutN::contiguous(ShapeN::new([2, 5]), Order::RowMajor).unwrap();
     let byte_array = ArrayView::try_new(&byte_bits, byte_layout, 0).unwrap();
     let expected: Vec<bool> = (0..10).map(|i| byte_bits.get(i).unwrap()).collect();
-    let actual: Vec<bool> = byte_array.collect();
+    let actual: Vec<bool> = byte_array.collect_ord(Order::RowMajor);
     assert_eq!(actual, expected);
 
     let u64_words = [0b1010_0110_u64];
     let u64_bits = BitSlice::new(&u64_words, 8).unwrap();
     let u64_layout = StridedLayoutN::contiguous(ShapeN::new([8]), Order::RowMajor).unwrap();
     let u64_array = ArrayView::try_new(&u64_bits, u64_layout, 0).unwrap();
-    let flipped: Vec<u8> = u64_array.map(|b| u8::from(!b)).collect();
+    let flipped: Vec<u8> = u64_array.map(|b| u8::from(!b)).collect_ord(Order::RowMajor);
     assert_eq!(flipped, vec![1, 0, 0, 1, 1, 0, 1, 0]);
 }
 
@@ -65,23 +67,27 @@ fn bit_slice_traversal_matches_direct_lookup_3d(tc: TestCase) {
     let array = ArrayView::try_new(&bits, layout, zero_position).unwrap();
 
     let expected: Vec<bool> = layout
-        .offsets()
+        .offsets(Order::RowMajor)
         .map(|off| {
             let pos = bits.displace(zero_position, off).unwrap();
             bits.get(pos).unwrap()
         })
         .collect();
 
-    let collected: Vec<bool> = array.collect();
+    let collected: Vec<bool> = array.collect_ord(Order::RowMajor);
     assert_eq!(collected, expected);
 
     let expected_ones = expected.iter().filter(|&&b| b).count();
     assert_eq!(
-        array.reduce(0_usize, |acc, b| acc + usize::from(b)),
+        array
+            .iter_ord(Order::RowMajor)
+            .fold(0_usize, |acc, b| acc + usize::from(b)),
         expected_ones
     );
     assert_eq!(
-        array.fold(0_usize, |acc, b| acc + usize::from(b)),
+        array
+            .iter_ord(Order::RowMajor)
+            .fold(0_usize, |acc, b| acc + usize::from(b)),
         expected_ones
     );
 }

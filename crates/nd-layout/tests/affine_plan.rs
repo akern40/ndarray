@@ -1,4 +1,4 @@
-use nd_layout::{AffineAxis, AffinePlan};
+use nd_layout::{AffineAxis, AffinePlan, Order};
 
 #[test]
 fn empty_and_custom_affine_plans_iterate_expected_offsets() {
@@ -28,9 +28,10 @@ fn normalize_unordered_flips_sorts_and_coalesces() {
 
 #[test]
 fn normalize_ordered_preserves_order_and_coalesces() {
-    let Some(plan) =
-        AffinePlan::normalize_ordered([AffineAxis::new(2, -3), AffineAxis::new(3, -1)])
-    else {
+    let Some(plan) = AffinePlan::normalize_ordered(
+        Order::RowMajor,
+        [AffineAxis::new(2, -3), AffineAxis::new(3, -1)],
+    ) else {
         unreachable!()
     };
     assert_eq!(plan.base_offset(), 0);

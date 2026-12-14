@@ -41,6 +41,9 @@ fn bit_slice_contiguous_reduce_ones(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || array,
-        |arr| arr.reduce(0_usize, |acc, bit| acc + usize::from(bit)),
+        |arr| {
+            arr.iter_ord(Order::RowMajor)
+                .fold(0_usize, |acc, bit| acc + usize::from(bit))
+        },
     );
 }

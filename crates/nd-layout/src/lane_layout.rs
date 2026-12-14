@@ -2,7 +2,7 @@ use core::iter::FusedIterator;
 
 use crate::{
     AffineAxis, AffinePlan, AffineTraversal, AxisWindows, ConstRank, IndexSpace, Lanes, Layout,
-    Ranked, ShapeN, StepAxis, TilePlan,
+    Order, Ranked, ShapeN, StepAxis, TilePlan,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -150,16 +150,16 @@ unsafe impl Layout for LaneLayout {
         (axis == 0).then_some(self.stride)
     }
 
-    fn offsets(&self) -> Self::Offsets<'_> {
+    fn offsets(&self, _order: Order) -> Self::Offsets<'_> {
         LaneOffsets::new(self.len(), self.stride)
     }
 
-    fn into_offsets(self) -> Self::IntoOffsets {
+    fn into_offsets(self, _order: Order) -> Self::IntoOffsets {
         LaneOffsets::new(self.len(), self.stride)
     }
 
     #[inline]
-    fn fold_ordered_runs<B, F>(&self, init: B, mut f: F) -> B
+    fn fold_ordered_runs<B, F>(&self, _order: Order, init: B, mut f: F) -> B
     where
         F: FnMut(B, isize, usize, isize) -> B,
     {
@@ -302,8 +302,8 @@ unsafe impl AffineTraversal for LaneLayout {
         AffinePlan::normalize_unordered([AffineAxis::new(self.len(), self.stride)])
     }
 
-    fn ordered_plan(&self) -> Option<AffinePlan> {
-        AffinePlan::normalize_ordered([AffineAxis::new(self.len(), self.stride)])
+    fn ordered_plan(&self, _order: Order) -> Option<AffinePlan> {
+        AffinePlan::normalize_ordered(Order::RowMajor, [AffineAxis::new(self.len(), self.stride)])
     }
 
     fn lane_plan(&self, axis: usize) -> Option<LanePlan> {

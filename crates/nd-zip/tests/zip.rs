@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use hegel::{TestCase, generators as gs};
 use nd_bits::BitSlice;
 use nd_core::{Array, ArrayView, ArrayViewMut};
-use nd_layout::{InvertAxis, Order, ShapeN};
+use nd_layout::{InvertAxis, Layout, Order, ShapeN};
 use nd_owned::OwnedBuf;
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
 use nd_zip::Zip;
@@ -25,6 +25,7 @@ fn zip_supports_2_and_3_way_mut_views_bits_lanes_and_split_at() {
     Zip::from(vout)
         .and(va)
         .and(vb)
+        .iter_ord(Order::RowMajor)
         .for_each(|dst, x, y| *dst = *x + *y);
     assert_eq!(out, [11, 22, 33, 44, 55, 66]);
 
@@ -33,24 +34,34 @@ fn zip_supports_2_and_3_way_mut_views_bits_lanes_and_split_at() {
     let mask = ArrayView::try_new(&bits, layout, 0).unwrap();
     let masked_sum = Zip::from(va)
         .and(mask)
+        .iter_ord(Order::RowMajor)
         .fold(0_i32, |acc, x, keep| if keep { acc + *x } else { acc });
     assert_eq!(masked_sum, 1 + 3 + 4 + 6);
 
     let mut out2 = [0_i32; 6];
     let vout2 = ArrayViewMut::try_from_slice(&mut out2, layout, 0).unwrap();
     let (left, right) = Zip::from(vout2).and(va).split_at(1, 1);
-    left.for_each(|dst, x| *dst = *x * 2);
-    right.for_each(|dst, x| *dst = *x * 3);
+    left.iter_ord(Order::RowMajor)
+        .for_each(|dst, x| *dst = *x * 2);
+    right
+        .iter_ord(Order::RowMajor)
+        .for_each(|dst, x| *dst = *x * 3);
     assert_eq!(out2, [2, 6, 9, 8, 15, 18]);
 
     let mut arr = Array::try_new(OwnedBuf::from(vec![0_i32; 6]), layout, 0).unwrap();
-    for (dst_lane, src_lane) in arr.axis_mut(1).lanes().into_iter().zip(va.axis(1).lanes()) {
+    for (dst_lane, src_lane) in arr
+        .axis_mut(1)
+        .lanes()
+        .into_iter_in(Order::RowMajor)
+        .zip(va.axis(1).lanes().into_iter_in(Order::RowMajor))
+    {
         Zip::from(dst_lane)
             .and(src_lane)
+            .iter_ord(Order::RowMajor)
             .for_each(|d, s| *d = *s + 100);
     }
     assert_eq!(
-        arr.iter().copied().collect::<Vec<_>>(),
+        arr.iter_ord(Order::RowMajor).copied().collect::<Vec<_>>(),
         vec![101, 102, 103, 104, 105, 106]
     );
 
@@ -90,6 +101,7 @@ fn zip_matches_indexed_sum_across_mixed_orders_and_inversions(tc: TestCase) {
 
     let zipped = Zip::from(va)
         .and(vb)
+        .iter_ord(Order::RowMajor)
         .fold(0_i32, |acc, x, y| acc + (*x * *y));
 
     let mut expected = 0_i32;
@@ -99,6 +111,74 @@ fn zip_matches_indexed_sum_across_mixed_orders_and_inversions(tc: TestCase) {
         }
     }
     assert_eq!(zipped, expected);
+}
+
+#[test]
+fn zip_fold_visits_in_canonical_logical_order() {
+    for order in [Order::RowMajor, Order::ColMajor] {
+        let layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), order).unwrap();
+        let mut data = [0_i32; 6];
+        for i in 0..2_usize {
+            for j in 0..3_usize {
+                let offset = usize::try_from(layout.offset(&[i, j]).unwrap()).unwrap();
+                data[offset] = i32::try_from(i * 10 + j).unwrap();
+            }
+        }
+        let v = ArrayView::try_from_slice(&data, layout, 0).unwrap();
+        let mut visited = Vec::new();
+        Zip::from(v)
+            .iter_ord(Order::RowMajor)
+            .fold((), |(), &x| visited.push(x));
+        assert_eq!(visited, vec![0, 1, 2, 10, 11, 12]);
+    }
+}
+
+#[test]
+fn zip_fold_visits_in_col_major_logical_order() {
+    for order in [Order::RowMajor, Order::ColMajor] {
+        let layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), order).unwrap();
+        let mut data = [0_i32; 6];
+        for i in 0..2_usize {
+            for j in 0..3_usize {
+                let offset = usize::try_from(layout.offset(&[i, j]).unwrap()).unwrap();
+                data[offset] = i32::try_from(i * 10 + j).unwrap();
+            }
+        }
+        let v = ArrayView::try_from_slice(&data, layout, 0).unwrap();
+        let mut visited = Vec::new();
+        Zip::from(v)
+            .iter_ord(Order::ColMajor)
+            .fold((), |(), &x| visited.push(x));
+        assert_eq!(visited, vec![0, 10, 1, 11, 2, 12]);
+    }
+}
+
+#[test]
+fn zip_fold_col_major_pairs_producers_correctly() {
+    let row_layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), Order::RowMajor).unwrap();
+    let col_layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), Order::ColMajor).unwrap();
+    let mut a_data = [0_i32; 6];
+    let mut b_data = [0_i32; 6];
+    for i in 0..2_usize {
+        for j in 0..3_usize {
+            let value = i32::try_from(i * 10 + j).unwrap();
+            a_data[usize::try_from(row_layout.offset(&[i, j]).unwrap()).unwrap()] = value;
+            b_data[usize::try_from(col_layout.offset(&[i, j]).unwrap()).unwrap()] = value;
+        }
+    }
+    let va = ArrayView::try_from_slice(&a_data, row_layout, 0).unwrap();
+    let vb = ArrayView::try_from_slice(&b_data, col_layout, 0).unwrap();
+    let mut pairs = Vec::new();
+    Zip::from(va)
+        .and(vb)
+        .iter_ord(Order::ColMajor)
+        .fold((), |(), &x, &y| {
+            pairs.push((x, y));
+        });
+    assert_eq!(
+        pairs,
+        vec![(0, 0), (10, 10), (1, 1), (11, 11), (2, 2), (12, 12)]
+    );
 }
 
 #[test]
@@ -133,6 +213,7 @@ fn zip_flat_twelve_arity_sums_all_inputs() {
         .and(v9)
         .and(v10)
         .and(v11)
+        .iter_ord(Order::RowMajor)
         .for_each(|dst, a, b, c, d, e, f, g, h, i, j, k| {
             *dst = a + b + c + d + e + f + g + h + i + j + k;
         });
@@ -156,13 +237,18 @@ fn zip_split_at_matches_whole_fold(tc: TestCase) {
 
     let whole = Zip::from(ArrayView::try_from_slice(&a, la, 0).unwrap())
         .and(ArrayView::try_from_slice(&b, lb, 0).unwrap())
+        .iter_ord(Order::RowMajor)
         .fold(0_i32, |acc, &x, &y| acc + x * y);
 
     let (left, right) = Zip::from(ArrayView::try_from_slice(&a, la, 0).unwrap())
         .and(ArrayView::try_from_slice(&b, lb, 0).unwrap())
         .split_at(axis, mid);
-    let left_sum = left.fold(0_i32, |acc, &x, &y| acc + x * y);
-    let right_sum = right.fold(0_i32, |acc, &x, &y| acc + x * y);
+    let left_sum = left
+        .iter_ord(Order::RowMajor)
+        .fold(0_i32, |acc, &x, &y| acc + x * y);
+    let right_sum = right
+        .iter_ord(Order::RowMajor)
+        .fold(0_i32, |acc, &x, &y| acc + x * y);
     assert_eq!(left_sum + right_sum, whole);
 }
 
@@ -221,12 +307,22 @@ fn zip_works_with_non_affine_custom_layout() {
             true
         }
 
-        fn offsets(&self) -> Self::Offsets<'_> {
+        fn offsets(&self, _order: Order) -> Self::Offsets<'_> {
             self.offsets.iter().copied()
         }
 
-        fn into_offsets(self) -> Self::IntoOffsets {
+        fn into_offsets(self, _order: Order) -> Self::IntoOffsets {
             self.offsets.into_iter()
+        }
+
+        fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> B
+        where
+            F: FnMut(B, isize, usize, isize) -> B,
+        {
+            self.offsets
+                .iter()
+                .copied()
+                .fold(init, |acc, offset| f(acc, offset, 1, 1))
         }
     }
 
@@ -243,6 +339,7 @@ fn zip_works_with_non_affine_custom_layout() {
 
     Zip::from(dst_view)
         .and(src_view)
+        .iter_ord(Order::RowMajor)
         .for_each(|dst, &src| *dst = src * 2);
     assert_eq!(dst_data, [120, 20, 80, 40]);
 
@@ -252,7 +349,10 @@ fn zip_works_with_non_affine_custom_layout() {
     };
     let va = ArrayView::try_from_slice(&src_data, gather, 0).unwrap();
     let vb = ArrayView::try_from_slice(&src_data, gather_b, 0).unwrap();
-    let dot = Zip::from(va).and(vb).fold(0_i32, |acc, &x, &y| acc + x * y);
+    let dot = Zip::from(va)
+        .and(vb)
+        .iter_ord(Order::RowMajor)
+        .fold(0_i32, |acc, &x, &y| acc + x * y);
     assert_eq!(dot, 60 * 20 + 10 * 30 + 40 * 50 + 20 * 10);
 }
 
@@ -265,24 +365,27 @@ fn zip_supports_indices_and_tile_iter_producers() {
     let layout = StridedLayoutN::contiguous(ShapeN::new([4, 4]), Order::RowMajor).unwrap();
 
     let src = ArrayView::try_from_slice(&src_data, layout, 0).unwrap();
-    let indexed_pairs = Zip::from(Indices::new(ShapeN::new([4, 4]))).and(src).fold(
-        Vec::new(),
-        |mut acc, idx, &val| {
+    let indexed_pairs = Zip::from(Indices::new(ShapeN::new([4, 4])))
+        .and(src)
+        .iter_ord(Order::RowMajor)
+        .fold(Vec::new(), |mut acc, idx, &val| {
             acc.push((idx, val));
             acc
-        },
-    );
-    let expected: Vec<([usize; 2], i32)> = src.indexed_iter().map(|(idx, &v)| (idx, v)).collect();
+        });
+    let expected: Vec<([usize; 2], i32)> = src
+        .indexed_iter(Order::RowMajor)
+        .map(|(idx, &v)| (idx, v))
+        .collect();
     assert_eq!(indexed_pairs, expected);
 
     let dst = ArrayViewMut::try_from_slice(&mut dst_data, layout, 0).unwrap();
     let (left, right) = Zip::from(Indices::new(ShapeN::new([4, 4])))
         .and(dst)
         .split_at(0, 2);
-    left.for_each(|[r, c], cell| {
+    left.iter_ord(Order::RowMajor).for_each(|[r, c], cell| {
         *cell = i32::try_from(r * 100 + c).unwrap_or(0);
     });
-    right.for_each(|[r, c], cell| {
+    right.iter_ord(Order::RowMajor).for_each(|[r, c], cell| {
         *cell = i32::try_from(r * 100 + c).unwrap_or(0);
     });
     assert_eq!(dst_data[0], 0);
@@ -294,9 +397,11 @@ fn zip_supports_indices_and_tile_iter_producers() {
     let mut dst_lanes_view = ArrayViewMut::try_from_slice(&mut dst_data, layout, 0).unwrap();
     Zip::from(dst_lanes_view.axis_mut(1).lanes())
         .and(src.axis(1).lanes())
+        .iter_ord(Order::RowMajor)
         .for_each(|mut d_lane, s_lane| {
             Zip::from(d_lane.view_mut())
                 .and(s_lane)
+                .iter_ord(Order::RowMajor)
                 .for_each(|d, &s| *d = s + 10);
         });
     assert_eq!(dst_data, (10..26).collect::<Vec<i32>>());
@@ -306,14 +411,16 @@ fn zip_supports_indices_and_tile_iter_producers() {
     let (c_left, c_right) = Zip::from(dst_chunks_view.exact_chunks_mut(&ShapeN::new([2, 2])))
         .and(src.exact_chunks(&ShapeN::new([2, 2])))
         .split_at(0, 1);
-    c_left.for_each(|mut dc, sc| {
+    c_left.iter_ord(Order::RowMajor).for_each(|mut dc, sc| {
         Zip::from(dc.view_mut())
             .and(sc)
+            .iter_ord(Order::RowMajor)
             .for_each(|d, &s| *d = s * 2);
     });
-    c_right.for_each(|mut dc, sc| {
+    c_right.iter_ord(Order::RowMajor).for_each(|mut dc, sc| {
         Zip::from(dc.view_mut())
             .and(sc)
+            .iter_ord(Order::RowMajor)
             .for_each(|d, &s| *d = s * 3);
     });
     assert_eq!(dst_data[0], 0);
@@ -333,8 +440,9 @@ fn zip_supports_window_tile_producers_and_dyn_indices() {
 
     let win_sums = Zip::from(Indices::new(ShapeN::new([3, 3])))
         .and(src.windows(&ShapeN::new([2, 2])))
+        .iter_ord(Order::RowMajor)
         .fold(Vec::new(), |mut acc, idx, w| {
-            acc.push((idx, w.fold(0_i32, |s, &x| s + x)));
+            acc.push((idx, w.iter_ord(Order::RowMajor).fold(0_i32, |s, &x| s + x)));
             acc
         });
     assert_eq!(win_sums.len(), 9);
@@ -343,8 +451,12 @@ fn zip_supports_window_tile_producers_and_dyn_indices() {
 
     let axis_win_dot = Zip::from(src.axis(0).windows(2))
         .and(src.axis(0).windows(2))
+        .iter_ord(Order::RowMajor)
         .fold(0_i32, |acc, w0, w1| {
-            acc + Zip::from(w0).and(w1).fold(0_i32, |s, &x, &y| s + x * y)
+            acc + Zip::from(w0)
+                .and(w1)
+                .iter_ord(Order::RowMajor)
+                .fold(0_i32, |s, &x, &y| s + x * y)
         });
     assert!(axis_win_dot > 0);
 
@@ -353,6 +465,7 @@ fn zip_supports_window_tile_producers_and_dyn_indices() {
     let dyn_view = ArrayView::try_from_slice(&src_data, dyn_layout, 0).unwrap();
     let dyn_count = Zip::from(Indices::new(ShapeDyn::from(vec![4, 4])))
         .and(dyn_view)
+        .iter_ord(Order::RowMajor)
         .fold(0_usize, |acc, idx, &v| {
             assert_eq!(idx[0] * 4 + idx[1], usize::try_from(v).unwrap_or(0));
             acc + 1
@@ -384,18 +497,26 @@ fn zip_tile_producers_and_indices_match_reference(tc: TestCase) {
     let src = ArrayView::try_from_slice(&src_data, layout, 0).unwrap();
     let idx_sum = Zip::from(Indices::new(ShapeN::new([d0, d1])))
         .and(src)
+        .iter_ord(Order::RowMajor)
         .fold(0_i32, |acc, [r, c], &v| {
             assert_eq!(src.get(&[r, c]), Some(&v));
             acc + v
         });
-    assert_eq!(idx_sum, src.fold(0_i32, |acc, &v| acc + v));
+    assert_eq!(
+        idx_sum,
+        src.iter_ord(Order::RowMajor).fold(0_i32, |acc, &v| acc + v)
+    );
 
     let mut dst = ArrayViewMut::try_from_slice(&mut dst_data, layout, 0).unwrap();
     let chunk_shape = ShapeN::new([c0, c1]);
     Zip::from(dst.exact_chunks_mut(&chunk_shape))
         .and(src.exact_chunks(&chunk_shape))
+        .iter_ord(Order::RowMajor)
         .for_each(|mut dc, sc| {
-            Zip::from(dc.view_mut()).and(sc).for_each(|d, &s| *d = s);
+            Zip::from(dc.view_mut())
+                .and(sc)
+                .iter_ord(Order::RowMajor)
+                .for_each(|d, &s| *d = s);
         });
 
     let covered_rows = (d0 / c0) * c0;
@@ -417,6 +538,7 @@ fn zip_indices_lockstep_handles_rank0_unit_3d_inverted_and_split() {
     let v0 = ArrayView::try_from_slice(&scalar, l0, 0).unwrap();
     let r0 = Zip::from(Indices::new(ShapeN::new([])))
         .and(v0)
+        .iter_ord(Order::RowMajor)
         .fold(0_i32, |acc, [], &v| acc + v);
     assert_eq!(r0, 42);
 
@@ -424,6 +546,7 @@ fn zip_indices_lockstep_handles_rank0_unit_3d_inverted_and_split() {
     let vu = ArrayView::try_from_slice(&scalar, unit_layout, 0).unwrap();
     let ru = Zip::from(Indices::new(ShapeN::new([1, 1])))
         .and(vu)
+        .iter_ord(Order::RowMajor)
         .fold(0_i32, |acc, [r, c], &v| {
             assert_eq!((r, c), (0, 0));
             acc + v
@@ -441,15 +564,66 @@ fn zip_indices_lockstep_handles_rank0_unit_3d_inverted_and_split() {
     let zip3 = Zip::from(Indices::new(ShapeN::new([2, 3, 4]))).and(v3);
     let (left, right) = zip3.split_at(2, 2);
     let mut seen = Vec::new();
-    left.for_each(|coord, &v| {
+    left.iter_ord(Order::RowMajor).for_each(|coord, &v| {
         assert_eq!(v3.get(&coord), Some(&v));
         seen.push(coord);
     });
-    right.for_each(|coord, &v| {
+    right.iter_ord(Order::RowMajor).for_each(|coord, &v| {
         assert_eq!(v3.get(&coord), Some(&v));
         seen.push(coord);
     });
     seen.sort_unstable();
     seen.dedup();
     assert_eq!(seen.len(), 24);
+}
+
+#[test]
+fn zip_iter_unord_preserves_index_pairing() {
+    let src_data: Vec<i32> = (0..6).collect();
+    let src_layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), Order::ColMajor).unwrap();
+    let src = ArrayView::try_from_slice(&src_data, src_layout, 0).unwrap();
+
+    let mut dst_data = [0_i32; 6];
+    let dst_layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), Order::RowMajor).unwrap();
+    let dst = ArrayViewMut::try_from_slice(&mut dst_data, dst_layout, 0).unwrap();
+
+    Zip::from(dst)
+        .and(src)
+        .iter_unord()
+        .for_each(|dst, &src| *dst = src * 2);
+    assert_eq!(dst_data, [0, 4, 8, 2, 6, 10]);
+}
+
+#[test]
+fn zip_iter_unord_visits_each_index_exactly_once() {
+    use nd_layout::Indices;
+
+    let data: Vec<i32> = (0..6).collect();
+    let layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), Order::RowMajor).unwrap();
+    let view = ArrayView::try_from_slice(&data, layout, 0).unwrap();
+
+    let mut seen = Vec::new();
+    Zip::from(Indices::new(ShapeN::new([2, 3])))
+        .and(view)
+        .iter_unord()
+        .for_each(|coord, &v| {
+            assert_eq!(view.get(&coord), Some(&v));
+            seen.push(coord);
+        });
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen.len(), 6);
+}
+
+#[test]
+fn zip_iter_unord_fold_matches_ordered_result() {
+    let data: Vec<i32> = (0..6).collect();
+    let layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), Order::ColMajor).unwrap();
+    let view = ArrayView::try_from_slice(&data, layout, 0).unwrap();
+
+    let ordered = Zip::from(view)
+        .iter_ord(Order::RowMajor)
+        .fold(0, |acc, &v| acc + v);
+    let unordered = Zip::from(view).iter_unord().fold(0, |acc, &v| acc + v);
+    assert_eq!(ordered, unordered);
 }

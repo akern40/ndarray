@@ -4,9 +4,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::iter::FusedIterator;
 
+use crate::{Order, Shape, ShapeN};
 #[cfg(feature = "alloc")]
 use crate::{Ranked, ShapeDyn};
-use crate::{Shape, ShapeN};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Indices<Sh> {
@@ -44,6 +44,10 @@ impl<Sh> Indices<Sh> {
     }
 }
 
+pub trait IterInOrder<Sh> {
+    fn iter_in(self, order: Order) -> IndicesIter<Sh>;
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct IndicesIter<Sh> {
     origin: Sh,
@@ -51,6 +55,7 @@ pub struct IndicesIter<Sh> {
     coords: Sh,
     done: bool,
     remaining: Option<usize>,
+    order: Order,
 }
 
 impl<const N: usize> Indices<ShapeN<N>> {
@@ -93,12 +98,9 @@ impl<const N: usize> From<ShapeN<N>> for Indices<ShapeN<N>> {
     }
 }
 
-impl<const N: usize> IntoIterator for Indices<ShapeN<N>> {
-    type Item = [usize; N];
-    type IntoIter = IndicesIter<ShapeN<N>>;
-
+impl<const N: usize> IterInOrder<ShapeN<N>> for Indices<ShapeN<N>> {
     #[inline]
-    fn into_iter(self) -> Self::IntoIter {
+    fn iter_in(self, order: Order) -> IndicesIter<ShapeN<N>> {
         let done = self.shape.as_array().contains(&0);
         let remaining = self.shape.size();
         IndicesIter {
@@ -107,6 +109,7 @@ impl<const N: usize> IntoIterator for Indices<ShapeN<N>> {
             coords: self.origin,
             done,
             remaining,
+            order,
         }
     }
 }
@@ -123,21 +126,34 @@ impl<const N: usize> Iterator for IndicesIter<ShapeN<N>> {
         if let Some(rem) = &mut self.remaining {
             *rem = rem.saturating_sub(1);
         }
+        let order = self.order;
         let coords = self.coords.as_mut_slice();
         let end = self.end.as_array();
-        if let (Some(last_c), Some(&last_e)) = (coords.last_mut(), end.last())
-            && *last_c + 1 < last_e
-        {
-            *last_c += 1;
-            return Some(out);
+        let origin = self.origin.as_array();
+        let n = coords.len();
+        if n > 0 {
+            let fast_axis = match order {
+                Order::RowMajor => n - 1,
+                Order::ColMajor => 0,
+            };
+            if let (Some(fast_c), Some(&fast_e)) = (coords.get_mut(fast_axis), end.get(fast_axis))
+                && *fast_c + 1 < fast_e
+            {
+                *fast_c += 1;
+                return Some(out);
+            }
         }
         let mut carried = true;
-        for ((coord, &orig), &limit) in coords
-            .iter_mut()
-            .zip(self.origin.as_array().iter())
-            .zip(end.iter())
-            .rev()
-        {
+        for pos in 0..n {
+            let axis = match order {
+                Order::RowMajor => n - 1 - pos,
+                Order::ColMajor => pos,
+            };
+            let (Some(coord), Some(&orig), Some(&limit)) =
+                (coords.get_mut(axis), origin.get(axis), end.get(axis))
+            else {
+                continue;
+            };
             if *coord + 1 < limit {
                 *coord += 1;
                 carried = false;
@@ -161,6 +177,12 @@ impl<const N: usize> Iterator for IndicesIter<ShapeN<N>> {
     where
         F: FnMut(B, Self::Item) -> B,
     {
+        if self.order == Order::ColMajor {
+            for item in self.by_ref() {
+                init = f(init, item);
+            }
+            return init;
+        }
         if self.done {
             return init;
         }
@@ -256,11 +278,9 @@ impl From<ShapeDyn> for Indices<ShapeDyn> {
 }
 
 #[cfg(feature = "alloc")]
-impl IntoIterator for Indices<ShapeDyn> {
-    type Item = Vec<usize>;
-    type IntoIter = IndicesIter<ShapeDyn>;
-
-    fn into_iter(self) -> Self::IntoIter {
+#[cfg(feature = "alloc")]
+impl IterInOrder<ShapeDyn> for Indices<ShapeDyn> {
+    fn iter_in(self, order: Order) -> IndicesIter<ShapeDyn> {
         let done = self.shape.as_slice().contains(&0);
         let remaining = self.shape.size();
         let coords = self.origin.clone();
@@ -270,6 +290,7 @@ impl IntoIterator for Indices<ShapeDyn> {
             coords,
             done,
             remaining,
+            order,
         }
     }
 }
@@ -286,15 +307,21 @@ impl Iterator for IndicesIter<ShapeDyn> {
         if let Some(rem) = &mut self.remaining {
             *rem = rem.saturating_sub(1);
         }
+        let order = self.order;
+        let n = self.coords.as_slice().len();
         let mut carried = true;
-        for ((coord, &orig), &limit) in self
-            .coords
-            .as_mut_slice()
-            .iter_mut()
-            .zip(self.origin.as_slice().iter())
-            .zip(self.end.as_slice().iter())
-            .rev()
-        {
+        for pos in 0..n {
+            let axis = match order {
+                Order::RowMajor => n - 1 - pos,
+                Order::ColMajor => pos,
+            };
+            let (Some(coord), Some(&orig), Some(&limit)) = (
+                self.coords.as_mut_slice().get_mut(axis),
+                self.origin.as_slice().get(axis),
+                self.end.as_slice().get(axis),
+            ) else {
+                continue;
+            };
             if *coord + 1 < limit {
                 *coord += 1;
                 carried = false;

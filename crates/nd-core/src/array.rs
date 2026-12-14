@@ -5,10 +5,12 @@ use core::mem::size_of;
 use core::ops::{Deref, DerefMut};
 use core::ptr;
 
-use nd_layout::{ExactChunks, IndexSpace, Indices, IndicesIter, Layout, Ranked, Shape, Windows};
+use nd_layout::{
+    ExactChunks, IndexSpace, Indices, IterInOrder, Layout, Order, Ranked, Shape, Windows,
+};
 use nd_storage::{Cursor, CursorMut, CursorStorage, CursorStorageMut, PtrCursor, StableStorage};
 
-use crate::traversal::collect_mapped_array;
+use crate::traversal::{UnordTraversal, UnordTraversalMut, collect_mapped_array};
 use crate::{
     AxisView, AxisViewMut, FromArray, Indexed, Map, OffsetIter, OffsetIterMut, Tiles, TilesMut,
     WindowsMut,
@@ -181,66 +183,25 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
 
     #[inline]
     #[must_use]
-    pub fn iter(&self) -> OffsetIter<'_, C, L> {
-        OffsetIter::new(self)
+    pub fn iter_ord(&self, order: Order) -> OffsetIter<'_, C, L> {
+        OffsetIter::new(self, order)
     }
 
     #[inline]
     #[must_use]
-    pub fn indexed_iter(&self) -> Indexed<OffsetIter<'_, C, L>, L::Shape>
+    pub fn indexed_iter(&self, order: Order) -> Indexed<OffsetIter<'_, C, L>, L::Shape>
     where
         L::Shape: Clone,
-        Indices<L::Shape>: From<L::Shape> + IntoIterator<IntoIter = IndicesIter<L::Shape>>,
+        Indices<L::Shape>: From<L::Shape> + IterInOrder<L::Shape>,
     {
-        let indices = Indices::from(self.0.layout.shape().clone());
-        Indexed::new(self.iter(), indices)
-    }
-
-    #[inline]
-    pub fn for_each<'a, F>(&'a self, mut f: F)
-    where
-        F: FnMut(C::Item<'a>),
-    {
-        let base = self.0.cursor;
-        self.0
-            .layout
-            .fold_unordered_runs((), |(), offset, len, stride| {
-                let mut cursor = base;
-                unsafe { cursor.advance(offset) };
-                unsafe { cursor.fold_run(len, stride, (), |(), item| f(item)) }
-            });
+        let indices = Indices::from(self.0.layout.shape().clone()).iter_in(order);
+        Indexed::new(self.iter_ord(order), indices)
     }
 
     #[inline]
     #[must_use]
-    pub fn reduce<'a, B, F>(&'a self, init: B, mut f: F) -> B
-    where
-        F: FnMut(B, C::Item<'a>) -> B,
-    {
-        let base = self.0.cursor;
-        self.0
-            .layout
-            .fold_unordered_runs(init, |acc, offset, len, stride| {
-                let mut cursor = base;
-                unsafe { cursor.advance(offset) };
-                unsafe { cursor.fold_run(len, stride, acc, &mut f) }
-            })
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn fold<'a, B, F>(&'a self, init: B, mut f: F) -> B
-    where
-        F: FnMut(B, C::Item<'a>) -> B,
-    {
-        let base = self.0.cursor;
-        self.0
-            .layout
-            .fold_ordered_runs(init, |acc, offset, len, stride| {
-                let mut cursor = base;
-                unsafe { cursor.advance(offset) };
-                unsafe { cursor.fold_run(len, stride, acc, &mut f) }
-            })
+    pub fn iter_unord(&self) -> UnordTraversal<'_, C, L> {
+        UnordTraversal::new(self)
     }
 
     #[must_use]
@@ -252,13 +213,23 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
     }
 
     #[must_use]
-    pub fn collect<'a, Out>(&'a self) -> Out
+    pub fn collect_ord<'a, Out>(&'a self, order: Order) -> Out
     where
         C::Elem: Clone,
         C::Item<'a>: Borrow<C::Elem>,
         Out: FromArray<C::Elem>,
     {
-        collect_mapped_array(self, |item| item.borrow().clone())
+        collect_mapped_array(self, |item| item.borrow().clone(), Some(order))
+    }
+
+    #[must_use]
+    pub fn collect_unord<'a, Out>(&'a self) -> Out
+    where
+        C::Elem: Clone,
+        C::Item<'a>: Borrow<C::Elem>,
+        Out: FromArray<C::Elem>,
+    {
+        collect_mapped_array(self, |item| item.borrow().clone(), None)
     }
 }
 
@@ -286,19 +257,25 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
 
     #[inline]
     #[must_use]
-    pub fn iter_mut(&mut self) -> OffsetIterMut<'_, C, L> {
-        OffsetIterMut::new(self)
+    pub fn iter_ord_mut(&mut self, order: Order) -> OffsetIterMut<'_, C, L> {
+        OffsetIterMut::new(self, order)
     }
 
     #[inline]
     #[must_use]
-    pub fn indexed_iter_mut(&mut self) -> Indexed<OffsetIterMut<'_, C, L>, L::Shape>
+    pub fn iter_unord_mut(&mut self) -> UnordTraversalMut<'_, C, L> {
+        UnordTraversalMut::new(self)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn indexed_iter_mut(&mut self, order: Order) -> Indexed<OffsetIterMut<'_, C, L>, L::Shape>
     where
         L::Shape: Clone,
-        Indices<L::Shape>: From<L::Shape> + IntoIterator<IntoIter = IndicesIter<L::Shape>>,
+        Indices<L::Shape>: From<L::Shape> + IterInOrder<L::Shape>,
     {
-        let indices = Indices::from(self.0.layout.shape().clone());
-        Indexed::new(self.iter_mut(), indices)
+        let indices = Indices::from(self.0.layout.shape().clone()).iter_in(order);
+        Indexed::new(self.iter_ord_mut(order), indices)
     }
 
     #[inline]
@@ -417,7 +394,7 @@ impl<C: CursorMut, L: Windows> ArrayRef<C, L> {
         window_shape: &L::Shape,
     ) -> Option<WindowsMut<'_, C, L::Outer, L::Window>> {
         let (outer, inner) = self.0.layout.windows_plan(window_shape)?.into_parts();
-        Some(unsafe { WindowsMut::new(self.0.cursor, outer, inner) })
+        Some(unsafe { WindowsMut::new(self.0.cursor, outer, inner, Order::RowMajor) })
     }
 
     #[inline]
@@ -431,25 +408,7 @@ impl<C: CursorMut, L: Windows> ArrayRef<C, L> {
             panic_invalid_tile_shape("windows_mut", window_shape, self.0.layout.shape());
         };
         let (outer, inner) = plan.into_parts();
-        unsafe { WindowsMut::new(self.0.cursor, outer, inner) }
-    }
-}
-
-impl<'a, C: Cursor, L: Layout> IntoIterator for &'a ArrayRef<C, L> {
-    type Item = C::Item<'a>;
-    type IntoIter = OffsetIter<'a, C, L>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
-
-impl<'a, C: CursorMut, L: Layout> IntoIterator for &'a mut ArrayRef<C, L> {
-    type Item = C::ItemMut<'a>;
-    type IntoIter = OffsetIterMut<'a, C, L>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter_mut()
+        unsafe { WindowsMut::new(self.0.cursor, outer, inner, Order::RowMajor) }
     }
 }
 
@@ -551,15 +510,6 @@ impl<C: Cursor, L: Layout> Deref for ArrayView<'_, C, L> {
     #[inline]
     fn deref(&self) -> &Self::Target {
         self.parts.as_array_ref()
-    }
-}
-
-impl<'a, C: Cursor, L: Layout> IntoIterator for &'a ArrayView<'_, C, L> {
-    type Item = C::Item<'a>;
-    type IntoIter = OffsetIter<'a, C, L>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
     }
 }
 
@@ -676,24 +626,6 @@ impl<C: CursorMut, L: Layout> DerefMut for ArrayViewMut<'_, C, L> {
     }
 }
 
-impl<'a, C: CursorMut, L: Layout> IntoIterator for &'a ArrayViewMut<'_, C, L> {
-    type Item = C::Item<'a>;
-    type IntoIter = OffsetIter<'a, C, L>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
-
-impl<'a, C: CursorMut, L: Layout> IntoIterator for &'a mut ArrayViewMut<'_, C, L> {
-    type Item = C::ItemMut<'a>;
-    type IntoIter = OffsetIterMut<'a, C, L>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter_mut()
-    }
-}
-
 impl<C: CursorMut, L: Layout> Ranked for ArrayViewMut<'_, C, L> {
     type NDim = L::NDim;
 
@@ -805,31 +737,6 @@ where
     }
 }
 
-impl<'a, O: StableStorage, L: Layout> IntoIterator for &'a Array<O, L>
-where
-    O::Cursor: 'a,
-{
-    type Item = <O::Cursor as Cursor>::Item<'a>;
-    type IntoIter = OffsetIter<'a, O::Cursor, L>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
-
-impl<'a, O, L: Layout> IntoIterator for &'a mut Array<O, L>
-where
-    O: StableStorage + CursorStorageMut,
-    O::Cursor: CursorMut + 'a,
-{
-    type Item = <O::Cursor as CursorMut>::ItemMut<'a>;
-    type IntoIter = OffsetIterMut<'a, O::Cursor, L>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter_mut()
-    }
-}
-
 impl<O: StableStorage, L: Layout> Ranked for Array<O, L> {
     type NDim = L::NDim;
 
@@ -882,7 +789,7 @@ pub fn validate_cursor_storage_layout<S: CursorStorage, L: Layout>(
         return Some(());
     }
 
-    for offset in layout.offsets() {
+    for offset in layout.offsets(Order::RowMajor) {
         let position = storage.displace(zero_position, offset)?;
         if position >= cursor_len || !storage.contains_position(position) {
             return None;

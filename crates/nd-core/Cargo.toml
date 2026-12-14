@@ -14,8 +14,9 @@ nd-storage = { path = "../nd-storage" }
 [dev-dependencies]
 hegeltest.workspace = true
 divan.workspace = true
+nd-layout = { path = "../nd-layout", features = ["alloc"] }
 nd-owned = { path = "../nd-owned" }
-nd-strided = { path = "../nd-strided" }
+nd-strided = { path = "../nd-strided", features = ["alloc"] }
 ndarray = "=0.17.2"
 
 [[bench]]

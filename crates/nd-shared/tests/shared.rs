@@ -1,13 +1,13 @@
 use hegel::{TestCase, generators as gs};
 use nd_core::ArrayRef;
-use nd_layout::ShapeN;
+use nd_layout::{Order, ShapeN};
 use nd_owned::OwnedBuf;
 use nd_shared::{ArcArray, RcArray};
 use nd_storage::PtrCursor;
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
 
 fn sum_erased(arr: &ArrayRef<PtrCursor<i32>, StridedLayoutN<2>>) -> i32 {
-    arr.reduce(0, |acc, &x| acc + x)
+    arr.iter_ord(Order::RowMajor).fold(0, |acc, &x| acc + x)
 }
 
 #[test]
@@ -72,8 +72,14 @@ fn rc_array_shares_clones_on_write_and_rebases_negative_strides() {
     assert!(b.is_unique());
     assert_eq!(a.get(&[1, 2]), Some(&99));
     assert_eq!(b.get(&[1, 2]), Some(&10));
-    assert_eq!(a.collect::<Vec<_>>(), vec![60, 50, 40, 30, 20, 99]);
-    assert_eq!(b.collect::<Vec<_>>(), vec![60, 50, 40, 30, 20, 10]);
+    assert_eq!(
+        a.collect_ord::<Vec<_>>(Order::RowMajor),
+        vec![60, 50, 40, 30, 20, 99]
+    );
+    assert_eq!(
+        b.collect_ord::<Vec<_>>(Order::RowMajor),
+        vec![60, 50, 40, 30, 20, 10]
+    );
 
     let Ok(owned) = b.try_into_owned() else {
         unreachable!();
@@ -107,7 +113,7 @@ fn shared_arrays_isolate_writes_across_clones(tc: TestCase) {
     if let Some(slot) = arc_a.get_mut(&[idx]) {
         *slot += delta;
     }
-    assert_eq!(arc_b.collect::<Vec<_>>(), values);
+    assert_eq!(arc_b.collect_ord::<Vec<_>>(Order::RowMajor), values);
     assert_eq!(arc_a.get(&[idx]).copied(), Some(values[idx] + delta));
 
     let Some(mut rc_a) = RcArray::try_new(OwnedBuf::from(values.clone()), layout, 0) else {
@@ -117,7 +123,7 @@ fn shared_arrays_isolate_writes_across_clones(tc: TestCase) {
     if let Some(slot) = rc_a.get_mut(&[idx]) {
         *slot += delta;
     }
-    assert_eq!(rc_b.collect::<Vec<_>>(), values);
+    assert_eq!(rc_b.collect_ord::<Vec<_>>(Order::RowMajor), values);
     assert_eq!(rc_a.get(&[idx]).copied(), Some(values[idx] + delta));
 }
 

@@ -1,13 +1,13 @@
 use hegel::{TestCase, generators as gs};
 use nd_core::{Array, ArrayRef, ArrayView};
 use nd_cow::CowArray;
-use nd_layout::{ShapeDyn, ShapeN};
+use nd_layout::{Order, ShapeDyn, ShapeN};
 use nd_owned::OwnedBuf;
 use nd_storage::PtrCursor;
 use nd_strided::{StridedLayout, StridedLayoutN, StridesDyn, StridesN};
 
 fn sum_erased(arr: &ArrayRef<PtrCursor<i32>, StridedLayoutN<2>>) -> i32 {
-    arr.reduce(0, |acc, &x| acc + x)
+    arr.iter_ord(Order::RowMajor).fold(0, |acc, &x| acc + x)
 }
 
 #[test]
@@ -35,7 +35,10 @@ fn cow_array_borrows_until_mutated_and_materializes_contiguous() {
 
     assert!(cow.is_owned());
     assert_eq!(cow.get(&[0, 0]), Some(&100));
-    assert_eq!(cow.collect::<Vec<_>>(), vec![100, 50, 40, 30, 20, 10]);
+    assert_eq!(
+        cow.collect_ord::<Vec<_>>(Order::RowMajor),
+        vec![100, 50, 40, 30, 20, 10]
+    );
     assert_eq!(data, [10, 20, 30, 40, 50, 60]);
     assert_eq!(borrowed_clone.get(&[0, 0]), Some(&60));
 
@@ -58,14 +61,23 @@ fn cow_array_from_owned_mutates_in_place_and_supports_dyn_layout() {
     if let Some(slot) = cow.get_mut(&[1, 1]) {
         *slot = 40;
     }
-    assert_eq!(cow.collect::<Vec<_>>(), vec![1, 2, 3, 40]);
+    assert_eq!(
+        cow.collect_ord::<Vec<_>>(Order::RowMajor),
+        vec![1, 2, 3, 40]
+    );
 
     let cloned = cow.clone();
     assert!(cloned.is_owned());
-    assert_eq!(cloned.collect::<Vec<_>>(), vec![1, 2, 3, 40]);
+    assert_eq!(
+        cloned.collect_ord::<Vec<_>>(Order::RowMajor),
+        vec![1, 2, 3, 40]
+    );
 
     let back = cow.into_owned();
-    assert_eq!(back.collect::<Vec<_>>(), vec![1, 2, 3, 40]);
+    assert_eq!(
+        back.collect_ord::<Vec<_>>(Order::RowMajor),
+        vec![1, 2, 3, 40]
+    );
 }
 
 #[hegel::test]
@@ -98,7 +110,7 @@ fn cow_array_preserves_borrowed_source_on_write(tc: TestCase) {
 
     assert!(cow.is_owned());
     assert_eq!(cow.get(&[idx]).copied(), Some(values[idx] + delta));
-    assert_eq!(view.collect::<Vec<_>>(), values);
+    assert_eq!(view.collect_ord::<Vec<_>>(Order::RowMajor), values);
 }
 
 #[test]

@@ -3,7 +3,7 @@ use alloc::vec;
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 
-use crate::{LanePlan, Layout};
+use crate::{LanePlan, Layout, Order};
 
 const INLINE_CAP: usize = 12;
 
@@ -221,7 +221,7 @@ impl AffinePlan {
     }
 
     #[must_use]
-    pub fn normalize_ordered<I>(logical_axes: I) -> Option<Self>
+    pub fn normalize_ordered<I>(order: Order, logical_axes: I) -> Option<Self>
     where
         I: IntoIterator<Item = AffineAxis>,
     {
@@ -251,7 +251,9 @@ impl AffinePlan {
             });
         }
 
-        axes.as_mut_slice().reverse();
+        if order == Order::RowMajor {
+            axes.as_mut_slice().reverse();
+        }
         coalesce_axes(&mut axes);
 
         Some(Self {
@@ -359,7 +361,7 @@ impl AffinePlan {
 
 pub unsafe trait AffineTraversal: Layout {
     fn unordered_plan(&self) -> Option<AffinePlan>;
-    fn ordered_plan(&self) -> Option<AffinePlan>;
+    fn ordered_plan(&self, order: Order) -> Option<AffinePlan>;
 
     fn lane_plan(&self, _axis: usize) -> Option<LanePlan> {
         None

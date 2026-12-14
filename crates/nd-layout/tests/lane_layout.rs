@@ -1,5 +1,5 @@
 use hegel::{TestCase, generators as gs};
-use nd_layout::{AffineTraversal, IndexSpace, LaneLayout, Layout, Ranked};
+use nd_layout::{AffineTraversal, IndexSpace, LaneLayout, Layout, Order, Ranked};
 
 #[test]
 fn lane_layout_handles_empty_unit_negative_and_overflow() {
@@ -12,7 +12,10 @@ fn lane_layout_handles_empty_unit_negative_and_overflow() {
     assert_eq!(empty.offset_bounds(), None);
     assert!(empty.is_unique());
     assert_eq!(empty.forward_contiguous_len(), Some(0));
-    assert_eq!(empty.offsets().collect::<Vec<_>>(), Vec::<isize>::new());
+    assert_eq!(
+        empty.offsets(Order::RowMajor).collect::<Vec<_>>(),
+        Vec::<isize>::new()
+    );
 
     let Some(unit) = LaneLayout::try_new(1, 0) else {
         unreachable!();
@@ -29,14 +32,23 @@ fn lane_layout_handles_empty_unit_negative_and_overflow() {
     assert_eq!(neg.offset_bounds(), Some((-9, 0)));
     assert!(neg.is_unique());
     assert_eq!(neg.forward_contiguous_len(), None);
-    assert_eq!(neg.offsets().collect::<Vec<_>>(), vec![0, -3, -6, -9]);
-    assert_eq!(neg.offsets().rev().collect::<Vec<_>>(), vec![-9, -6, -3, 0]);
+    assert_eq!(
+        neg.offsets(Order::RowMajor).collect::<Vec<_>>(),
+        vec![0, -3, -6, -9]
+    );
+    assert_eq!(
+        neg.offsets(Order::RowMajor).rev().collect::<Vec<_>>(),
+        vec![-9, -6, -3, 0]
+    );
 
     let Some(zero_stride) = LaneLayout::try_new(3, 0) else {
         unreachable!();
     };
     assert!(!zero_stride.is_unique());
-    assert_eq!(zero_stride.offsets().collect::<Vec<_>>(), vec![0, 0, 0]);
+    assert_eq!(
+        zero_stride.offsets(Order::RowMajor).collect::<Vec<_>>(),
+        vec![0, 0, 0]
+    );
 
     assert_eq!(LaneLayout::try_new(3, isize::MAX), None);
     assert_eq!(
@@ -68,7 +80,7 @@ fn lane_layout_offsets_and_plans_match_formula(tc: TestCase) {
     let expected: Vec<isize> = (0..len)
         .map(|i| isize::try_from(i).unwrap_or(0) * stride)
         .collect();
-    assert_eq!(lane.offsets().collect::<Vec<_>>(), expected);
+    assert_eq!(lane.offsets(Order::RowMajor).collect::<Vec<_>>(), expected);
 
     for (i, &exp) in expected.iter().enumerate() {
         assert!(lane.contains(&[i]));
@@ -78,7 +90,7 @@ fn lane_layout_offsets_and_plans_match_formula(tc: TestCase) {
     assert!(!lane.contains(&[len]));
     assert_eq!(lane.offset(&[len]), None);
 
-    let Some(ordered) = lane.ordered_plan() else {
+    let Some(ordered) = lane.ordered_plan(Order::RowMajor) else {
         unreachable!();
     };
     assert_eq!(ordered.len(), Some(len));

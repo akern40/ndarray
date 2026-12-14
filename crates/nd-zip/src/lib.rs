@@ -12,7 +12,9 @@ use core::marker::PhantomData;
 use nd_core::{ArrayView, ArrayViewMut, TileIter, TileIterMut, Tiles, TilesMut};
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
-use nd_layout::{IndexSpace, Indices, IndicesIter, Layout, Ranked, Shape, ShapeN, SplitAt};
+use nd_layout::{
+    IndexSpace, Indices, IndicesIter, IterInOrder, Layout, Order, Ranked, Shape, ShapeN, SplitAt,
+};
 use nd_storage::{Cursor, CursorMut};
 
 const INLINE_CAP: usize = 12;
@@ -36,7 +38,7 @@ pub unsafe trait Producer: Sized {
     #[must_use]
     fn into_cursor(self) -> Self::Cursor;
 
-    fn into_items(self) -> Self::IntoItems;
+    fn into_items(self, order: Order) -> Self::IntoItems;
 
     unsafe fn advance_cursor(cursor: &mut Self::Cursor, offset: isize);
 
@@ -155,11 +157,11 @@ where
     }
 
     #[inline]
-    fn into_items(self) -> Self::IntoItems {
+    fn into_items(self, order: Order) -> Self::IntoItems {
         let (cursor, layout) = self.into_parts();
         ArrayViewItems {
             cursor,
-            offsets: layout.into_offsets(),
+            offsets: layout.into_offsets(order),
             _marker: PhantomData,
         }
     }
@@ -217,11 +219,11 @@ where
     }
 
     #[inline]
-    fn into_items(self) -> Self::IntoItems {
+    fn into_items(self, order: Order) -> Self::IntoItems {
         let (cursor, layout) = self.into_parts();
         ArrayViewMutItems {
             cursor,
-            offsets: layout.into_offsets(),
+            offsets: layout.into_offsets(order),
             _marker: PhantomData,
         }
     }
@@ -281,8 +283,8 @@ where
     }
 
     #[inline]
-    fn into_items(self) -> Self::IntoItems {
-        self.into_iter()
+    fn into_items(self, order: Order) -> Self::IntoItems {
+        self.into_iter_in(order)
     }
 
     #[inline]
@@ -341,8 +343,8 @@ where
     }
 
     #[inline]
-    fn into_items(self) -> Self::IntoItems {
-        self.into_iter()
+    fn into_items(self, order: Order) -> Self::IntoItems {
+        self.into_iter_in(order)
     }
 
     #[inline]
@@ -397,8 +399,8 @@ unsafe impl<const N: usize> Producer for Indices<ShapeN<N>> {
     }
 
     #[inline]
-    fn into_items(self) -> Self::IntoItems {
-        self.into_iter()
+    fn into_items(self, order: Order) -> Self::IntoItems {
+        self.iter_in(order)
     }
 
     #[inline]
@@ -453,8 +455,8 @@ unsafe impl Producer for Indices<ShapeDyn> {
     fn into_cursor(self) -> Self::Cursor {}
 
     #[inline]
-    fn into_items(self) -> Self::IntoItems {
-        self.into_iter()
+    fn into_items(self, order: Order) -> Self::IntoItems {
+        self.iter_in(order)
     }
 
     #[inline]
@@ -534,6 +536,7 @@ impl<const K: usize> ZipPlan<K> {
     fn build<Sh: Shape, F>(
         shape: &Sh,
         allow_coalesce: bool,
+        order: Option<Order>,
         mut strides_for_axis: F,
     ) -> Option<Self>
     where
@@ -612,7 +615,15 @@ impl<const K: usize> ZipPlan<K> {
             }
         };
 
-        let (inner, outer_len) = select_and_coalesce_inner(&mut storage, allow_coalesce);
+        let (inner, outer_len) = match order {
+            Some(order) => {
+                if order == Order::ColMajor {
+                    storage.as_mut_slice().reverse();
+                }
+                select_and_coalesce_inner_ordered(&mut storage, allow_coalesce)
+            }
+            None => select_and_coalesce_inner_unordered(&mut storage, allow_coalesce),
+        };
 
         match &mut storage {
             AxisStorage::Inline { len, .. } => *len = outer_len,
@@ -692,7 +703,7 @@ impl<const K: usize> ZipPlan<K> {
 }
 
 #[inline]
-fn select_and_coalesce_inner<const K: usize>(
+fn select_and_coalesce_inner_unordered<const K: usize>(
     storage: &mut AxisStorage<K>,
     allow_coalesce: bool,
 ) -> (ZipAxis<K>, usize) {
@@ -779,6 +790,54 @@ fn axis_sort_key<const K: usize>(strides: [isize; K]) -> (u128, usize) {
     (sum, non_unit)
 }
 
+fn select_and_coalesce_inner_ordered<const K: usize>(
+    storage: &mut AxisStorage<K>,
+    allow_coalesce: bool,
+) -> (ZipAxis<K>, usize) {
+    let slice = storage.as_mut_slice();
+    let Some(last_idx) = slice.len().checked_sub(1) else {
+        return (
+            ZipAxis {
+                axis: 0,
+                len: 1,
+                strides: [0; K],
+            },
+            0,
+        );
+    };
+
+    let mut inner = slice.get(last_idx).copied().unwrap_or(ZipAxis {
+        axis: 0,
+        len: 1,
+        strides: [0; K],
+    });
+
+    let mut outer_len = last_idx;
+    if !allow_coalesce {
+        return (inner, outer_len);
+    }
+    while outer_len > 0 {
+        let outer_slice = storage
+            .as_mut_slice()
+            .get_mut(..outer_len)
+            .unwrap_or(&mut []);
+        let idx = outer_len - 1;
+        let Some(&candidate) = outer_slice.get(idx) else {
+            break;
+        };
+        if can_coalesce(candidate, inner)
+            && let Some(new_len) = inner.len.checked_mul(candidate.len)
+        {
+            inner.len = new_len;
+            outer_len -= 1;
+        } else {
+            break;
+        }
+    }
+
+    (inner, outer_len)
+}
+
 fn can_coalesce<const K: usize>(outer: ZipAxis<K>, inner: ZipAxis<K>) -> bool {
     let Ok(inner_len) = isize::try_from(inner.len) else {
         return false;
@@ -849,6 +908,12 @@ pub struct Zip<P> {
     producers: P,
 }
 
+#[derive(Debug)]
+pub struct ZipIter<P> {
+    producers: P,
+    order: Option<Order>,
+}
+
 impl<P0: Producer> From<P0> for Zip<(P0,)> {
     #[inline]
     fn from(p0: P0) -> Self {
@@ -863,9 +928,10 @@ macro_rules! first_ident {
 }
 
 macro_rules! zip_fold_fallback {
-    ($init:expr, $f:expr; ($p0:ident, $r0:ident) $(, ($p:ident, $r:ident))*) => {{
-        let $r0 = $p0.into_items();
-        $(let mut $r = $p.into_items();)*
+    ($order:expr, $init:expr, $f:expr; ($p0:ident, $r0:ident) $(, ($p:ident, $r:ident))*) => {{
+        let fallback_order = $order;
+        let $r0 = $p0.into_items(fallback_order);
+        $(let mut $r = $p.into_items(fallback_order);)*
         $r0.fold($init, |acc, $p0| {
             $(let Some($p) = $r.next() else {
                 return acc;
@@ -994,6 +1060,26 @@ macro_rules! impl_zip_arity {
                 pair
             }
 
+            #[inline]
+            #[must_use]
+            pub fn iter_ord(self, order: Order) -> ZipIter<($($P,)+)> {
+                ZipIter {
+                    producers: self.producers,
+                    order: Some(order),
+                }
+            }
+
+            #[inline]
+            #[must_use]
+            pub fn iter_unord(self) -> ZipIter<($($P,)+)> {
+                ZipIter {
+                    producers: self.producers,
+                    order: None,
+                }
+            }
+        }
+
+        impl<$($P: Producer),+> ZipIter<($($P,)+)> {
             pub fn for_each<F>(self, mut f: F)
             where
                 F: FnMut($($P::Item),+),
@@ -1006,10 +1092,11 @@ macro_rules! impl_zip_arity {
             where
                 F: FnMut(B, $($P::Item),+) -> B,
             {
+                let order = self.order;
                 let ($($p,)+) = self.producers;
                 let allow_coalesce = const { $($P::CAN_COALESCE)&&+ };
                 let shape = first_ident!($($p),+).shape();
-                match ZipPlan::<$k>::build(shape, allow_coalesce, |axis| {
+                match ZipPlan::<$k>::build(shape, allow_coalesce, order, |axis| {
                     Some([$(
                         $p.axis_stride(axis)?
                     ),+])
@@ -1030,7 +1117,7 @@ macro_rules! impl_zip_arity {
                             zip_fold_lockstep!(plan, init, f; $(($P, $p, $c, $i)),+)
                         }
                     }
-                    None => zip_fold_fallback!(init, f; $(($p, $r)),+),
+                    None => zip_fold_fallback!(order.unwrap_or(Order::RowMajor), init, f; $(($p, $r)),+),
                 }
             }
         }

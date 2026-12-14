@@ -1,6 +1,6 @@
 use hegel::{TestCase, generators as gs};
 use nd_core::{Array, ArrayRef, ArrayView, ArrayViewMut};
-use nd_layout::{ShapeDyn, ShapeN};
+use nd_layout::{Order, ShapeDyn, ShapeN};
 use nd_owned::OwnedBuf;
 use nd_storage::PtrCursor;
 use nd_strided::{StridedLayout, StridedLayoutN, StridesDyn, StridesN};
@@ -15,8 +15,66 @@ fn contiguous_iter_yields_memory_order() {
         unreachable!()
     };
 
-    let values = array.iter().copied().collect::<Vec<_>>();
+    let values = array.iter_ord(Order::RowMajor).copied().collect::<Vec<_>>();
     assert_eq!(values, data);
+}
+
+#[test]
+fn col_major_iter_enumerates_in_col_major_order() {
+    let data: Vec<_> = (0..6).collect();
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([3, 1])) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+
+    let values = array.iter_ord(Order::ColMajor).copied().collect::<Vec<_>>();
+    assert_eq!(values, vec![0, 3, 1, 4, 2, 5]);
+}
+
+#[test]
+fn col_major_indexed_iter_pairs_positions_in_col_major_order() {
+    let data: Vec<_> = (0..6).collect();
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([3, 1])) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+
+    let entries = array
+        .indexed_iter(Order::ColMajor)
+        .map(|(idx, &v)| (idx, v))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        entries,
+        vec![
+            ([0, 0], 0),
+            ([1, 0], 3),
+            ([0, 1], 1),
+            ([1, 1], 4),
+            ([0, 2], 2),
+            ([1, 2], 5),
+        ]
+    );
+}
+
+#[test]
+fn col_major_iter_of_col_major_contiguous_matches_memory_order() {
+    let data: Vec<_> = (0..6).collect();
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([1, 2])) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+
+    let values = array.iter_ord(Order::ColMajor).copied().collect::<Vec<_>>();
+    assert_eq!(values, data);
+
+    let row_major_values = array.iter_ord(Order::RowMajor).copied().collect::<Vec<_>>();
+    assert_eq!(row_major_values, vec![0, 2, 4, 1, 3, 5]);
 }
 
 #[test]
@@ -29,7 +87,7 @@ fn row_strided_iter_skips_gaps() {
         unreachable!()
     };
 
-    let values = array.iter().copied().collect::<Vec<_>>();
+    let values = array.iter_ord(Order::RowMajor).copied().collect::<Vec<_>>();
     assert_eq!(values, vec![0, 1, 2, 4, 5, 6]);
 }
 
@@ -43,7 +101,7 @@ fn reversed_dense_iter_yields_logical_order() {
         unreachable!()
     };
 
-    let values = array.iter().copied().collect::<Vec<_>>();
+    let values = array.iter_ord(Order::RowMajor).copied().collect::<Vec<_>>();
     assert_eq!(values, vec![5, 4, 3, 2, 1, 0]);
 }
 
@@ -57,7 +115,7 @@ fn zero_stride_iter_preserves_multiplicity() {
         unreachable!()
     };
 
-    let mut values = array.iter().copied().collect::<Vec<_>>();
+    let mut values = array.iter_ord(Order::RowMajor).copied().collect::<Vec<_>>();
     values.sort_unstable();
     assert_eq!(values, vec![0, 0, 1, 1, 2, 2]);
 }
@@ -80,7 +138,7 @@ fn empty_layout_accepts_boundary_origin() {
     let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, data.len()) else {
         unreachable!()
     };
-    assert_eq!(array.iter().count(), 0);
+    assert_eq!(array.iter_ord(Order::RowMajor).count(), 0);
 }
 
 #[test]
@@ -92,7 +150,7 @@ fn fold_matches_next_after_partial_consumption() {
     let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
-    let mut iter = array.iter();
+    let mut iter = array.iter_ord(Order::RowMajor);
     assert_eq!(iter.next().copied(), Some(0));
 
     let rest = iter.fold(Vec::new(), |mut values, value| {
@@ -154,16 +212,18 @@ fn iter_preserves_position_multiset(tc: TestCase) {
         unreachable!()
     };
 
-    let mut actual = array.iter().copied().collect::<Vec<_>>();
+    let mut actual = array.iter_ord(Order::RowMajor).copied().collect::<Vec<_>>();
     let mut expected = expected_positions(shape, strides, origin);
     actual.sort_unstable();
     expected.sort_unstable();
     assert_eq!(actual, expected);
 
-    let mut folded = array.iter().fold(Vec::new(), |mut values, value| {
-        values.push(*value);
-        values
-    });
+    let mut folded = array
+        .iter_ord(Order::RowMajor)
+        .fold(Vec::new(), |mut values, value| {
+            values.push(*value);
+            values
+        });
     folded.sort_unstable();
     assert_eq!(folded, expected);
 }
@@ -178,17 +238,27 @@ fn pointer_traversal_and_collect_work_on_mut_slice_and_rank_zero() {
         unreachable!()
     };
 
-    assert_eq!(array.reduce(0, |acc, &x| acc + x), 18);
     assert_eq!(
-        array.fold(Vec::new(), |mut acc, &x| {
-            acc.push(x);
-            acc
-        }),
+        array.iter_ord(Order::RowMajor).fold(0, |acc, &x| acc + x),
+        18
+    );
+    assert_eq!(
+        array
+            .iter_ord(Order::RowMajor)
+            .fold(Vec::new(), |mut acc, &x| {
+                acc.push(x);
+                acc
+            }),
         vec![0, 1, 2, 4, 5, 6]
     );
-    assert_eq!(array.collect::<Vec<_>>(), vec![0, 1, 2, 4, 5, 6]);
     assert_eq!(
-        array.map(|&x| x * 2 + 1).collect::<Vec<_>>(),
+        array.collect_ord::<Vec<_>>(Order::RowMajor),
+        vec![0, 1, 2, 4, 5, 6]
+    );
+    assert_eq!(
+        array
+            .map(|&x| x * 2 + 1)
+            .collect_ord::<Vec<_>>(Order::RowMajor),
         vec![1, 3, 5, 9, 11, 13]
     );
 
@@ -201,9 +271,19 @@ fn pointer_traversal_and_collect_work_on_mut_slice_and_rank_zero() {
     else {
         unreachable!()
     };
-    assert_eq!(rank0_array.reduce(0, |acc, &x| acc + x), 42);
-    assert_eq!(rank0_array.collect::<Vec<_>>(), vec![42]);
-    assert_eq!(rank0_array.map(|&x| x + 1).collect::<Vec<_>>(), vec![43]);
+    assert_eq!(
+        rank0_array
+            .iter_ord(Order::RowMajor)
+            .fold(0, |acc, &x| acc + x),
+        42
+    );
+    assert_eq!(rank0_array.collect_ord::<Vec<_>>(Order::RowMajor), vec![42]);
+    assert_eq!(
+        rank0_array
+            .map(|&x| x + 1)
+            .collect_ord::<Vec<_>>(Order::RowMajor),
+        vec![43]
+    );
 }
 
 #[test]
@@ -218,15 +298,30 @@ fn pointer_traversal_handles_empty_and_reversed_layouts() {
         unreachable!()
     };
     let mut visited = 0_usize;
-    empty_array.for_each(|_| {
+    empty_array.iter_ord(Order::RowMajor).for_each(|_| {
         visited += 1;
     });
     assert_eq!(visited, 0);
-    assert_eq!(empty_array.reduce(7, |acc, &x| acc + x), 7);
-    assert_eq!(empty_array.fold(7, |acc, &x| acc + x), 7);
-    assert_eq!(empty_array.collect::<Vec<_>>(), Vec::<u64>::new());
     assert_eq!(
-        empty_array.map(|&x| x * 2).collect::<Vec<_>>(),
+        empty_array
+            .iter_ord(Order::RowMajor)
+            .fold(7, |acc, &x| acc + x),
+        7
+    );
+    assert_eq!(
+        empty_array
+            .iter_ord(Order::RowMajor)
+            .fold(7, |acc, &x| acc + x),
+        7
+    );
+    assert_eq!(
+        empty_array.collect_ord::<Vec<_>>(Order::RowMajor),
+        Vec::<u64>::new()
+    );
+    assert_eq!(
+        empty_array
+            .map(|&x| x * 2)
+            .collect_ord::<Vec<_>>(Order::RowMajor),
         Vec::<u64>::new()
     );
 
@@ -236,17 +331,29 @@ fn pointer_traversal_handles_empty_and_reversed_layouts() {
     let Some(rev_array) = ArrayView::try_from_slice(data.as_slice(), rev_layout, 5) else {
         unreachable!()
     };
-    assert_eq!(rev_array.reduce(0, |acc, &x| acc + x), 210);
     assert_eq!(
-        rev_array.fold(Vec::new(), |mut acc, &x| {
-            acc.push(x);
-            acc
-        }),
+        rev_array
+            .iter_ord(Order::RowMajor)
+            .fold(0, |acc, &x| acc + x),
+        210
+    );
+    assert_eq!(
+        rev_array
+            .iter_ord(Order::RowMajor)
+            .fold(Vec::new(), |mut acc, &x| {
+                acc.push(x);
+                acc
+            }),
         vec![60, 50, 40, 30, 20, 10]
     );
-    assert_eq!(rev_array.collect::<Vec<_>>(), vec![60, 50, 40, 30, 20, 10]);
     assert_eq!(
-        rev_array.map(|&x| x / 10).collect::<Vec<_>>(),
+        rev_array.collect_ord::<Vec<_>>(Order::RowMajor),
+        vec![60, 50, 40, 30, 20, 10]
+    );
+    assert_eq!(
+        rev_array
+            .map(|&x| x / 10)
+            .collect_ord::<Vec<_>>(Order::RowMajor),
         vec![6, 5, 4, 3, 2, 1]
     );
 }
@@ -274,29 +381,41 @@ fn pointer_traversal_matches_offset_iter_3d(tc: TestCase) {
         unreachable!()
     };
 
-    let expected_ordered: Vec<u64> = array.iter().copied().collect();
+    let expected_ordered: Vec<u64> = array.iter_ord(Order::RowMajor).copied().collect();
     let expected_sum: u64 = expected_ordered.iter().copied().sum();
     let mut expected_sorted = expected_ordered.clone();
     expected_sorted.sort_unstable();
 
     let mut for_each_values = Vec::new();
-    array.for_each(|&x| for_each_values.push(x));
+    array
+        .iter_ord(Order::RowMajor)
+        .for_each(|&x| for_each_values.push(x));
     for_each_values.sort_unstable();
     assert_eq!(for_each_values, expected_sorted);
 
-    assert_eq!(array.reduce(0_u64, |acc, &x| acc + x), expected_sum);
+    assert_eq!(
+        array
+            .iter_ord(Order::RowMajor)
+            .fold(0_u64, |acc, &x| acc + x),
+        expected_sum
+    );
 
-    let folded = array.fold(Vec::new(), |mut acc, &x| {
-        acc.push(x);
-        acc
-    });
+    let folded = array
+        .iter_ord(Order::RowMajor)
+        .fold(Vec::new(), |mut acc, &x| {
+            acc.push(x);
+            acc
+        });
     assert_eq!(folded, expected_ordered);
 
-    assert_eq!(array.collect::<Vec<_>>(), expected_ordered);
+    assert_eq!(
+        array.collect_ord::<Vec<_>>(Order::RowMajor),
+        expected_ordered
+    );
 
     let mapped = array
         .map(|&x| x.wrapping_mul(3).wrapping_add(1))
-        .collect::<Vec<_>>();
+        .collect_ord::<Vec<_>>(Order::RowMajor);
     let expected_mapped: Vec<u64> = expected_ordered
         .iter()
         .map(|&x| x.wrapping_mul(3).wrapping_add(1))
@@ -316,17 +435,19 @@ fn pointer_traversal_handles_dynamic_rank_above_twelve() {
         unreachable!()
     };
 
-    let expected: Vec<u64> = array.iter().copied().collect();
+    let expected: Vec<u64> = array.iter_ord(Order::RowMajor).copied().collect();
     assert_eq!(expected.len(), 1 << 14);
     assert_eq!(
-        array.reduce(0_u64, |acc, &x| acc + x),
+        array
+            .iter_ord(Order::RowMajor)
+            .fold(0_u64, |acc, &x| acc + x),
         expected.iter().copied().sum::<u64>()
     );
-    assert_eq!(array.collect::<Vec<_>>(), expected);
+    assert_eq!(array.collect_ord::<Vec<_>>(Order::RowMajor), expected);
 }
 
 fn sum_erased(arr: &ArrayRef<PtrCursor<u64>, StridedLayoutN<2>>) -> u64 {
-    arr.reduce(0_u64, |acc, &x| acc + x)
+    arr.iter_ord(Order::RowMajor).fold(0_u64, |acc, &x| acc + x)
 }
 
 fn bump_first(arr: &mut ArrayRef<PtrCursor<u64>, StridedLayoutN<2>>) {
@@ -445,12 +566,22 @@ fn non_affine_custom_layout_supports_fold_reduce_for_each_map_and_collect() {
             true
         }
 
-        fn offsets(&self) -> Self::Offsets<'_> {
+        fn offsets(&self, _order: Order) -> Self::Offsets<'_> {
             self.offsets.iter().copied()
         }
 
-        fn into_offsets(self) -> Self::IntoOffsets {
+        fn into_offsets(self, _order: Order) -> Self::IntoOffsets {
             self.offsets.into_iter()
+        }
+
+        fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> B
+        where
+            F: FnMut(B, isize, usize, isize) -> B,
+        {
+            self.offsets
+                .iter()
+                .copied()
+                .fold(init, |acc, offset| f(acc, offset, 1, 1))
         }
     }
 
@@ -463,20 +594,88 @@ fn non_affine_custom_layout_supports_fold_reduce_for_each_map_and_collect() {
         unreachable!()
     };
 
-    assert_eq!(view.reduce(0, |acc, &x| acc + x), 130);
     assert_eq!(
-        view.fold(Vec::new(), |mut acc, &x| {
-            acc.push(x);
-            acc
-        }),
+        view.iter_ord(Order::RowMajor).fold(0, |acc, &x| acc + x),
+        130
+    );
+    assert_eq!(
+        view.iter_ord(Order::RowMajor)
+            .fold(Vec::new(), |mut acc, &x| {
+                acc.push(x);
+                acc
+            }),
         vec![60, 10, 40, 20]
     );
     let mut seen = Vec::new();
-    view.for_each(|&x| seen.push(x));
+    view.iter_ord(Order::RowMajor).for_each(|&x| seen.push(x));
     assert_eq!(seen, vec![60, 10, 40, 20]);
-    assert_eq!(view.collect::<Vec<_>>(), vec![60, 10, 40, 20]);
     assert_eq!(
-        view.map(|&x| x + 1).collect::<Vec<_>>(),
+        view.collect_ord::<Vec<_>>(Order::RowMajor),
+        vec![60, 10, 40, 20]
+    );
+    assert_eq!(
+        view.map(|&x| x + 1).collect_ord::<Vec<_>>(Order::RowMajor),
         vec![61, 11, 41, 21]
     );
+}
+
+#[test]
+fn iter_unord_visits_each_element_exactly_once() {
+    let data: Vec<_> = (0..6).collect();
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([1, 2])) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+
+    let mut seen = array.iter_unord().fold(Vec::new(), |mut acc, &x| {
+        acc.push(x);
+        acc
+    });
+    seen.sort_unstable();
+    assert_eq!(seen, vec![0, 1, 2, 3, 4, 5]);
+
+    let mut collected = array.collect_unord::<Vec<_>>();
+    collected.sort_unstable();
+    assert_eq!(collected, vec![0, 1, 2, 3, 4, 5]);
+}
+
+#[test]
+fn iter_unord_is_deterministic_across_traversals() {
+    let data: Vec<_> = (0..6).collect();
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([1, 2])) else {
+        unreachable!()
+    };
+    let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
+        unreachable!()
+    };
+
+    let first = array.iter_unord().fold(Vec::new(), |mut acc, &x| {
+        acc.push(x);
+        acc
+    });
+    let second = array.iter_unord().fold(Vec::new(), |mut acc, &x| {
+        acc.push(x);
+        acc
+    });
+    assert_eq!(first, second);
+}
+
+#[test]
+fn iter_unord_mut_visits_each_element_exactly_once() {
+    let mut data: Vec<i32> = (0..6).collect();
+    let Some(layout) = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([1, 2])) else {
+        unreachable!()
+    };
+    let Some(mut array) = ArrayViewMut::try_from_slice(data.as_mut_slice(), layout, 0) else {
+        unreachable!()
+    };
+
+    let visited = array.iter_unord_mut().fold(0_usize, |acc, x| {
+        *x += 10;
+        acc + 1
+    });
+    assert_eq!(visited, 6);
+    assert_eq!(data, vec![10, 11, 12, 13, 14, 15]);
 }

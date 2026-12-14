@@ -8,7 +8,7 @@ use core::fmt;
 use core::mem;
 use core::ops::{Deref, DerefMut};
 
-use nd_core::{Array, ArrayRef, OffsetIter, RawArrayParts, validate_cursor_storage_layout};
+use nd_core::{Array, ArrayRef, RawArrayParts, validate_cursor_storage_layout};
 use nd_layout::{IndexSpace, Layout, Ranked};
 use nd_storage::{CursorMut, CursorStorageMut, StableStorage};
 
@@ -141,15 +141,6 @@ where
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.ensure_unique();
         unsafe { self.parts.as_array_ref_mut() }
-    }
-}
-
-impl<'a, O: StableStorage, L: Layout> IntoIterator for &'a ArcArray<O, L> {
-    type Item = <O::Cursor as nd_storage::Cursor>::Item<'a>;
-    type IntoIter = OffsetIter<'a, O::Cursor, L>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
     }
 }
 
@@ -302,15 +293,6 @@ where
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.ensure_unique();
         unsafe { self.parts.as_array_ref_mut() }
-    }
-}
-
-impl<'a, O: StableStorage, L: Layout> IntoIterator for &'a RcArray<O, L> {
-    type Item = <O::Cursor as nd_storage::Cursor>::Item<'a>;
-    type IntoIter = OffsetIter<'a, O::Cursor, L>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
     }
 }
 

@@ -15,4 +15,4 @@ pub use subview::{
     AxisChunksIter, AxisChunksIterMut, AxisIter, AxisIterMut, AxisView, AxisViewMut, TileIter,
     TileIterMut, Tiles, TilesMut, WindowsMut,
 };
-pub use traversal::{FromArray, Map, SliceWriter};
+pub use traversal::{FromArray, Map, SliceWriter, UnordTraversal, UnordTraversalMut};

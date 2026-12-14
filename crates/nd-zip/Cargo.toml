@@ -21,7 +21,7 @@ divan.workspace = true
 hegeltest.workspace = true
 nd-bits = { path = "../nd-bits" }
 nd-owned = { path = "../nd-owned" }
-nd-strided = { path = "../nd-strided" }
+nd-strided = { path = "../nd-strided", features = ["alloc"] }
 ndarray = "=0.17.2"
 
 [[bench]]

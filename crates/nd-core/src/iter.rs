@@ -2,7 +2,7 @@ use core::fmt;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
 
-use nd_layout::{Indices, IndicesIter, Layout};
+use nd_layout::{IndicesIter, Layout, Order};
 use nd_storage::{Cursor, CursorMut};
 
 use crate::ArrayRef;
@@ -15,14 +15,8 @@ pub struct Indexed<I, Sh> {
 
 impl<I, Sh> Indexed<I, Sh> {
     #[inline]
-    pub(crate) fn new(iter: I, indices: Indices<Sh>) -> Self
-    where
-        Indices<Sh>: IntoIterator<IntoIter = IndicesIter<Sh>>,
-    {
-        Self {
-            iter,
-            indices: indices.into_iter(),
-        }
+    pub(crate) fn new(iter: I, indices: IndicesIter<Sh>) -> Self {
+        Self { iter, indices }
     }
 }
 
@@ -97,10 +91,10 @@ where
 }
 
 impl<'a, C: Cursor, L: Layout + 'a> OffsetIter<'a, C, L> {
-    pub(crate) fn new(array: &'a ArrayRef<C, L>) -> Self {
+    pub(crate) fn new(array: &'a ArrayRef<C, L>, order: Order) -> Self {
         Self {
             cursor: array.cursor(),
-            offsets: array.layout().offsets(),
+            offsets: array.layout().offsets(order),
         }
     }
 }
@@ -163,9 +157,9 @@ where
 }
 
 impl<'a, C: CursorMut, L: Layout + 'a> OffsetIterMut<'a, C, L> {
-    pub(crate) fn new(array: &'a mut ArrayRef<C, L>) -> Self {
+    pub(crate) fn new(array: &'a mut ArrayRef<C, L>, order: Order) -> Self {
         let cursor = array.cursor();
-        let offsets = array.layout().offsets();
+        let offsets = array.layout().offsets(order);
         Self {
             cursor,
             offsets,

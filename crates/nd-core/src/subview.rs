@@ -4,8 +4,8 @@ use core::marker::PhantomData;
 use core::mem;
 
 use nd_layout::{
-    AxisChunkPlan, AxisChunks, AxisWindows, IndexAxis, Indices, IndicesIter, Lanes, Layout, Shape,
-    StepAxis,
+    AxisChunkPlan, AxisChunks, AxisWindows, IndexAxis, Indices, IterInOrder, Lanes, Layout, Order,
+    Shape, StepAxis,
 };
 use nd_storage::{Cursor, CursorMut};
 
@@ -19,13 +19,13 @@ enum TileState<OuterL: Layout> {
 
 impl<OuterL: Layout> TileState<OuterL> {
     #[inline]
-    fn next_offset(&mut self) -> Option<isize> {
+    fn next_offset(&mut self, order: Order) -> Option<isize> {
         match self {
             Self::Fresh(_) => {
                 let Self::Fresh(outer) = mem::replace(self, Self::Done) else {
                     unreachable!()
                 };
-                let mut offsets = outer.into_offsets();
+                let mut offsets = outer.into_offsets(order);
                 let next = offsets.next();
                 if next.is_some() {
                     *self = Self::Iterating(offsets);
@@ -290,7 +290,7 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
             .layout()
             .axis_windows_plan(self.axis, window_size)?
             .into_parts();
-        Some(unsafe { WindowsMut::new(self.array.cursor(), outer, inner) })
+        Some(unsafe { WindowsMut::new(self.array.cursor(), outer, inner, Order::RowMajor) })
     }
 
     #[inline]
@@ -717,14 +717,16 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
 
     #[inline]
     #[must_use]
-    pub fn indexed(self) -> Indexed<TileIter<'a, C, OuterL, InnerL>, OuterL::Shape>
+    pub fn indexed(self, order: Order) -> Indexed<TileIter<'a, C, OuterL, InnerL>, OuterL::Shape>
     where
         OuterL::Shape: Clone,
-        Indices<OuterL::Shape>:
-            From<OuterL::Shape> + IntoIterator<IntoIter = IndicesIter<OuterL::Shape>>,
+        Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
     {
-        let indices = Indices::from(self.outer.shape().clone());
-        Indexed::new(TileIter::new(self.cursor, self.outer, self.inner), indices)
+        let indices = Indices::from(self.outer.shape().clone()).iter_in(order);
+        Indexed::new(
+            TileIter::new(self.cursor, self.outer, self.inner, order),
+            indices,
+        )
     }
 }
 
@@ -734,15 +736,11 @@ impl<C: Cursor, OuterL: Layout, InnerL: Layout> fmt::Debug for Tiles<'_, C, Oute
     }
 }
 
-impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout + Clone> IntoIterator
-    for Tiles<'a, C, OuterL, InnerL>
-{
-    type Item = ArrayView<'a, C, InnerL>;
-    type IntoIter = TileIter<'a, C, OuterL, InnerL>;
-
+impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout + Clone> Tiles<'a, C, OuterL, InnerL> {
     #[inline]
-    fn into_iter(self) -> Self::IntoIter {
-        TileIter::new(self.cursor, self.outer, self.inner)
+    #[must_use]
+    pub fn into_iter_in(self, order: Order) -> TileIter<'a, C, OuterL, InnerL> {
+        TileIter::new(self.cursor, self.outer, self.inner, order)
     }
 }
 
@@ -751,6 +749,7 @@ pub struct TileIter<'a, C: Cursor, OuterL: Layout, InnerL: Layout> {
     outer: TileState<OuterL>,
     inner: InnerL,
     remaining: Option<usize>,
+    order: Order,
     _marker: PhantomData<&'a C>,
 }
 
@@ -774,13 +773,14 @@ where
 
 impl<C: Cursor, OuterL: Layout, InnerL: Layout> TileIter<'_, C, OuterL, InnerL> {
     #[inline]
-    pub(crate) fn new(cursor: C, outer: OuterL, inner: InnerL) -> Self {
+    pub(crate) fn new(cursor: C, outer: OuterL, inner: InnerL, order: Order) -> Self {
         let remaining = outer.shape().size();
         Self {
             cursor,
             outer: TileState::Fresh(outer),
             inner,
             remaining,
+            order,
             _marker: PhantomData,
         }
     }
@@ -800,7 +800,7 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout + Clone> Iterator
     type Item = ArrayView<'a, C, InnerL>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let offset = self.outer.next_offset()?;
+        let offset = self.outer.next_offset(self.order)?;
         if let Some(rem) = &mut self.remaining {
             *rem = rem.saturating_sub(1);
         }
@@ -820,9 +820,10 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout + Clone> Iterator
     {
         let base = self.cursor;
         let inner = self.inner;
+        let order = self.order;
         match self.outer {
             TileState::Fresh(outer) => {
-                outer.fold_ordered_runs(init, |mut acc, start_offset, run_len, stride| {
+                outer.fold_ordered_runs(order, init, |mut acc, start_offset, run_len, stride| {
                     let mut cursor = base;
                     unsafe { cursor.advance(start_offset) };
                     for i in 0..run_len {
@@ -971,14 +972,13 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
 
     #[inline]
     #[must_use]
-    pub fn indexed(self) -> Indexed<TileIterMut<'a, C, OuterL, InnerL>, OuterL::Shape>
+    pub fn indexed(self, order: Order) -> Indexed<TileIterMut<'a, C, OuterL, InnerL>, OuterL::Shape>
     where
         OuterL::Shape: Clone,
-        Indices<OuterL::Shape>:
-            From<OuterL::Shape> + IntoIterator<IntoIter = IndicesIter<OuterL::Shape>>,
+        Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
     {
-        let indices = Indices::from(self.outer.shape().clone());
-        let iter = unsafe { TileIterMut::new(self.cursor, self.outer, self.inner) };
+        let indices = Indices::from(self.outer.shape().clone()).iter_in(order);
+        let iter = unsafe { TileIterMut::new(self.cursor, self.outer, self.inner, order) };
         Indexed::new(iter, indices)
     }
 }
@@ -989,15 +989,11 @@ impl<C: CursorMut, OuterL: Layout, InnerL: Layout> fmt::Debug for TilesMut<'_, C
     }
 }
 
-impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout + Clone> IntoIterator
-    for TilesMut<'a, C, OuterL, InnerL>
-{
-    type Item = ArrayViewMut<'a, C, InnerL>;
-    type IntoIter = TileIterMut<'a, C, OuterL, InnerL>;
-
+impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout + Clone> TilesMut<'a, C, OuterL, InnerL> {
     #[inline]
-    fn into_iter(self) -> Self::IntoIter {
-        unsafe { TileIterMut::new(self.cursor, self.outer, self.inner) }
+    #[must_use]
+    pub fn into_iter_in(self, order: Order) -> TileIterMut<'a, C, OuterL, InnerL> {
+        unsafe { TileIterMut::new(self.cursor, self.outer, self.inner, order) }
     }
 }
 
@@ -1006,6 +1002,7 @@ pub struct TileIterMut<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> {
     outer: TileState<OuterL>,
     inner: InnerL,
     remaining: Option<usize>,
+    order: Order,
     _marker: PhantomData<&'a mut C>,
 }
 
@@ -1031,13 +1028,14 @@ where
 
 impl<C: CursorMut, OuterL: Layout, InnerL: Layout> TileIterMut<'_, C, OuterL, InnerL> {
     #[inline]
-    pub(crate) unsafe fn new(cursor: C, outer: OuterL, inner: InnerL) -> Self {
+    pub(crate) unsafe fn new(cursor: C, outer: OuterL, inner: InnerL, order: Order) -> Self {
         let remaining = outer.shape().size();
         Self {
             cursor,
             outer: TileState::Fresh(outer),
             inner,
             remaining,
+            order,
             _marker: PhantomData,
         }
     }
@@ -1059,7 +1057,7 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout + Clone> Iterator
     type Item = ArrayViewMut<'a, C, InnerL>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let offset = self.outer.next_offset()?;
+        let offset = self.outer.next_offset(self.order)?;
         if let Some(rem) = &mut self.remaining {
             *rem = rem.saturating_sub(1);
         }
@@ -1079,9 +1077,10 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout + Clone> Iterator
     {
         let base = self.cursor;
         let inner = self.inner;
+        let order = self.order;
         match self.outer {
             TileState::Fresh(outer) => {
-                outer.fold_ordered_runs(init, |mut acc, start_offset, run_len, stride| {
+                outer.fold_ordered_runs(order, init, |mut acc, start_offset, run_len, stride| {
                     let mut cursor = base;
                     unsafe { cursor.advance(start_offset) };
                     for i in 0..run_len {
@@ -1115,6 +1114,7 @@ pub struct WindowsMut<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> {
     outer: TileState<OuterL>,
     inner: InnerL,
     remaining: Option<usize>,
+    order: Order,
     _marker: PhantomData<&'a mut C>,
 }
 
@@ -1138,13 +1138,14 @@ where
 
 impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL, InnerL> {
     #[inline]
-    pub(crate) unsafe fn new(cursor: C, outer: OuterL, inner: InnerL) -> Self {
+    pub(crate) unsafe fn new(cursor: C, outer: OuterL, inner: InnerL, order: Order) -> Self {
         let remaining = outer.shape().size();
         Self {
             cursor,
             outer: TileState::Fresh(outer),
             inner,
             remaining,
+            order,
             _marker: PhantomData,
         }
     }
@@ -1165,7 +1166,7 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
         let (stepped, translation) = outer.step_axis(axis, step)?;
         let mut cursor = self.cursor;
         unsafe { cursor.advance(translation) };
-        Some(unsafe { WindowsMut::new(cursor, stepped, self.inner) })
+        Some(unsafe { WindowsMut::new(cursor, stepped, self.inner, self.order) })
     }
 
     #[inline]
@@ -1184,7 +1185,7 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
         };
         let mut cursor = self.cursor;
         unsafe { cursor.advance(translation) };
-        unsafe { WindowsMut::new(cursor, stepped, self.inner) }
+        unsafe { WindowsMut::new(cursor, stepped, self.inner, self.order) }
     }
 
     #[inline]
@@ -1197,7 +1198,7 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
             return None;
         };
         let (cursor, outer) = unsafe { step_tile_outer(self.cursor, outer, steps) }?;
-        Some(unsafe { Self::new(cursor, outer, self.inner) })
+        Some(unsafe { Self::new(cursor, outer, self.inner, self.order) })
     }
 
     #[inline]
@@ -1214,7 +1215,7 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
         let Some((cursor, outer)) = (unsafe { step_tile_outer(self.cursor, outer, steps) }) else {
             panic_invalid_tile_steps(steps, ndim);
         };
-        unsafe { Self::new(cursor, outer, self.inner) }
+        unsafe { Self::new(cursor, outer, self.inner, self.order) }
     }
 
     #[must_use]
@@ -1227,7 +1228,7 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
     where
         InnerL: Clone,
     {
-        let offset = self.outer.next_offset()?;
+        let offset = self.outer.next_offset(self.order)?;
         if let Some(rem) = &mut self.remaining {
             *rem = rem.saturating_sub(1);
         }
@@ -1244,9 +1245,10 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
     {
         let base = self.cursor;
         let inner = &self.inner;
+        let order = self.order;
         match mem::replace(&mut self.outer, TileState::Done) {
             TileState::Fresh(outer) => {
-                outer.fold_ordered_runs((), |(), start_offset, run_len, stride| {
+                outer.fold_ordered_runs(order, (), |(), start_offset, run_len, stride| {
                     let mut cursor = base;
                     unsafe { cursor.advance(start_offset) };
                     for i in 0..run_len {

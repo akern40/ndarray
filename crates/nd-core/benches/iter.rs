@@ -1,6 +1,6 @@
 use divan::Bencher;
 use nd_core::ArrayView;
-use nd_layout::ShapeN;
+use nd_layout::{Order, ShapeN};
 use nd_strided::{StridedLayout, StridesN};
 use ndarray::{ArrayView2, ShapeBuilder};
 
@@ -64,9 +64,16 @@ fn contiguous_iter_sum(bencher: Bencher<'_, '_>) {
     let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, 0) else {
         unreachable!()
     };
-    assert_eq!(array.iter().sum::<u64>(), data.iter().sum::<u64>());
+    assert_eq!(
+        array.iter_ord(Order::RowMajor).sum::<u64>(),
+        data.iter().sum::<u64>()
+    );
 
-    bench_with(bencher, || &array, |array| array.iter().sum::<u64>());
+    bench_with(
+        bencher,
+        || &array,
+        |array| array.iter_ord(Order::RowMajor).sum::<u64>(),
+    );
 }
 
 #[divan::bench]
@@ -120,9 +127,13 @@ fn row_strided_iter_sum(bencher: Bencher<'_, '_>) {
         .iter()
         .flat_map(|row| row.iter().take(COLS))
         .sum::<u64>();
-    assert_eq!(array.iter().sum::<u64>(), expected);
+    assert_eq!(array.iter_ord(Order::RowMajor).sum::<u64>(), expected);
 
-    bench_with(bencher, || &array, |array| array.iter().sum::<u64>());
+    bench_with(
+        bencher,
+        || &array,
+        |array| array.iter_ord(Order::RowMajor).sum::<u64>(),
+    );
 }
 
 #[divan::bench]
@@ -138,9 +149,16 @@ fn reversed_dense_iter_sum(bencher: Bencher<'_, '_>) {
     let Some(array) = ArrayView::try_from_slice(data.as_slice(), layout, origin) else {
         unreachable!()
     };
-    assert_eq!(array.iter().sum::<u64>(), data.iter().sum::<u64>());
+    assert_eq!(
+        array.iter_ord(Order::RowMajor).sum::<u64>(),
+        data.iter().sum::<u64>()
+    );
 
-    bench_with(bencher, || &array, |array| array.iter().sum::<u64>());
+    bench_with(
+        bencher,
+        || &array,
+        |array| array.iter_ord(Order::RowMajor).sum::<u64>(),
+    );
 }
 
 #[divan::bench]
@@ -156,14 +174,20 @@ fn contiguous_reduce_sum(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
     assert_eq!(
-        array.reduce(0_u64, |acc, &x| acc + x),
+        array
+            .iter_ord(Order::RowMajor)
+            .fold(0_u64, |acc, &x| acc + x),
         data.iter().sum::<u64>()
     );
 
     bench_with(
         bencher,
         || &array,
-        |array| array.reduce(0_u64, |acc, &x| acc + x),
+        |array| {
+            array
+                .iter_ord(Order::RowMajor)
+                .fold(0_u64, |acc, &x| acc + x)
+        },
     );
 }
 
@@ -180,14 +204,20 @@ fn row_strided_reduce_sum(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
     assert_eq!(
-        array.reduce(0_u64, |acc, &x| acc + x),
-        array.iter().sum::<u64>()
+        array
+            .iter_ord(Order::RowMajor)
+            .fold(0_u64, |acc, &x| acc + x),
+        array.iter_ord(Order::RowMajor).sum::<u64>()
     );
 
     bench_with(
         bencher,
         || &array,
-        |array| array.reduce(0_u64, |acc, &x| acc + x),
+        |array| {
+            array
+                .iter_ord(Order::RowMajor)
+                .fold(0_u64, |acc, &x| acc + x)
+        },
     );
 }
 
@@ -214,14 +244,20 @@ fn non_unit_stride_reduce_sum(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
     assert_eq!(
-        array.reduce(0_u64, |acc, &x| acc + x),
-        array.iter().sum::<u64>()
+        array
+            .iter_ord(Order::RowMajor)
+            .fold(0_u64, |acc, &x| acc + x),
+        array.iter_ord(Order::RowMajor).sum::<u64>()
     );
 
     bench_with(
         bencher,
         || &array,
-        |array| array.reduce(0_u64, |acc, &x| acc + x),
+        |array| {
+            array
+                .iter_ord(Order::RowMajor)
+                .fold(0_u64, |acc, &x| acc + x)
+        },
     );
 }
 
@@ -239,14 +275,20 @@ fn reversed_dense_reduce_sum(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
     assert_eq!(
-        array.reduce(0_u64, |acc, &x| acc + x),
+        array
+            .iter_ord(Order::RowMajor)
+            .fold(0_u64, |acc, &x| acc + x),
         data.iter().sum::<u64>()
     );
 
     bench_with(
         bencher,
         || &array,
-        |array| array.reduce(0_u64, |acc, &x| acc + x),
+        |array| {
+            array
+                .iter_ord(Order::RowMajor)
+                .fold(0_u64, |acc, &x| acc + x)
+        },
     );
 }
 
@@ -285,7 +327,7 @@ fn contiguous_map_collect_vec(bencher: Bencher<'_, '_>) {
         |array| {
             array
                 .map(|&x| x.wrapping_mul(3).wrapping_add(1))
-                .collect::<Vec<_>>()
+                .collect_ord::<Vec<_>>(Order::RowMajor)
         },
     );
 }
@@ -309,7 +351,7 @@ fn row_strided_map_collect_vec(bencher: Bencher<'_, '_>) {
         |array| {
             array
                 .map(|&x| x.wrapping_mul(3).wrapping_add(1))
-                .collect::<Vec<_>>()
+                .collect_ord::<Vec<_>>(Order::RowMajor)
         },
     );
 }
@@ -331,9 +373,16 @@ fn contiguous_lanes_fold_sum(bencher: Bencher<'_, '_>) {
         bencher,
         || &array,
         |array| {
-            array.axis(1).lanes().into_iter().fold(0_u64, |acc, lane| {
-                acc.wrapping_add(lane.fold(0_u64, |s, &x| s.wrapping_add(x)))
-            })
+            array
+                .axis(1)
+                .lanes()
+                .into_iter_in(Order::RowMajor)
+                .fold(0_u64, |acc, lane| {
+                    acc.wrapping_add(
+                        lane.iter_ord(Order::RowMajor)
+                            .fold(0_u64, |s, &x| s.wrapping_add(x)),
+                    )
+                })
         },
     );
 }
@@ -356,7 +405,10 @@ fn contiguous_axis_iter_fold_sum(bencher: Bencher<'_, '_>) {
         || &array,
         |array| {
             array.axis(0).iter().fold(0_u64, |acc, row| {
-                acc.wrapping_add(row.fold(0_u64, |s, &x| s.wrapping_add(x)))
+                acc.wrapping_add(
+                    row.iter_ord(Order::RowMajor)
+                        .fold(0_u64, |s, &x| s.wrapping_add(x)),
+                )
             })
         },
     );
@@ -380,9 +432,13 @@ fn contiguous_exact_chunks_fold_sum(bencher: Bencher<'_, '_>) {
         |array| {
             array
                 .exact_chunks(&ShapeN::new([8, 8]))
-                .into_iter()
+                .into_iter_in(Order::RowMajor)
                 .fold(0_u64, |acc, chunk| {
-                    acc.wrapping_add(chunk.fold(0_u64, |s, &x| s.wrapping_add(x)))
+                    acc.wrapping_add(
+                        chunk
+                            .iter_ord(Order::RowMajor)
+                            .fold(0_u64, |s, &x| s.wrapping_add(x)),
+                    )
                 })
         },
     );
@@ -406,9 +462,12 @@ fn contiguous_windows_fold_sum(bencher: Bencher<'_, '_>) {
         |array| {
             array
                 .windows(&ShapeN::new([4, 4]))
-                .into_iter()
+                .into_iter_in(Order::RowMajor)
                 .fold(0_u64, |acc, win| {
-                    acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
+                    acc.wrapping_add(
+                        win.iter_ord(Order::RowMajor)
+                            .fold(0_u64, |s, &x| s.wrapping_add(x)),
+                    )
                 })
         },
     );
@@ -510,9 +569,12 @@ fn contiguous_axis_windows_fold_sum(bencher: Bencher<'_, '_>) {
             array
                 .axis(0)
                 .windows(4)
-                .into_iter()
+                .into_iter_in(Order::RowMajor)
                 .fold(0_u64, |acc, win| {
-                    acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
+                    acc.wrapping_add(
+                        win.iter_ord(Order::RowMajor)
+                            .fold(0_u64, |s, &x| s.wrapping_add(x)),
+                    )
                 })
         },
     );
@@ -538,9 +600,12 @@ fn contiguous_windows_step_fold_sum(bencher: Bencher<'_, '_>) {
             array
                 .windows(&ShapeN::new([4, 4]))
                 .step(&[2, 2])
-                .into_iter()
+                .into_iter_in(Order::RowMajor)
                 .fold(0_u64, |acc, win| {
-                    acc.wrapping_add(win.fold(0_u64, |s, &x| s.wrapping_add(x)))
+                    acc.wrapping_add(
+                        win.iter_ord(Order::RowMajor)
+                            .fold(0_u64, |s, &x| s.wrapping_add(x)),
+                    )
                 })
         },
     );
@@ -603,9 +668,11 @@ fn contiguous_indexed_fold_sum(bencher: Bencher<'_, '_>) {
         bencher,
         || &array,
         |array| {
-            array.indexed_iter().fold(0_u64, |acc, ([r, c], &x)| {
-                acc.wrapping_add(x.wrapping_add((r + c) as u64))
-            })
+            array
+                .indexed_iter(Order::RowMajor)
+                .fold(0_u64, |acc, ([r, c], &x)| {
+                    acc.wrapping_add(x.wrapping_add((r + c) as u64))
+                })
         },
     );
 }
