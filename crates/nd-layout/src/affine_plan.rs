@@ -315,6 +315,7 @@ impl AffinePlan {
     pub fn into_offsets(self) -> IntoAffinePlanOffsets {
         IntoAffinePlanOffsets::new(self)
     }
+    #[inline]
     #[must_use]
     pub fn fold_runs<B, F>(&self, init: B, mut f: F) -> B
     where
@@ -324,8 +325,31 @@ impl AffinePlan {
             return init;
         };
         let outer = self.outer();
-        if outer.is_empty() {
-            return f(init, self.base_offset, inner.len, inner.stride);
+        match outer {
+            [] => return f(init, self.base_offset, inner.len, inner.stride),
+            &[o0] => {
+                let mut acc = init;
+                let mut offset = self.base_offset;
+                for _ in 0..o0.len {
+                    acc = f(acc, offset, inner.len, inner.stride);
+                    offset = offset.wrapping_add(o0.stride);
+                }
+                return acc;
+            }
+            &[o0, o1] => {
+                let mut acc = init;
+                let mut off1 = self.base_offset;
+                for _ in 0..o1.len {
+                    let mut off0 = off1;
+                    for _ in 0..o0.len {
+                        acc = f(acc, off0, inner.len, inner.stride);
+                        off0 = off0.wrapping_add(o0.stride);
+                    }
+                    off1 = off1.wrapping_add(o1.stride);
+                }
+                return acc;
+            }
+            _ => {}
         }
         let mut coords = OuterCoords::zeros(outer.len());
         let mut outer_offset = self.base_offset;
@@ -334,26 +358,20 @@ impl AffinePlan {
             acc = f(acc, outer_offset, inner.len, inner.stride);
             let mut advanced = false;
             for (coord, axis) in coords.as_mut_slice().iter_mut().zip(outer.iter()) {
-                *coord += 1;
-                if *coord < axis.len {
+                let cur = *coord;
+                if cur + 1 < axis.len {
+                    *coord = cur + 1;
+                    outer_offset = outer_offset.wrapping_add(axis.stride);
                     advanced = true;
                     break;
                 }
                 *coord = 0;
+                outer_offset =
+                    outer_offset.wrapping_sub(cur.cast_signed().wrapping_mul(axis.stride));
             }
             if !advanced {
                 break;
             }
-            let mut recomputed = self.base_offset;
-            for (&coord, axis) in coords.as_slice().iter().zip(outer.iter()) {
-                if let Ok(c) = isize::try_from(coord)
-                    && let Some(delta) = c.checked_mul(axis.stride)
-                    && let Some(next) = recomputed.checked_add(delta)
-                {
-                    recomputed = next;
-                }
-            }
-            outer_offset = recomputed;
         }
         acc
     }
