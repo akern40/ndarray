@@ -1,5 +1,6 @@
 use divan::Bencher;
 use nd_core::ArrayView;
+use nd_iter::{IntoNdIter, NdIter};
 use nd_layout::{Order, ShapeN};
 use nd_strided::{StridedLayout, StridesN};
 use ndarray::{ArrayView2, ShapeBuilder};
@@ -325,9 +326,11 @@ fn contiguous_map_collect_vec(bencher: Bencher<'_, '_>) {
         bencher,
         || &array,
         |array| {
-            array
+            (&**array)
+                .into_iter_ord(Order::RowMajor)
                 .map(|&x| x.wrapping_mul(3).wrapping_add(1))
-                .collect_ord::<Vec<_>>(Order::RowMajor)
+                .into_iter()
+                .collect::<Vec<_>>()
         },
     );
 }
@@ -349,9 +352,11 @@ fn row_strided_map_collect_vec(bencher: Bencher<'_, '_>) {
         bencher,
         || &array,
         |array| {
-            array
+            (&**array)
+                .into_iter_ord(Order::RowMajor)
                 .map(|&x| x.wrapping_mul(3).wrapping_add(1))
-                .collect_ord::<Vec<_>>(Order::RowMajor)
+                .into_iter()
+                .collect::<Vec<_>>()
         },
     );
 }

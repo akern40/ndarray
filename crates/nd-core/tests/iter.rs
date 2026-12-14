@@ -1,5 +1,6 @@
 use hegel::{TestCase, generators as gs};
 use nd_core::{Array, ArrayRef, ArrayView, ArrayViewMut};
+use nd_iter::{IntoNdIter, NdIter};
 use nd_layout::{Order, ShapeDyn, ShapeN};
 use nd_owned::OwnedBuf;
 use nd_storage::PtrCursor;
@@ -256,9 +257,11 @@ fn pointer_traversal_and_collect_work_on_mut_slice_and_rank_zero() {
         vec![0, 1, 2, 4, 5, 6]
     );
     assert_eq!(
-        array
+        (&*array)
+            .into_iter_ord(Order::RowMajor)
             .map(|&x| x * 2 + 1)
-            .collect_ord::<Vec<_>>(Order::RowMajor),
+            .into_iter()
+            .collect::<Vec<_>>(),
         vec![1, 3, 5, 9, 11, 13]
     );
 
@@ -280,8 +283,10 @@ fn pointer_traversal_and_collect_work_on_mut_slice_and_rank_zero() {
     assert_eq!(rank0_array.collect_ord::<Vec<_>>(Order::RowMajor), vec![42]);
     assert_eq!(
         rank0_array
+            .into_iter_ord(Order::RowMajor)
             .map(|&x| x + 1)
-            .collect_ord::<Vec<_>>(Order::RowMajor),
+            .into_iter()
+            .collect::<Vec<_>>(),
         vec![43]
     );
 }
@@ -320,8 +325,10 @@ fn pointer_traversal_handles_empty_and_reversed_layouts() {
     );
     assert_eq!(
         empty_array
+            .into_iter_ord(Order::RowMajor)
             .map(|&x| x * 2)
-            .collect_ord::<Vec<_>>(Order::RowMajor),
+            .into_iter()
+            .collect::<Vec<_>>(),
         Vec::<u64>::new()
     );
 
@@ -352,8 +359,10 @@ fn pointer_traversal_handles_empty_and_reversed_layouts() {
     );
     assert_eq!(
         rev_array
+            .into_iter_ord(Order::RowMajor)
             .map(|&x| x / 10)
-            .collect_ord::<Vec<_>>(Order::RowMajor),
+            .into_iter()
+            .collect::<Vec<_>>(),
         vec![6, 5, 4, 3, 2, 1]
     );
 }
@@ -413,9 +422,11 @@ fn pointer_traversal_matches_offset_iter_3d(tc: TestCase) {
         expected_ordered
     );
 
-    let mapped = array
+    let mapped: Vec<u64> = array
+        .into_iter_ord(Order::RowMajor)
         .map(|&x| x.wrapping_mul(3).wrapping_add(1))
-        .collect_ord::<Vec<_>>(Order::RowMajor);
+        .into_iter()
+        .collect();
     let expected_mapped: Vec<u64> = expected_ordered
         .iter()
         .map(|&x| x.wrapping_mul(3).wrapping_add(1))
@@ -614,7 +625,10 @@ fn non_affine_custom_layout_supports_fold_reduce_for_each_map_and_collect() {
         vec![60, 10, 40, 20]
     );
     assert_eq!(
-        view.map(|&x| x + 1).collect_ord::<Vec<_>>(Order::RowMajor),
+        view.into_iter_ord(Order::RowMajor)
+            .map(|&x| x + 1)
+            .into_iter()
+            .collect::<Vec<_>>(),
         vec![61, 11, 41, 21]
     );
 }

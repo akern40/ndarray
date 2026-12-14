@@ -379,6 +379,7 @@ dependencies = [
  "codspeed-divan-compat",
  "hegeltest",
  "nd-core",
+ "nd-iter",
  "nd-layout",
  "nd-storage",
  "nd-strided",
@@ -390,6 +391,7 @@ version = "0.0.0"
 dependencies = [
  "codspeed-divan-compat",
  "hegeltest",
+ "nd-iter",
  "nd-layout",
  "nd-owned",
  "nd-storage",
