@@ -13,7 +13,10 @@ use nd_layout::{
 };
 use nd_storage::{Cursor, CursorMut, CursorStorageMut, PtrCursor, StableStorage};
 
-use crate::{Array, ArrayRef, ArrayView, ArrayViewMut, OffsetIter, OffsetIterMut};
+use crate::{
+    Array, ArrayRef, ArrayView, ArrayViewMut, OffsetIter, OffsetIterMut, TileIter, TileIterMut,
+    Tiles, TilesMut,
+};
 
 #[inline]
 fn try_fold_layout_indexed<L, B, F>(
@@ -993,5 +996,573 @@ where
         // SAFETY: `iter: TrustedNdIter` visited and initialized every logical index
         // of `layout` exactly once, and `MaybeUninit<T>` has the same layout as `T`.
         Ok(unsafe { ArrayViewMut::from_raw_parts(init_cursor, layout) })
+    }
+}
+
+// --- Subarray (Tiles / TilesMut) NdIter engines ---
+
+pub struct TilesOrdIter<'a, C: Cursor, OuterL: Layout, InnerL: Layout> {
+    tiles: Tiles<'a, C, OuterL, InnerL>,
+    order: Order,
+}
+
+impl<C: Cursor, OuterL: Layout, InnerL: Layout> fmt::Debug for TilesOrdIter<'_, C, OuterL, InnerL> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TilesOrdIter")
+            .field("order", &self.order)
+            .finish_non_exhaustive()
+    }
+}
+
+pub struct TilesUnordIter<'a, C: Cursor, OuterL: Layout, InnerL: Layout> {
+    tiles: Tiles<'a, C, OuterL, InnerL>,
+}
+
+impl<C: Cursor, OuterL: Layout, InnerL: Layout> fmt::Debug
+    for TilesUnordIter<'_, C, OuterL, InnerL>
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TilesUnordIter").finish_non_exhaustive()
+    }
+}
+
+impl<'a, C, OuterL, InnerL> NdIter for TilesOrdIter<'a, C, OuterL, InnerL>
+where
+    C: Cursor + 'a,
+    OuterL: Layout,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+    type Item = ArrayView<'a, C, InnerL>;
+    type Shape = OuterL::Shape;
+
+    #[inline]
+    fn shape(&self) -> &Self::Shape {
+        self.tiles.shape()
+    }
+
+    #[inline]
+    fn fold<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        let (base, outer, inner) = self.tiles.into_raw_parts();
+        outer.fold_ordered_runs(self.order, init, |mut acc, offset, len, stride| {
+            for step in 0..len {
+                let mut cursor = base;
+                let tile_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
+                // SAFETY: `tile_offset` is a valid tile origin from `outer`.
+                unsafe { cursor.advance(tile_offset) };
+                // SAFETY: `(cursor, inner)` is a valid subview within the parent array.
+                let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
+                acc = f(acc, view);
+            }
+            acc
+        })
+    }
+
+    #[inline]
+    fn try_fold_indexed<B, F>(self, init: B, mut f: F) -> ControlFlow<B, B>
+    where
+        F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
+    {
+        let (base, outer, inner) = self.tiles.into_raw_parts();
+        try_fold_layout_indexed(&outer, Some(self.order), init, |acc, idx, offset| {
+            let mut cursor = base;
+            // SAFETY: `offset` is a valid tile origin from `outer`.
+            unsafe { cursor.advance(offset) };
+            // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
+            let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
+            f(acc, idx, view)
+        })
+    }
+}
+
+// SAFETY: `Indices::iter_in` visits every tile coordinate in `0..outer.shape()` exactly once.
+unsafe impl<'a, C, OuterL, InnerL> TrustedNdIter for TilesOrdIter<'a, C, OuterL, InnerL>
+where
+    C: Cursor + 'a,
+    OuterL: Layout,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+}
+
+impl<'a, C, OuterL, InnerL> SplitNdIter for TilesOrdIter<'a, C, OuterL, InnerL>
+where
+    C: Cursor + 'a,
+    OuterL: Layout + SplitAt<Part = OuterL>,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+    #[inline]
+    fn split_axis_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
+        let (cursor, outer, inner) = self.tiles.into_raw_parts();
+        let (left_outer, right_outer, delta) = outer.split_at(axis, index)?.into_parts();
+        let mut right_cursor = cursor;
+        // SAFETY: `delta` is the valid origin displacement returned by `SplitAt`.
+        unsafe { right_cursor.advance(delta) };
+        // SAFETY: `left_outer` is a valid sub-layout of `outer`.
+        let left = unsafe { Tiles::from_raw_parts(cursor, left_outer, inner.clone()) };
+        // SAFETY: `right_outer` at `right_cursor` is a valid sub-layout of `outer`.
+        let right = unsafe { Tiles::from_raw_parts(right_cursor, right_outer, inner) };
+        Some((
+            Self {
+                tiles: left,
+                order: self.order,
+            },
+            Self {
+                tiles: right,
+                order: self.order,
+            },
+        ))
+    }
+}
+
+impl<'a, C: Cursor + 'a, OuterL: Layout, InnerL: Layout + Clone> IntoIterator
+    for TilesOrdIter<'a, C, OuterL, InnerL>
+{
+    type Item = ArrayView<'a, C, InnerL>;
+    type IntoIter = TileIter<'a, C, OuterL, InnerL>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.tiles.into_iter_in(self.order)
+    }
+}
+
+impl<'a, C, OuterL, InnerL> OrderedNdIter for TilesOrdIter<'a, C, OuterL, InnerL>
+where
+    C: Cursor + 'a,
+    OuterL: Layout,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+    #[inline]
+    fn order(&self) -> Order {
+        self.order
+    }
+}
+
+impl<'a, C, OuterL, InnerL> NdIter for TilesUnordIter<'a, C, OuterL, InnerL>
+where
+    C: Cursor + 'a,
+    OuterL: Layout,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+    type Item = ArrayView<'a, C, InnerL>;
+    type Shape = OuterL::Shape;
+
+    #[inline]
+    fn shape(&self) -> &Self::Shape {
+        self.tiles.shape()
+    }
+
+    #[inline]
+    fn fold<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        let (base, outer, inner) = self.tiles.into_raw_parts();
+        outer.fold_unordered_runs(init, |mut acc, offset, len, stride| {
+            for step in 0..len {
+                let mut cursor = base;
+                let tile_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
+                // SAFETY: `tile_offset` is a valid tile origin from `outer`.
+                unsafe { cursor.advance(tile_offset) };
+                // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
+                let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
+                acc = f(acc, view);
+            }
+            acc
+        })
+    }
+
+    #[inline]
+    fn try_fold_indexed<B, F>(self, init: B, mut f: F) -> ControlFlow<B, B>
+    where
+        F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
+    {
+        let (base, outer, inner) = self.tiles.into_raw_parts();
+        try_fold_layout_indexed(&outer, None, init, |acc, idx, offset| {
+            let mut cursor = base;
+            // SAFETY: `offset` is a valid tile origin from `outer`.
+            unsafe { cursor.advance(offset) };
+            // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
+            let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
+            f(acc, idx, view)
+        })
+    }
+}
+
+// SAFETY: `Indices::iter_in` visits every tile coordinate in `0..outer.shape()` exactly once.
+unsafe impl<'a, C, OuterL, InnerL> TrustedNdIter for TilesUnordIter<'a, C, OuterL, InnerL>
+where
+    C: Cursor + 'a,
+    OuterL: Layout,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+}
+
+impl<'a, C, OuterL, InnerL> SplitNdIter for TilesUnordIter<'a, C, OuterL, InnerL>
+where
+    C: Cursor + 'a,
+    OuterL: Layout + SplitAt<Part = OuterL>,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+    #[inline]
+    fn split_axis_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
+        let (cursor, outer, inner) = self.tiles.into_raw_parts();
+        let (left_outer, right_outer, delta) = outer.split_at(axis, index)?.into_parts();
+        let mut right_cursor = cursor;
+        // SAFETY: `delta` is the valid origin displacement returned by `SplitAt`.
+        unsafe { right_cursor.advance(delta) };
+        // SAFETY: `left_outer` is a valid sub-layout of `outer`.
+        let left = unsafe { Tiles::from_raw_parts(cursor, left_outer, inner.clone()) };
+        // SAFETY: `right_outer` at `right_cursor` is a valid sub-layout of `outer`.
+        let right = unsafe { Tiles::from_raw_parts(right_cursor, right_outer, inner) };
+        Some((Self { tiles: left }, Self { tiles: right }))
+    }
+}
+
+impl<'a, C, OuterL, InnerL> IntoNdIter for Tiles<'a, C, OuterL, InnerL>
+where
+    C: Cursor + 'a,
+    OuterL: Layout,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+    type Item = ArrayView<'a, C, InnerL>;
+    type Shape = OuterL::Shape;
+    type Ord = TilesOrdIter<'a, C, OuterL, InnerL>;
+    type Unord = TilesUnordIter<'a, C, OuterL, InnerL>;
+
+    #[inline]
+    fn into_iter_ord(self, order: Order) -> Self::Ord {
+        TilesOrdIter { tiles: self, order }
+    }
+
+    #[inline]
+    fn into_iter_unord(self) -> Self::Unord {
+        TilesUnordIter { tiles: self }
+    }
+}
+
+pub struct TilesOrdIterMut<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> {
+    tiles: TilesMut<'a, C, OuterL, InnerL>,
+    order: Order,
+}
+
+impl<C: CursorMut, OuterL: Layout, InnerL: Layout> fmt::Debug
+    for TilesOrdIterMut<'_, C, OuterL, InnerL>
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TilesOrdIterMut")
+            .field("order", &self.order)
+            .finish_non_exhaustive()
+    }
+}
+
+pub struct TilesUnordIterMut<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> {
+    tiles: TilesMut<'a, C, OuterL, InnerL>,
+}
+
+impl<C: CursorMut, OuterL: Layout, InnerL: Layout> fmt::Debug
+    for TilesUnordIterMut<'_, C, OuterL, InnerL>
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TilesUnordIterMut").finish_non_exhaustive()
+    }
+}
+
+impl<'a, C, OuterL, InnerL> NdIter for TilesOrdIterMut<'a, C, OuterL, InnerL>
+where
+    C: CursorMut + 'a,
+    OuterL: Layout,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+    type Item = ArrayViewMut<'a, C, InnerL>;
+    type Shape = OuterL::Shape;
+
+    #[inline]
+    fn shape(&self) -> &Self::Shape {
+        self.tiles.shape()
+    }
+
+    #[inline]
+    fn fold<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        let (base, outer, inner) = self.tiles.into_raw_parts();
+        outer.fold_ordered_runs(self.order, init, |mut acc, offset, len, stride| {
+            for step in 0..len {
+                let mut cursor = base;
+                let tile_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
+                // SAFETY: `tile_offset` is a valid disjoint tile origin from `TilesMut`.
+                unsafe { cursor.advance(tile_offset) };
+                // SAFETY: `TilesMut` guarantees disjoint mutable tiles within `'a`.
+                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
+                acc = f(acc, view);
+            }
+            acc
+        })
+    }
+
+    #[inline]
+    fn try_fold_indexed<B, F>(self, init: B, mut f: F) -> ControlFlow<B, B>
+    where
+        F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
+    {
+        let (base, outer, inner) = self.tiles.into_raw_parts();
+        try_fold_layout_indexed(&outer, Some(self.order), init, |acc, idx, offset| {
+            let mut cursor = base;
+            // SAFETY: `offset` is a valid disjoint tile origin from `outer`.
+            unsafe { cursor.advance(offset) };
+            // SAFETY: `TilesMut` guarantees disjoint mutable tiles within `'a`.
+            let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
+            f(acc, idx, view)
+        })
+    }
+}
+
+// SAFETY: `Indices::iter_in` visits every tile coordinate in `0..outer.shape()` exactly once.
+unsafe impl<'a, C, OuterL, InnerL> TrustedNdIter for TilesOrdIterMut<'a, C, OuterL, InnerL>
+where
+    C: CursorMut + 'a,
+    OuterL: Layout,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+}
+
+impl<'a, C, OuterL, InnerL> SplitNdIter for TilesOrdIterMut<'a, C, OuterL, InnerL>
+where
+    C: CursorMut + 'a,
+    OuterL: Layout + SplitAt<Part = OuterL>,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+    #[inline]
+    fn split_axis_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
+        let (cursor, outer, inner) = self.tiles.into_raw_parts();
+        let (left_outer, right_outer, delta) = outer.split_at(axis, index)?.into_parts();
+        let mut right_cursor = cursor;
+        // SAFETY: `delta` is the valid origin displacement returned by `SplitAt`.
+        unsafe { right_cursor.advance(delta) };
+        // SAFETY: `SplitAt` partitions disjoint mutable tiles into two disjoint halves.
+        let left = unsafe { TilesMut::from_raw_parts(cursor, left_outer, inner.clone()) };
+        // SAFETY: `right_outer` at `right_cursor` is disjoint from `left`.
+        let right = unsafe { TilesMut::from_raw_parts(right_cursor, right_outer, inner) };
+        Some((
+            Self {
+                tiles: left,
+                order: self.order,
+            },
+            Self {
+                tiles: right,
+                order: self.order,
+            },
+        ))
+    }
+}
+
+impl<'a, C: CursorMut + 'a, OuterL: Layout, InnerL: Layout + Clone> IntoIterator
+    for TilesOrdIterMut<'a, C, OuterL, InnerL>
+{
+    type Item = ArrayViewMut<'a, C, InnerL>;
+    type IntoIter = TileIterMut<'a, C, OuterL, InnerL>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.tiles.into_iter_in(self.order)
+    }
+}
+
+impl<'a, C, OuterL, InnerL> OrderedNdIter for TilesOrdIterMut<'a, C, OuterL, InnerL>
+where
+    C: CursorMut + 'a,
+    OuterL: Layout,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+    #[inline]
+    fn order(&self) -> Order {
+        self.order
+    }
+}
+
+impl<'a, C, OuterL, InnerL> NdIter for TilesUnordIterMut<'a, C, OuterL, InnerL>
+where
+    C: CursorMut + 'a,
+    OuterL: Layout,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+    type Item = ArrayViewMut<'a, C, InnerL>;
+    type Shape = OuterL::Shape;
+
+    #[inline]
+    fn shape(&self) -> &Self::Shape {
+        self.tiles.shape()
+    }
+
+    #[inline]
+    fn fold<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        let (base, outer, inner) = self.tiles.into_raw_parts();
+        outer.fold_unordered_runs(init, |mut acc, offset, len, stride| {
+            for step in 0..len {
+                let mut cursor = base;
+                let tile_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
+                // SAFETY: `tile_offset` is a valid disjoint tile origin from `TilesMut`.
+                unsafe { cursor.advance(tile_offset) };
+                // SAFETY: `TilesMut` guarantees disjoint mutable tiles within `'a`.
+                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
+                acc = f(acc, view);
+            }
+            acc
+        })
+    }
+
+    #[inline]
+    fn try_fold_indexed<B, F>(self, init: B, mut f: F) -> ControlFlow<B, B>
+    where
+        F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
+    {
+        let (base, outer, inner) = self.tiles.into_raw_parts();
+        try_fold_layout_indexed(&outer, None, init, |acc, idx, offset| {
+            let mut cursor = base;
+            // SAFETY: `offset` is a valid disjoint tile origin from `outer`.
+            unsafe { cursor.advance(offset) };
+            // SAFETY: `TilesMut` guarantees disjoint mutable tiles within `'a`.
+            let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
+            f(acc, idx, view)
+        })
+    }
+}
+
+// SAFETY: `Indices::iter_in` visits every tile coordinate in `0..outer.shape()` exactly once.
+unsafe impl<'a, C, OuterL, InnerL> TrustedNdIter for TilesUnordIterMut<'a, C, OuterL, InnerL>
+where
+    C: CursorMut + 'a,
+    OuterL: Layout,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+}
+
+impl<'a, C, OuterL, InnerL> SplitNdIter for TilesUnordIterMut<'a, C, OuterL, InnerL>
+where
+    C: CursorMut + 'a,
+    OuterL: Layout + SplitAt<Part = OuterL>,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+    #[inline]
+    fn split_axis_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
+        let (cursor, outer, inner) = self.tiles.into_raw_parts();
+        let (left_outer, right_outer, delta) = outer.split_at(axis, index)?.into_parts();
+        let mut right_cursor = cursor;
+        // SAFETY: `delta` is the valid origin displacement returned by `SplitAt`.
+        unsafe { right_cursor.advance(delta) };
+        // SAFETY: `SplitAt` partitions disjoint mutable tiles into two disjoint halves.
+        let left = unsafe { TilesMut::from_raw_parts(cursor, left_outer, inner.clone()) };
+        // SAFETY: `right_outer` at `right_cursor` is disjoint from `left`.
+        let right = unsafe { TilesMut::from_raw_parts(right_cursor, right_outer, inner) };
+        Some((Self { tiles: left }, Self { tiles: right }))
+    }
+}
+
+impl<'a, C, OuterL, InnerL> IntoNdIter for TilesMut<'a, C, OuterL, InnerL>
+where
+    C: CursorMut + 'a,
+    OuterL: Layout,
+    InnerL: Layout + Clone,
+    OuterL::Shape: IndexOwned + Clone,
+    Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
+    IndicesIter<OuterL::Shape>: Iterator<Item = <OuterL::Shape as IndexOwned>::OwnedIndex>,
+    <OuterL::Shape as IndexOwned>::OwnedIndex:
+        Borrow<OuterL::Index> + Borrow<<OuterL::Shape as IndexSpace>::Index>,
+{
+    type Item = ArrayViewMut<'a, C, InnerL>;
+    type Shape = OuterL::Shape;
+    type Ord = TilesOrdIterMut<'a, C, OuterL, InnerL>;
+    type Unord = TilesUnordIterMut<'a, C, OuterL, InnerL>;
+
+    #[inline]
+    fn into_iter_ord(self, order: Order) -> Self::Ord {
+        TilesOrdIterMut { tiles: self, order }
+    }
+
+    #[inline]
+    fn into_iter_unord(self) -> Self::Unord {
+        TilesUnordIterMut { tiles: self }
     }
 }
