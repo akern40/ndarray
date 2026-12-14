@@ -25,5 +25,9 @@ ndarray = "=0.17.2"
 name = "iter"
 harness = false
 
+[[bench]]
+name = "nd_iter"
+harness = false
+
 [lints]
 workspace = true
