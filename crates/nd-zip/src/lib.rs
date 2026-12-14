@@ -651,15 +651,56 @@ impl<const K: usize> ZipPlan<K> {
         }
         let outer = self.outer.as_slice();
         let inner = self.inner;
-        if outer.is_empty() {
-            let mut offsets = [0_isize; K];
-            for _ in 0..inner.len {
-                init = f(init, offsets);
-                for (off, &stride) in offsets.iter_mut().zip(inner.strides.iter()) {
-                    *off = off.wrapping_add(stride);
+        match outer {
+            [] => {
+                let mut offsets = [0_isize; K];
+                for _ in 0..inner.len {
+                    init = f(init, offsets);
+                    for (off, &stride) in offsets.iter_mut().zip(inner.strides.iter()) {
+                        *off = off.wrapping_add(stride);
+                    }
                 }
+                return init;
             }
-            return init;
+            &[o0] => {
+                let mut base = [0_isize; K];
+                for _ in 0..o0.len {
+                    let mut offsets = base;
+                    for _ in 0..inner.len {
+                        init = f(init, offsets);
+                        for (off, &stride) in offsets.iter_mut().zip(inner.strides.iter()) {
+                            *off = off.wrapping_add(stride);
+                        }
+                    }
+                    for (b, &s) in base.iter_mut().zip(o0.strides.iter()) {
+                        *b = b.wrapping_add(s);
+                    }
+                }
+                return init;
+            }
+            &[o0, o1] => {
+                let mut base1 = [0_isize; K];
+                for _ in 0..o1.len {
+                    let mut base0 = base1;
+                    for _ in 0..o0.len {
+                        let mut offsets = base0;
+                        for _ in 0..inner.len {
+                            init = f(init, offsets);
+                            for (off, &stride) in offsets.iter_mut().zip(inner.strides.iter()) {
+                                *off = off.wrapping_add(stride);
+                            }
+                        }
+                        for (b, &s) in base0.iter_mut().zip(o0.strides.iter()) {
+                            *b = b.wrapping_add(s);
+                        }
+                    }
+                    for (b, &s) in base1.iter_mut().zip(o1.strides.iter()) {
+                        *b = b.wrapping_add(s);
+                    }
+                }
+                return init;
+            }
+            _ => {}
         }
 
         let outer_len = outer.len();

@@ -301,6 +301,112 @@ impl IndexedPlan {
             }
         }
     }
+
+    /// Runs an infallible fold over `(logical_index, offset)` pairs in this
+    /// plan's traversal order, avoiding per-element `ControlFlow` branching.
+    #[inline]
+    pub fn fold<Sh, B, F>(&self, shape: &Sh, init: B, mut f: F) -> B
+    where
+        Sh: IndexOwned,
+        F: FnMut(B, &<Sh as IndexSpace>::Index, isize) -> B,
+    {
+        if self.is_empty {
+            return init;
+        }
+
+        let mut coords = shape.zero_index();
+        let Some((&inner, outer)) = self.axes.as_slice().split_first() else {
+            return f(init, Sh::index_ref(&coords), self.base_offset);
+        };
+
+        {
+            let slice = Sh::index_as_mut_slice(&mut coords);
+            if let Some(slot) = slice.get_mut(inner.logical_axis) {
+                *slot = inner.initial_coord();
+            }
+            for axis in outer {
+                if let Some(slot) = slice.get_mut(axis.logical_axis) {
+                    *slot = axis.initial_coord();
+                }
+            }
+        }
+
+        let mut acc = init;
+        if outer.is_empty() {
+            return fold_inner_loop::<Sh, B, F>(inner, self.base_offset, &mut coords, acc, &mut f);
+        }
+
+        let mut outer_steps = OuterSteps::zeros(outer.len());
+        let mut outer_offset = self.base_offset;
+
+        loop {
+            acc = fold_inner_loop::<Sh, B, F>(inner, outer_offset, &mut coords, acc, &mut f);
+
+            if !advance_outer::<Sh>(
+                outer,
+                outer_steps.as_mut_slice(),
+                &mut coords,
+                &mut outer_offset,
+            ) {
+                return acc;
+            }
+        }
+    }
+}
+
+#[inline]
+fn fold_inner_loop<Sh, B, F>(
+    inner: IndexedAxis,
+    base_offset: isize,
+    coords: &mut Sh::OwnedIndex,
+    mut acc: B,
+    f: &mut F,
+) -> B
+where
+    Sh: IndexOwned,
+    F: FnMut(B, &<Sh as IndexSpace>::Index, isize) -> B,
+{
+    let axis = inner.logical_axis;
+    let init_coord = inner.initial_coord();
+    let has_slot = axis < Sh::index_as_mut_slice(coords).len();
+
+    if !inner.flipped && inner.stride == 1 {
+        if has_slot {
+            for step in 0..inner.len {
+                if let Some(slot) = Sh::index_as_mut_slice(coords).get_mut(axis) {
+                    *slot = step;
+                }
+                let offset = base_offset.wrapping_add(step.cast_signed());
+                acc = f(acc, Sh::index_ref(coords), offset);
+            }
+        } else {
+            for step in 0..inner.len {
+                let offset = base_offset.wrapping_add(step.cast_signed());
+                acc = f(acc, Sh::index_ref(coords), offset);
+            }
+        }
+        return acc;
+    }
+
+    let mut offset = base_offset;
+    if inner.flipped {
+        for step in 0..inner.len {
+            if let Some(slot) = Sh::index_as_mut_slice(coords).get_mut(axis) {
+                *slot = init_coord - step;
+            }
+            acc = f(acc, Sh::index_ref(coords), offset);
+            offset = offset.wrapping_add(inner.stride);
+        }
+    } else {
+        for step in 0..inner.len {
+            if let Some(slot) = Sh::index_as_mut_slice(coords).get_mut(axis) {
+                *slot = step;
+            }
+            acc = f(acc, Sh::index_ref(coords), offset);
+            offset = offset.wrapping_add(inner.stride);
+        }
+    }
+    acc
 }
 
 #[inline]

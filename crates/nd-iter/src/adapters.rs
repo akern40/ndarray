@@ -49,6 +49,16 @@ where
     }
 
     #[inline]
+    fn fold_indexed<B, G>(self, init: B, mut f: G) -> B
+    where
+        G: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> B,
+    {
+        let mut map = self.f;
+        self.inner
+            .fold_indexed(init, |acc, idx, item| f(acc, idx, map(item)))
+    }
+
+    #[inline]
     fn try_fold_indexed<B, G>(self, init: B, mut f: G) -> ControlFlow<B, B>
     where
         G: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
@@ -132,6 +142,26 @@ impl<I: NdIter> NdIter for Indexed<I> {
     #[inline]
     fn shape(&self) -> &Self::Shape {
         self.inner.shape()
+    }
+
+    #[inline]
+    fn fold<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        self.inner.fold_indexed(init, |acc, idx, item| {
+            f(acc, (I::Shape::own_index(idx), item))
+        })
+    }
+
+    #[inline]
+    fn fold_indexed<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> B,
+    {
+        self.inner.fold_indexed(init, |acc, idx, item| {
+            f(acc, idx, (I::Shape::own_index(idx), item))
+        })
     }
 
     #[inline]

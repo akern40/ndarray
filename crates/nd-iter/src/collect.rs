@@ -179,17 +179,8 @@ where
 }
 
 #[cfg(feature = "alloc")]
-pub(crate) fn collect_flat_vec<I>(iter: I, order: Order) -> Vec<I::Item>
-where
-    I: TrustedNdIter,
-{
-    let shape = iter.shape();
-    let len = shape.size().unwrap_or(0);
-    if len == 0 {
-        return Vec::new();
-    }
-    let rank = shape.ndim();
-    let mut strides = alloc::vec![0_usize; rank];
+fn fill_flat_strides<Sh: Shape>(shape: &Sh, order: Order, strides: &mut [usize]) {
+    let rank = strides.len();
     let mut stride = 1_usize;
     match order {
         Order::RowMajor => {
@@ -209,18 +200,95 @@ where
             }
         }
     }
+}
+
+#[cfg(feature = "alloc")]
+pub(crate) fn collect_flat_vec<I>(iter: I, order: Order) -> Vec<I::Item>
+where
+    I: TrustedNdIter,
+{
+    const INLINE_RANK: usize = 12;
+
+    let shape = iter.shape();
+    let len = shape.size().unwrap_or(0);
+    if len == 0 {
+        return Vec::new();
+    }
+    let rank = shape.ndim();
+    let mut inline_strides = [0_usize; INLINE_RANK];
+    let mut heap_strides = if rank > INLINE_RANK {
+        alloc::vec![0_usize; rank]
+    } else {
+        Vec::new()
+    };
+    let strides: &mut [usize] = if rank <= INLINE_RANK {
+        inline_strides.get_mut(..rank).unwrap_or(&mut [])
+    } else {
+        heap_strides.as_mut_slice()
+    };
+    fill_flat_strides(shape, order, strides);
 
     let mut out: Vec<I::Item> = Vec::with_capacity(len);
     let spare = out.spare_capacity_mut();
-    iter.for_each_indexed(|idx, item| {
-        let mut flat = 0_usize;
-        for (&coord, &ax_stride) in I::Shape::index_as_slice(idx).iter().zip(strides.iter()) {
-            flat = flat.wrapping_add(coord.wrapping_mul(ax_stride));
+    match strides {
+        [] => {
+            iter.for_each(|item| {
+                if let Some(slot) = spare.first_mut() {
+                    slot.write(item);
+                }
+            });
         }
-        if let Some(slot) = spare.get_mut(flat) {
-            slot.write(item);
+        &mut [s0] => {
+            iter.for_each_indexed(|idx, item| {
+                let coords = I::Shape::index_as_slice(idx);
+                let flat = coords.first().copied().unwrap_or(0).wrapping_mul(s0);
+                if let Some(slot) = spare.get_mut(flat) {
+                    slot.write(item);
+                }
+            });
         }
-    });
+        &mut [s0, s1] => {
+            iter.for_each_indexed(|idx, item| {
+                let coords = I::Shape::index_as_slice(idx);
+                let flat = coords
+                    .first()
+                    .copied()
+                    .unwrap_or(0)
+                    .wrapping_mul(s0)
+                    .wrapping_add(coords.get(1).copied().unwrap_or(0).wrapping_mul(s1));
+                if let Some(slot) = spare.get_mut(flat) {
+                    slot.write(item);
+                }
+            });
+        }
+        &mut [s0, s1, s2] => {
+            iter.for_each_indexed(|idx, item| {
+                let coords = I::Shape::index_as_slice(idx);
+                let flat = coords
+                    .first()
+                    .copied()
+                    .unwrap_or(0)
+                    .wrapping_mul(s0)
+                    .wrapping_add(coords.get(1).copied().unwrap_or(0).wrapping_mul(s1))
+                    .wrapping_add(coords.get(2).copied().unwrap_or(0).wrapping_mul(s2));
+                if let Some(slot) = spare.get_mut(flat) {
+                    slot.write(item);
+                }
+            });
+        }
+        strides => {
+            iter.for_each_indexed(|idx, item| {
+                let mut flat = 0_usize;
+                for (&coord, &ax_stride) in I::Shape::index_as_slice(idx).iter().zip(strides.iter())
+                {
+                    flat = flat.wrapping_add(coord.wrapping_mul(ax_stride));
+                }
+                if let Some(slot) = spare.get_mut(flat) {
+                    slot.write(item);
+                }
+            });
+        }
+    }
     // SAFETY: `iter: TrustedNdIter` visited every logical index in `0..shape`
     // exactly once, and contiguous `RowMajor`/`ColMajor` strides form a
     // bijection onto `0..len`.

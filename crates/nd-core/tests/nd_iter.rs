@@ -301,3 +301,56 @@ fn unordered_indexed_walks_true_memory_order_for_col_major_inverted_and_tiles() 
         vec![([0, 0], 1), ([1, 0], 3), ([0, 1], 9), ([1, 1], 11)]
     );
 }
+
+#[test]
+fn planned_tiles_and_planned_tiles_mut() {
+    // Immutable planned exact_chunks (col-major + dynamic-rank) and windows.
+    let data: Vec<i32> = (1..=16).collect();
+    let cm = StridedLayoutN::col_major(ShapeN::new([4, 4])).unwrap();
+    let view = ArrayView::try_from_slice(&data, cm, 0).unwrap();
+    let chunk = ShapeN::new([2, 2]);
+    let planned = view.exact_chunks(&chunk).plan();
+
+    let planned_sum = (&planned)
+        .into_iter_unord()
+        .fold(0, |acc, t| acc + t.into_iter_unord().fold(0, |a, &x| a + x));
+    assert_eq!(planned_sum, (1..=16).sum::<i32>());
+
+    let mut ord_origins = Vec::new();
+    for t in (&planned).into_iter_ord(Order::RowMajor) {
+        ord_origins.push(*t.get(&[0, 0]).unwrap());
+    }
+    assert_eq!(ord_origins, vec![1, 9, 3, 11]);
+
+    // Dynamic-rank planned exact_chunks.
+    let dyn_layout = nd_strided::StridedLayoutDyn::try_new(
+        nd_layout::ShapeDyn::new(&[4, 4]),
+        nd_strided::StridesDyn::new(&[4, 1]),
+    )
+    .unwrap();
+    let dyn_view = ArrayView::try_from_slice(&data, dyn_layout, 0).unwrap();
+    let dyn_chunk = nd_layout::ShapeDyn::new(&[2, 2]);
+    let dyn_planned = dyn_view.exact_chunks(&dyn_chunk).plan();
+    let dyn_sum = (&dyn_planned)
+        .into_iter_unord()
+        .fold(0, |acc, t| acc + t.into_iter_unord().fold(0, |a, &x| a + x));
+    assert_eq!(dyn_sum, (1..=16).sum::<i32>());
+
+    // Planned windows.
+    let win = ShapeN::new([2, 2]);
+    let win_planned = view.windows(&win).plan();
+    let win_count = (&win_planned).into_iter_unord().fold(0_usize, |acc, t| {
+        acc + t.into_iter_unord().fold(0, |a, _| a + 1)
+    });
+    assert_eq!(win_count, 9 * 4);
+
+    // Mutable planned exact_chunks.
+    let mut mut_data: Vec<i32> = (1..=16).collect();
+    let mut mut_view = ArrayViewMut::try_from_slice(&mut mut_data, cm, 0).unwrap();
+    let mut planned_mut = mut_view.exact_chunks_mut(&chunk).plan();
+    (&mut planned_mut).into_iter_unord().for_each(|t| {
+        t.into_iter_unord().for_each(|x| *x *= 2);
+    });
+    let expected: Vec<i32> = (1..=16).map(|x| x * 2).collect();
+    assert_eq!(mut_data, expected);
+}
