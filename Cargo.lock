@@ -467,6 +467,7 @@ dependencies = [
  "hegeltest",
  "nd-bits",
  "nd-core",
+ "nd-iter",
  "nd-layout",
  "nd-owned",
  "nd-storage",
