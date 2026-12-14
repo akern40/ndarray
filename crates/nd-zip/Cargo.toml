@@ -9,10 +9,11 @@ publish.workspace = true
 
 [features]
 default = ["alloc"]
-alloc = ["nd-layout/alloc"]
+alloc = ["nd-iter/alloc", "nd-layout/alloc"]
 
 [dependencies]
 nd-core = { path = "../nd-core" }
+nd-iter = { path = "../nd-iter" }
 nd-layout = { path = "../nd-layout" }
 nd-storage = { path = "../nd-storage" }
 
@@ -26,6 +27,10 @@ ndarray = "=0.17.2"
 
 [[bench]]
 name = "zip"
+harness = false
+
+[[bench]]
+name = "nd_iter"
 harness = false
 
 [lints]
