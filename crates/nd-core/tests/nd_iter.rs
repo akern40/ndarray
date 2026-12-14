@@ -1,11 +1,19 @@
-use nd_core::{Array, ArrayView};
-use nd_iter::{IntoNdIter, NdIter, OrderedNdIter};
+use core::mem::MaybeUninit;
+
+use nd_core::{Array, ArrayView, ArrayViewMut};
+use nd_iter::{CollectError, IntoNdIter, NdIter, OrderedNdIter};
 use nd_layout::{Order, ShapeN};
 use nd_owned::OwnedBuf;
 use nd_strided::StridedLayoutN;
 
 fn make_2d(data: Vec<i32>, shape: [usize; 2]) -> Array<OwnedBuf<i32>, StridedLayoutN<2>> {
     let layout = StridedLayoutN::row_major(ShapeN::new(shape)).unwrap();
+    Array::try_new(OwnedBuf::from_vec(data), layout, 0).unwrap()
+}
+
+fn make_1d(data: Vec<i32>) -> Array<OwnedBuf<i32>, StridedLayoutN<1>> {
+    let len = data.len();
+    let layout = StridedLayoutN::row_major(ShapeN::new([len])).unwrap();
     Array::try_new(OwnedBuf::from_vec(data), layout, 0).unwrap()
 }
 
@@ -61,6 +69,62 @@ fn array_borrow_and_view_ord_unord() {
 }
 
 #[test]
+fn array_mut_and_nd_sink() {
+    let mut arr = make_2d(vec![1, 2, 3, 4, 5, 6], [2, 3]);
+    (&mut *arr).into_iter_unord().for_each(|x| *x *= 2);
+    assert_eq!(arr.owner().as_slice(), &[2, 4, 6, 8, 10, 12]);
+
+    // Col-major source (shape [3, 2]) collected into a row-major [3, 2] destination via unordered traversal
+    let cm_layout = StridedLayoutN::col_major(ShapeN::new([3, 2])).unwrap();
+    let t = ArrayView::try_from_slice(arr.owner().as_slice(), cm_layout, 0).unwrap();
+    let mut dst = make_2d(vec![0; 6], [3, 2]);
+    t.into_iter_unord()
+        .map(|&x| x + 1)
+        .try_collect_into(&mut *dst)
+        .unwrap();
+    assert_eq!(dst.owner().as_slice(), &[3, 9, 5, 11, 7, 13]);
+
+    // Shape mismatch returns Err(CollectError::ShapeMismatch)
+    let mut wrong = make_2d(vec![0; 6], [2, 3]);
+    assert_eq!(
+        t.into_iter_unord()
+            .copied_map()
+            .try_collect_into(&mut *wrong),
+        Err(CollectError::ShapeMismatch)
+    );
+
+    // NdSinkUninit on an uninitialized ArrayViewMut<PtrCursor<MaybeUninit<String>>, _>
+    let mut buf: Vec<MaybeUninit<String>> = (0..6).map(|_| MaybeUninit::uninit()).collect();
+    let layout = StridedLayoutN::row_major(ShapeN::new([3, 2])).unwrap();
+    let uninit_view = ArrayViewMut::try_from_slice(&mut buf, layout, 0).unwrap();
+    let init_view = t
+        .into_iter_unord()
+        .map(|&x| format!("n{x}"))
+        .try_collect_into_uninit(uninit_view)
+        .unwrap();
+    let collected: Vec<String> = init_view
+        .into_iter_ord(Order::RowMajor)
+        .map(|s| s.clone())
+        .into_iter()
+        .collect();
+    assert_eq!(collected, vec!["n2", "n8", "n4", "n10", "n6", "n12"]);
+    for slot in &mut buf {
+        // SAFETY: `try_collect_into_uninit` initialized every slot in `buf`.
+        unsafe { slot.assume_init_drop() };
+    }
+}
+
+trait CopiedMapExt: NdIter {
+    fn copied_map<'a, T: Copy + 'a>(self) -> nd_iter::Map<Self, fn(&'a T) -> T>
+    where
+        Self: NdIter<Item = &'a T>,
+    {
+        self.map(|x| *x)
+    }
+}
+impl<I: NdIter> CopiedMapExt for I {}
+
+#[test]
 fn array_split_nd_iter() {
     let arr = make_2d(vec![1, 2, 3, 4, 5, 6, 7, 8], [2, 4]);
     let (left, right) = arr
@@ -82,6 +146,41 @@ fn array_split_nd_iter() {
         .unwrap();
     assert_eq!(ul.fold(0, |a, &x| a + x), 10);
     assert_eq!(ur.fold(0, |a, &x| a + x), 26);
+}
+
+#[test]
+fn array_1d_degenerate_order_and_into_iterator() {
+    let mut arr = make_1d(vec![10, 20, 30, 40]);
+
+    let mut sum = 0;
+    for &x in &*arr {
+        sum += x;
+    }
+    assert_eq!(sum, 100);
+
+    for x in &mut *arr {
+        *x += 1;
+    }
+    assert_eq!(
+        arr.iter().copied().collect::<Vec<_>>(),
+        vec![11, 21, 31, 41]
+    );
+
+    // 1D ArrayView IntoIterator + 1D FromNdIter for Vec
+    let from_view: Vec<i32> = arr.view().into_iter().copied().collect();
+    assert_eq!(from_view, vec![11, 21, 31, 41]);
+
+    let from_unord: Vec<i32> = arr.view().into_iter_unord().map(|&x| x * 2).collect();
+    assert_eq!(from_unord, vec![22, 42, 62, 82]);
+
+    // 1D slice sink
+    let mut slice_dst = [0i32; 4];
+    arr.view()
+        .into_iter_unord()
+        .map(|&x| x - 1)
+        .try_collect_into(&mut slice_dst[..])
+        .unwrap();
+    assert_eq!(slice_dst, [10, 20, 30, 40]);
 }
 
 #[test]
@@ -131,27 +230,5 @@ fn unordered_indexed_walks_true_memory_order_for_col_major_and_inverted() {
             ([1, 1], 5),
             ([1, 0], 6),
         ]
-    );
-}
-
-#[test]
-fn array_mut_ord_and_unord() {
-    let mut arr = make_2d(vec![1, 2, 3, 4], [2, 2]);
-    (&mut *arr).into_iter_unord().for_each(|x| *x *= 10);
-    assert_eq!(
-        arr.collect_ord::<Vec<_>>(Order::RowMajor),
-        vec![10, 20, 30, 40]
-    );
-
-    let mut visited = Vec::new();
-    arr.view_mut()
-        .into_iter_ord(Order::ColMajor)
-        .for_each_indexed(|&idx, x| {
-            *x += 1;
-            visited.push((idx, *x));
-        });
-    assert_eq!(
-        visited,
-        vec![([0, 0], 11), ([1, 0], 31), ([0, 1], 21), ([1, 1], 41)]
     );
 }
