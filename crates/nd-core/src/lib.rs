@@ -12,9 +12,12 @@ pub use array::{
     Array, ArrayRef, ArrayView, ArrayViewMut, RawArrayParts, validate_cursor_storage_layout,
 };
 pub use iter::{Indexed, OffsetIter, OffsetIterMut};
-pub use nd_iter::{ArrayIntoIter, ArrayOrdIter, ArrayUnordIter};
+pub use nd_iter::{
+    ArrayIntoIter, ArrayIntoIterMut, ArrayOrdIter, ArrayOrdIterMut, ArrayUnordIter,
+    ArrayUnordIterMut,
+};
 pub use subview::{
     AxisChunksIter, AxisChunksIterMut, AxisIter, AxisIterMut, AxisView, AxisViewMut, TileIter,
     TileIterMut, Tiles, TilesMut, WindowsMut,
 };
-pub use traversal::{FromArray, SliceWriter, UnordTraversalMut};
+pub use traversal::{FromArray, SliceWriter};

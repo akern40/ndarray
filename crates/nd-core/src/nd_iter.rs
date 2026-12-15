@@ -7,9 +7,9 @@ use nd_iter::{
     IndexOwned, IndexedPlan, IntoNdIter, NdIter, OrderedNdIter, SplitNdIter, TrustedNdIter,
 };
 use nd_layout::{IndexSpace, Indices, IndicesIter, IterInOrder, Layout, Order, SplitAt};
-use nd_storage::Cursor;
+use nd_storage::{Cursor, CursorMut};
 
-use crate::{ArrayRef, ArrayView};
+use crate::{ArrayRef, ArrayView, ArrayViewMut};
 
 #[inline]
 fn try_fold_layout_indexed<L, B, F>(
@@ -94,6 +94,37 @@ impl<'a, C: Cursor + 'a, L: Layout> Iterator for ArrayIntoIter<'a, C, L> {
         unsafe { cursor.advance(offset) };
         // SAFETY: cursor points to a valid element within the borrowed view.
         Some(unsafe { cursor.read() })
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.offsets.size_hint()
+    }
+}
+
+pub struct ArrayIntoIterMut<'a, C: CursorMut, L: Layout> {
+    cursor: C,
+    offsets: L::IntoOffsets,
+    _marker: PhantomData<&'a mut C>,
+}
+
+impl<C: CursorMut, L: Layout> fmt::Debug for ArrayIntoIterMut<'_, C, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ArrayIntoIterMut").finish_non_exhaustive()
+    }
+}
+
+impl<'a, C: CursorMut + 'a, L: Layout> Iterator for ArrayIntoIterMut<'a, C, L> {
+    type Item = C::ItemMut<'a>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let offset = self.offsets.next()?;
+        let mut cursor = self.cursor;
+        // SAFETY: `offset` came from `L::into_offsets` on a validated unique `ArrayViewMut`.
+        unsafe { cursor.advance(offset) };
+        // SAFETY: unique mutable layout guarantees non-aliasing access.
+        Some(unsafe { cursor.read_mut() })
     }
 
     #[inline]
@@ -450,5 +481,346 @@ where
     #[inline]
     fn into_iter_unord(self) -> Self::Unord {
         self.view().into_iter_unord()
+    }
+}
+
+pub struct ArrayOrdIterMut<'a, C: CursorMut, L: Layout> {
+    view: ArrayViewMut<'a, C, L>,
+    order: Order,
+}
+
+impl<C: CursorMut, L: Layout> fmt::Debug for ArrayOrdIterMut<'_, C, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ArrayOrdIterMut")
+            .field("order", &self.order)
+            .finish_non_exhaustive()
+    }
+}
+
+pub struct ArrayUnordIterMut<'a, C: CursorMut, L: Layout> {
+    view: ArrayViewMut<'a, C, L>,
+}
+
+impl<'a, C: CursorMut, L: Layout> ArrayUnordIterMut<'a, C, L> {
+    #[inline]
+    pub(crate) const fn new(view: ArrayViewMut<'a, C, L>) -> Self {
+        Self { view }
+    }
+}
+
+impl<C: CursorMut, L: Layout> fmt::Debug for ArrayUnordIterMut<'_, C, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ArrayUnordIterMut").finish_non_exhaustive()
+    }
+}
+
+impl<'a, C, L> NdIter for ArrayOrdIterMut<'a, C, L>
+where
+    C: CursorMut + 'a,
+    L: Layout,
+    L::Shape: IndexOwned + Clone,
+    Indices<L::Shape>: From<L::Shape> + IterInOrder<L::Shape>,
+    IndicesIter<L::Shape>: Iterator<Item = <L::Shape as IndexOwned>::OwnedIndex>,
+    <L::Shape as IndexOwned>::OwnedIndex:
+        Borrow<L::Index> + Borrow<<L::Shape as IndexSpace>::Index>,
+{
+    type Item = C::ItemMut<'a>;
+    type Shape = L::Shape;
+
+    #[inline]
+    fn shape(&self) -> &Self::Shape {
+        self.view.layout().shape()
+    }
+
+    #[inline]
+    fn try_fold<B, F>(self, init: B, mut f: F) -> ControlFlow<B, B>
+    where
+        F: FnMut(B, Self::Item) -> ControlFlow<B, B>,
+    {
+        let (base, layout) = self.view.into_parts();
+        let mut acc = init;
+        for offset in layout.into_offsets(self.order) {
+            let mut cursor = base;
+            // SAFETY: `offset` came from `layout.into_offsets` on a unique mutable view.
+            unsafe { cursor.advance(offset) };
+            // SAFETY: unique mutable layout guarantees non-aliasing access.
+            let item = unsafe { cursor.read_mut() };
+            match f(acc, item) {
+                ControlFlow::Continue(next) => acc = next,
+                ControlFlow::Break(done) => return ControlFlow::Break(done),
+            }
+        }
+        ControlFlow::Continue(acc)
+    }
+
+    #[inline]
+    fn fold_indexed<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> B,
+    {
+        let (base, layout) = self.view.into_parts();
+        fold_layout_indexed(&layout, Some(self.order), init, |acc, idx, offset| {
+            let mut cursor = base;
+            // SAFETY: `offset` is a valid in-bounds offset from `layout`.
+            unsafe { cursor.advance(offset) };
+            // SAFETY: unique mutable layout guarantees non-aliasing access.
+            let item = unsafe { cursor.read_mut() };
+            f(acc, idx, item)
+        })
+    }
+
+    #[inline]
+    fn try_fold_indexed<B, F>(self, init: B, mut f: F) -> ControlFlow<B, B>
+    where
+        F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
+    {
+        let (base, layout) = self.view.into_parts();
+        try_fold_layout_indexed(&layout, Some(self.order), init, |acc, idx, offset| {
+            let mut cursor = base;
+            // SAFETY: `offset` is a valid in-bounds offset from `layout`.
+            unsafe { cursor.advance(offset) };
+            // SAFETY: unique mutable layout guarantees non-aliasing access.
+            let item = unsafe { cursor.read_mut() };
+            f(acc, idx, item)
+        })
+    }
+}
+
+// SAFETY: `Indices::iter_in` visits every coordinate in `0..shape` exactly once.
+unsafe impl<'a, C, L> TrustedNdIter for ArrayOrdIterMut<'a, C, L>
+where
+    C: CursorMut + 'a,
+    L: Layout,
+    L::Shape: IndexOwned + Clone,
+    Indices<L::Shape>: From<L::Shape> + IterInOrder<L::Shape>,
+    IndicesIter<L::Shape>: Iterator<Item = <L::Shape as IndexOwned>::OwnedIndex>,
+    <L::Shape as IndexOwned>::OwnedIndex:
+        Borrow<L::Index> + Borrow<<L::Shape as IndexSpace>::Index>,
+{
+}
+
+impl<'a, C, L> SplitNdIter for ArrayOrdIterMut<'a, C, L>
+where
+    C: CursorMut + 'a,
+    L: Layout + SplitAt<Part = L>,
+    L::Shape: IndexOwned + Clone,
+    Indices<L::Shape>: From<L::Shape> + IterInOrder<L::Shape>,
+    IndicesIter<L::Shape>: Iterator<Item = <L::Shape as IndexOwned>::OwnedIndex>,
+    <L::Shape as IndexOwned>::OwnedIndex:
+        Borrow<L::Index> + Borrow<<L::Shape as IndexSpace>::Index>,
+{
+    #[inline]
+    fn split_axis_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
+        let (cursor, layout) = self.view.into_parts();
+        let (left_layout, right_layout, delta) = layout.split_at(axis, index)?.into_parts();
+        let mut right_cursor = cursor;
+        // SAFETY: `delta` is the valid origin displacement returned by `SplitAt`.
+        unsafe { right_cursor.advance(delta) };
+        // SAFETY: `SplitAt` partitions a unique layout into two disjoint sub-layouts.
+        let left = unsafe { ArrayViewMut::from_raw_parts(cursor, left_layout) };
+        // SAFETY: `right_layout` at `right_cursor` is disjoint from `left`.
+        let right = unsafe { ArrayViewMut::from_raw_parts(right_cursor, right_layout) };
+        Some((
+            Self {
+                view: left,
+                order: self.order,
+            },
+            Self {
+                view: right,
+                order: self.order,
+            },
+        ))
+    }
+}
+
+impl<'a, C: CursorMut + 'a, L: Layout> IntoIterator for ArrayOrdIterMut<'a, C, L> {
+    type Item = C::ItemMut<'a>;
+    type IntoIter = ArrayIntoIterMut<'a, C, L>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        let (cursor, layout) = self.view.into_parts();
+        ArrayIntoIterMut {
+            cursor,
+            offsets: layout.into_offsets(self.order),
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<'a, C, L> OrderedNdIter for ArrayOrdIterMut<'a, C, L>
+where
+    C: CursorMut + 'a,
+    L: Layout,
+    L::Shape: IndexOwned + Clone,
+    Indices<L::Shape>: From<L::Shape> + IterInOrder<L::Shape>,
+    IndicesIter<L::Shape>: Iterator<Item = <L::Shape as IndexOwned>::OwnedIndex>,
+    <L::Shape as IndexOwned>::OwnedIndex:
+        Borrow<L::Index> + Borrow<<L::Shape as IndexSpace>::Index>,
+{
+    #[inline]
+    fn order(&self) -> Order {
+        self.order
+    }
+}
+
+impl<'a, C, L> NdIter for ArrayUnordIterMut<'a, C, L>
+where
+    C: CursorMut + 'a,
+    L: Layout,
+    L::Shape: IndexOwned + Clone,
+    Indices<L::Shape>: From<L::Shape> + IterInOrder<L::Shape>,
+    IndicesIter<L::Shape>: Iterator<Item = <L::Shape as IndexOwned>::OwnedIndex>,
+    <L::Shape as IndexOwned>::OwnedIndex:
+        Borrow<L::Index> + Borrow<<L::Shape as IndexSpace>::Index>,
+{
+    type Item = C::ItemMut<'a>;
+    type Shape = L::Shape;
+
+    #[inline]
+    fn shape(&self) -> &Self::Shape {
+        self.view.layout().shape()
+    }
+
+    #[inline]
+    fn fold<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        let (base, layout) = self.view.into_parts();
+        layout.fold_unordered_runs(init, |mut acc, offset, len, stride| {
+            for step in 0..len {
+                let mut cursor = base;
+                let run_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
+                // SAFETY: `run_offset` is within a valid run of the unique mutable view.
+                unsafe { cursor.advance(run_offset) };
+                // SAFETY: unique mutable layout guarantees non-aliasing access.
+                let item = unsafe { cursor.read_mut() };
+                acc = f(acc, item);
+            }
+            acc
+        })
+    }
+
+    #[inline]
+    fn fold_indexed<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> B,
+    {
+        let (base, layout) = self.view.into_parts();
+        fold_layout_indexed(&layout, None, init, |acc, idx, offset| {
+            let mut cursor = base;
+            // SAFETY: `offset` is a valid in-bounds offset from `layout`.
+            unsafe { cursor.advance(offset) };
+            // SAFETY: unique mutable layout guarantees non-aliasing access.
+            let item = unsafe { cursor.read_mut() };
+            f(acc, idx, item)
+        })
+    }
+
+    #[inline]
+    fn try_fold_indexed<B, F>(self, init: B, mut f: F) -> ControlFlow<B, B>
+    where
+        F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
+    {
+        let (base, layout) = self.view.into_parts();
+        try_fold_layout_indexed(&layout, None, init, |acc, idx, offset| {
+            let mut cursor = base;
+            // SAFETY: `offset` is a valid in-bounds offset from `layout`.
+            unsafe { cursor.advance(offset) };
+            // SAFETY: unique mutable layout guarantees non-aliasing access.
+            let item = unsafe { cursor.read_mut() };
+            f(acc, idx, item)
+        })
+    }
+}
+
+// SAFETY: `Indices::iter_in` visits every coordinate in `0..shape` exactly once.
+unsafe impl<'a, C, L> TrustedNdIter for ArrayUnordIterMut<'a, C, L>
+where
+    C: CursorMut + 'a,
+    L: Layout,
+    L::Shape: IndexOwned + Clone,
+    Indices<L::Shape>: From<L::Shape> + IterInOrder<L::Shape>,
+    IndicesIter<L::Shape>: Iterator<Item = <L::Shape as IndexOwned>::OwnedIndex>,
+    <L::Shape as IndexOwned>::OwnedIndex:
+        Borrow<L::Index> + Borrow<<L::Shape as IndexSpace>::Index>,
+{
+}
+
+impl<'a, C, L> SplitNdIter for ArrayUnordIterMut<'a, C, L>
+where
+    C: CursorMut + 'a,
+    L: Layout + SplitAt<Part = L>,
+    L::Shape: IndexOwned + Clone,
+    Indices<L::Shape>: From<L::Shape> + IterInOrder<L::Shape>,
+    IndicesIter<L::Shape>: Iterator<Item = <L::Shape as IndexOwned>::OwnedIndex>,
+    <L::Shape as IndexOwned>::OwnedIndex:
+        Borrow<L::Index> + Borrow<<L::Shape as IndexSpace>::Index>,
+{
+    #[inline]
+    fn split_axis_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
+        let (cursor, layout) = self.view.into_parts();
+        let (left_layout, right_layout, delta) = layout.split_at(axis, index)?.into_parts();
+        let mut right_cursor = cursor;
+        // SAFETY: `delta` is the valid origin displacement returned by `SplitAt`.
+        unsafe { right_cursor.advance(delta) };
+        // SAFETY: `SplitAt` partitions a unique layout into two disjoint sub-layouts.
+        let left = unsafe { ArrayViewMut::from_raw_parts(cursor, left_layout) };
+        // SAFETY: `right_layout` at `right_cursor` is disjoint from `left`.
+        let right = unsafe { ArrayViewMut::from_raw_parts(right_cursor, right_layout) };
+        Some((Self { view: left }, Self { view: right }))
+    }
+}
+
+impl<'a, C, L> IntoNdIter for ArrayViewMut<'a, C, L>
+where
+    C: CursorMut + 'a,
+    L: Layout,
+    L::Shape: IndexOwned + Clone,
+    Indices<L::Shape>: From<L::Shape> + IterInOrder<L::Shape>,
+    IndicesIter<L::Shape>: Iterator<Item = <L::Shape as IndexOwned>::OwnedIndex>,
+    <L::Shape as IndexOwned>::OwnedIndex:
+        Borrow<L::Index> + Borrow<<L::Shape as IndexSpace>::Index>,
+{
+    type Item = C::ItemMut<'a>;
+    type Shape = L::Shape;
+    type Ord = ArrayOrdIterMut<'a, C, L>;
+    type Unord = ArrayUnordIterMut<'a, C, L>;
+
+    #[inline]
+    fn into_iter_ord(self, order: Order) -> Self::Ord {
+        ArrayOrdIterMut { view: self, order }
+    }
+
+    #[inline]
+    fn into_iter_unord(self) -> Self::Unord {
+        ArrayUnordIterMut { view: self }
+    }
+}
+
+impl<'a, C, L> IntoNdIter for &'a mut ArrayRef<C, L>
+where
+    C: CursorMut + 'a,
+    L: Layout + Clone,
+    L::Shape: IndexOwned + Clone,
+    Indices<L::Shape>: From<L::Shape> + IterInOrder<L::Shape>,
+    IndicesIter<L::Shape>: Iterator<Item = <L::Shape as IndexOwned>::OwnedIndex>,
+    <L::Shape as IndexOwned>::OwnedIndex:
+        Borrow<L::Index> + Borrow<<L::Shape as IndexSpace>::Index>,
+{
+    type Item = C::ItemMut<'a>;
+    type Shape = L::Shape;
+    type Ord = ArrayOrdIterMut<'a, C, L>;
+    type Unord = ArrayUnordIterMut<'a, C, L>;
+
+    #[inline]
+    fn into_iter_ord(self, order: Order) -> Self::Ord {
+        self.view_mut().into_iter_ord(order)
+    }
+
+    #[inline]
+    fn into_iter_unord(self) -> Self::Unord {
+        self.view_mut().into_iter_unord()
     }
 }

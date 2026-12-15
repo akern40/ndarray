@@ -131,3 +131,25 @@ fn unordered_indexed_walks_true_memory_order_for_col_major_and_inverted() {
         ]
     );
 }
+
+#[test]
+fn array_mut_ord_and_unord() {
+    let mut arr = make_2d(vec![1, 2, 3, 4], [2, 2]);
+    (&mut *arr).into_iter_unord().for_each(|x| *x *= 10);
+    assert_eq!(
+        arr.collect_ord::<Vec<_>>(Order::RowMajor),
+        vec![10, 20, 30, 40]
+    );
+
+    let mut visited = Vec::new();
+    arr.view_mut()
+        .into_iter_ord(Order::ColMajor)
+        .for_each_indexed(|&idx, x| {
+            *x += 1;
+            visited.push((idx, *x));
+        });
+    assert_eq!(
+        visited,
+        vec![([0, 0], 11), ([1, 0], 31), ([0, 1], 21), ([1, 1], 41)]
+    );
+}
