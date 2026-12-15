@@ -11,10 +11,12 @@ use nd_layout::{IndexSpace, Order, Ranked};
 
 mod adapters;
 mod collect;
+mod indices;
 mod plan;
 
 pub use adapters::{Indexed, IndexedIntoIter, Map};
 pub use collect::{CollectError, FromNdIter, NdSink, NdSinkUninit};
+pub use indices::{IndicesOrd, IndicesUnord};
 pub use plan::IndexedPlan;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
