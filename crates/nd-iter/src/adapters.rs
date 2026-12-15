@@ -2,9 +2,9 @@ use core::fmt;
 use core::iter::FusedIterator;
 use core::ops::ControlFlow;
 
-use nd_layout::{IndexSpace, Indices, IndicesIter, IterInOrder, Order};
+use nd_layout::{IndexOwned, IndexSpace, Indices, IndicesIter, IterInOrder, Order};
 
-use crate::{IndexOwned, NdIter, OrderedNdIter, SplitNdIter, TrustedNdIter};
+use crate::{NdIter, OrderedNdIter, SplitNdIter, TrustedNdIter};
 
 pub struct Map<I, F> {
     inner: I,
@@ -69,7 +69,6 @@ where
     }
 }
 
-// SAFETY: `Map` preserves the exact index sequence of `self.inner`.
 unsafe impl<I, U, F> TrustedNdIter for Map<I, F>
 where
     I: TrustedNdIter,
@@ -83,8 +82,8 @@ where
     F: FnMut(I::Item) -> U + Clone,
 {
     #[inline]
-    fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (left, right) = self.inner.split_at(axis, index)?;
+    fn split_axis_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
+        let (left, right) = self.inner.split_axis_at(axis, index)?;
         Some((
             Self {
                 inner: left,
@@ -176,13 +175,12 @@ impl<I: NdIter> NdIter for Indexed<I> {
     }
 }
 
-// SAFETY: `Indexed` preserves the exact index sequence of `self.inner`.
 unsafe impl<I: TrustedNdIter> TrustedNdIter for Indexed<I> {}
 
 impl<I: SplitNdIter> SplitNdIter for Indexed<I> {
     #[inline]
-    fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (left, right) = self.inner.split_at(axis, index)?;
+    fn split_axis_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
+        let (left, right) = self.inner.split_axis_at(axis, index)?;
         Some((Self { inner: left }, Self { inner: right }))
     }
 }
@@ -232,7 +230,6 @@ where
 impl<I> IntoIterator for Indexed<I>
 where
     I: OrderedNdIter,
-    I::Shape: Clone,
     Indices<I::Shape>: From<I::Shape> + IterInOrder<I::Shape>,
     IndicesIter<I::Shape>: Iterator<Item = <I::Shape as IndexOwned>::OwnedIndex>,
 {
@@ -253,7 +250,6 @@ where
 impl<I> OrderedNdIter for Indexed<I>
 where
     I: OrderedNdIter,
-    I::Shape: Clone,
     Indices<I::Shape>: From<I::Shape> + IterInOrder<I::Shape>,
     IndicesIter<I::Shape>: Iterator<Item = <I::Shape as IndexOwned>::OwnedIndex>,
 {

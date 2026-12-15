@@ -3,107 +3,52 @@
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
-#[cfg(feature = "alloc")]
-use alloc::vec::Vec;
+use core::mem::MaybeUninit;
 use core::ops::ControlFlow;
 
-use nd_layout::{IndexSpace, Order, Shape, ShapeN};
-#[cfg(feature = "alloc")]
-use nd_layout::{Ranked, ShapeDyn};
+pub use nd_layout::IndexOwned;
+use nd_layout::{IndexSpace, Order, Ranked};
 
 mod adapters;
 mod collect;
 
 pub use adapters::{Indexed, IndexedIntoIter, Map};
-pub use collect::{CollectError, FromNdIter, NdSink, NdSinkUninit, shapes_equal};
+pub use collect::{CollectError, FromNdIter, NdSink, NdSinkUninit};
 
-/// Shape index conversion helpers so `NdIter` can borrow `&Sh::Index` in
-/// `try_fold_indexed` (zero allocation even for `ShapeDyn`) and still produce
-/// owned indices in `.indexed()` or flat offsets in `.collect_flat()`.
-pub trait IndexOwned: IndexSpace<Shape = Self> + Shape {
-    type OwnedIndex;
-
-    #[must_use]
-    fn zero_index(&self) -> Self::OwnedIndex;
-
-    #[must_use]
-    fn index_as_mut_slice(owned: &mut Self::OwnedIndex) -> &mut [usize];
-
-    #[must_use]
-    fn index_ref(owned: &Self::OwnedIndex) -> &Self::Index;
-
-    #[must_use]
-    fn own_index(index: &Self::Index) -> Self::OwnedIndex;
-
-    #[must_use]
-    fn index_as_slice(index: &Self::Index) -> &[usize];
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IterAxis<I> {
+    iter: I,
+    axis: usize,
 }
 
-impl<const N: usize> IndexOwned for ShapeN<N> {
-    type OwnedIndex = [usize; N];
-
+impl<I> IterAxis<I> {
     #[inline]
-    fn zero_index(&self) -> Self::OwnedIndex {
-        [0; N]
+    pub(crate) const fn new(iter: I, axis: usize) -> Self {
+        Self { iter, axis }
     }
 
     #[inline]
-    fn index_as_mut_slice(owned: &mut Self::OwnedIndex) -> &mut [usize] {
-        owned.as_mut_slice()
+    #[must_use]
+    pub const fn axis(&self) -> usize {
+        self.axis
     }
 
     #[inline]
-    fn index_ref(owned: &Self::OwnedIndex) -> &Self::Index {
-        owned
+    #[must_use]
+    pub fn into_inner(self) -> I {
+        self.iter
     }
 
     #[inline]
-    fn own_index(index: &Self::Index) -> Self::OwnedIndex {
-        *index
-    }
-
-    #[inline]
-    fn index_as_slice(index: &Self::Index) -> &[usize] {
-        index.as_slice()
+    #[must_use]
+    pub fn split_at(self, index: usize) -> Option<(I, I)>
+    where
+        I: SplitNdIter,
+    {
+        self.iter.split_axis_at(self.axis, index)
     }
 }
 
-#[cfg(feature = "alloc")]
-impl IndexOwned for ShapeDyn {
-    type OwnedIndex = Vec<usize>;
-
-    #[inline]
-    fn zero_index(&self) -> Self::OwnedIndex {
-        alloc::vec![0; self.ndim()]
-    }
-
-    #[inline]
-    fn index_as_mut_slice(owned: &mut Self::OwnedIndex) -> &mut [usize] {
-        owned.as_mut_slice()
-    }
-
-    #[inline]
-    fn index_ref(owned: &Self::OwnedIndex) -> &Self::Index {
-        owned.as_slice()
-    }
-
-    #[inline]
-    fn own_index(index: &Self::Index) -> Self::OwnedIndex {
-        index.to_vec()
-    }
-
-    #[inline]
-    fn index_as_slice(index: &Self::Index) -> &[usize] {
-        index
-    }
-}
-
-/// Entry point into N-dimensional iteration.
-///
-/// Traversal order is chosen once here — either explicitly ordered via
-/// [`into_iter_ord`](Self::into_iter_ord) or explicitly unordered via
-/// [`into_iter_unord`](Self::into_iter_unord). All downstream [`NdIter`]
-/// combinators and consumers inherit that choice with no extra `Order` arguments.
 pub trait IntoNdIter: Sized {
     type Item;
     type Shape: IndexOwned;
@@ -119,11 +64,6 @@ pub trait IntoNdIter: Sized {
     fn into_iter_unord(self) -> Self::Unord;
 }
 
-/// Core N-dimensional traversal trait (the N-D analog of `core::iter::Iterator`).
-///
-/// Preserves [`Shape`](Self::Shape) across combinators such as [`map`](Self::map)
-/// and [`indexed`](Self::indexed), and uses internal iteration (`try_fold` /
-/// `try_fold_indexed`) as its primary fast path.
 pub trait NdIter: Sized {
     type Item;
     type Shape: IndexOwned;
@@ -134,6 +74,12 @@ pub trait NdIter: Sized {
     fn try_fold_indexed<B, F>(self, init: B, f: F) -> ControlFlow<B, B>
     where
         F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>;
+
+    #[inline]
+    #[must_use]
+    fn axis(self, axis: usize) -> Option<IterAxis<Self>> {
+        (axis < self.shape().ndim()).then(|| IterAxis::new(self, axis))
+    }
 
     #[inline]
     fn try_fold<B, F>(self, init: B, mut f: F) -> ControlFlow<B, B>
@@ -207,11 +153,6 @@ pub trait NdIter: Sized {
         Out::from_nd_iter(self)
     }
 
-    /// Writes every item into `dst` at its logical index.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CollectError::ShapeMismatch`] if `dst` has a different shape.
     #[inline]
     fn try_collect_into<Dst>(self, dst: &mut Dst) -> Result<(), CollectError>
     where
@@ -220,11 +161,6 @@ pub trait NdIter: Sized {
         dst.try_collect_from(self)
     }
 
-    /// Initializes every slot of `dst` at its logical index.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CollectError::ShapeMismatch`] if `dst` has a different shape.
     #[inline]
     fn try_collect_into_uninit<Dst>(self, dst: Dst) -> Result<Dst::Initialized, CollectError>
     where
@@ -234,41 +170,46 @@ pub trait NdIter: Sized {
         dst.try_collect_from_uninit(self)
     }
 
-    #[cfg(feature = "alloc")]
-    #[must_use]
-    fn collect_flat(self, order: Order) -> Vec<Self::Item>
+    #[inline]
+    fn try_collect_flat_into(
+        self,
+        dst: &mut [Self::Item],
+        order: Order,
+    ) -> Result<(), CollectError> {
+        collect::try_collect_flat_into_slice(self, dst, order)
+    }
+
+    #[inline]
+    fn try_collect_flat_into_uninit<'a>(
+        self,
+        dst: &'a mut [MaybeUninit<Self::Item>],
+        order: Order,
+    ) -> Result<&'a mut [Self::Item], CollectError>
     where
         Self: TrustedNdIter,
     {
-        collect::collect_flat_vec(self, order)
+        collect::try_collect_flat_into_uninit_slice(self, dst, order)
+    }
+
+    #[cfg(feature = "alloc")]
+    #[must_use]
+    fn collect_flat<Out>(self, order: Order) -> Out
+    where
+        Self: TrustedNdIter,
+        Out: FromIterator<Self::Item>,
+    {
+        collect::collect_flat_from_iter(self, order)
     }
 }
 
-/// An [`NdIter`] with an explicit deterministic traversal [`Order`], which can
-/// also be linearized into a 1-D `core::iter::Iterator` via [`IntoIterator`].
 pub trait OrderedNdIter: NdIter + IntoIterator<Item = <Self as NdIter>::Item> {
     #[must_use]
     fn order(&self) -> Order;
 }
 
-/// Marker trait guaranteeing that `try_fold_indexed` visits every logical index
-/// in `0..self.shape()` exactly once (a bijection over the index space).
-///
-/// # Safety
-///
-/// Implementors must ensure that `try_fold_indexed`, when run to completion
-/// without early `ControlFlow::Break`, yields every valid logical index of
-/// `self.shape()` exactly once, with no duplicates, omissions, or out-of-bounds
-/// coordinates. Consumers such as [`NdSinkUninit`] rely on this to scatter-write
-/// into `MaybeUninit` buffers without leaving uninitialized slots or leaking
-/// overwritten values.
 pub unsafe trait TrustedNdIter: NdIter {}
 
-/// An [`NdIter`] that can be split along an axis into two disjoint sub-iterators.
-///
-/// Serves as the hook-in point for deterministic parallel execution (`nd-rayon`)
-/// and generic axis chunking.
 pub trait SplitNdIter: NdIter {
     #[must_use]
-    fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)>;
+    fn split_axis_at(self, axis: usize, index: usize) -> Option<(Self, Self)>;
 }

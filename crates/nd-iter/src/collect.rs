@@ -5,11 +5,9 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::mem::MaybeUninit;
 
-#[cfg(feature = "alloc")]
-use nd_layout::{Order, Ranked};
-use nd_layout::{Shape, ShapeN};
+use nd_layout::{IndexOwned, Order, Shape, ShapeN};
 
-use crate::{IndexOwned, NdIter, TrustedNdIter};
+use crate::{NdIter, TrustedNdIter};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CollectError {
@@ -26,54 +24,21 @@ impl fmt::Display for CollectError {
 
 impl core::error::Error for CollectError {}
 
-#[inline]
-#[must_use]
-pub fn shapes_equal<A: Shape + ?Sized, B: Shape + ?Sized>(a: &A, b: &B) -> bool {
-    let rank = a.ndim();
-    if rank != b.ndim() {
-        return false;
-    }
-    for axis in 0..rank {
-        if a.axis_len(axis) != b.axis_len(axis) {
-            return false;
-        }
-    }
-    true
-}
-
-/// An N-dimensional collection constructible from an [`NdIter`] (the N-D analog
-/// of `core::iter::FromIterator`).
 pub trait FromNdIter<A, Sh: IndexOwned>: Sized {
     fn from_nd_iter<I>(iter: I) -> Self
     where
         I: NdIter<Item = A, Shape = Sh>;
 }
 
-/// An already-initialized N-dimensional destination that can be overwritten
-/// 1:1 by logical index from an [`NdIter`].
 pub trait NdSink<A, Sh: IndexOwned> {
-    /// Writes every item from `iter` into `self` at its logical index.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CollectError::ShapeMismatch`] if `self` and `iter` have
-    /// different shapes.
     fn try_collect_from<I>(&mut self, iter: I) -> Result<(), CollectError>
     where
         I: NdIter<Item = A, Shape = Sh>;
 }
 
-/// An uninitialized N-dimensional destination that can be initialized 1:1 by
-/// logical index from a [`TrustedNdIter`].
 pub trait NdSinkUninit<A, Sh: IndexOwned>: Sized {
     type Initialized;
 
-    /// Initializes every slot of `self` from `iter` at its logical index.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CollectError::ShapeMismatch`] if `self` and `iter` have
-    /// different shapes.
     fn try_collect_from_uninit<I>(self, iter: I) -> Result<Self::Initialized, CollectError>
     where
         I: TrustedNdIter<Item = A, Shape = Sh>;
@@ -86,7 +51,7 @@ impl<T> NdSink<T, ShapeN<1>> for [T] {
         I: NdIter<Item = T, Shape = ShapeN<1>>,
     {
         let expected = ShapeN::new([self.len()]);
-        if !shapes_equal(&expected, iter.shape()) {
+        if !expected.eq_shape(iter.shape()) {
             return Err(CollectError::ShapeMismatch);
         }
         iter.for_each_indexed(|&[idx], item| {
@@ -107,7 +72,7 @@ impl<'a, T> NdSinkUninit<T, ShapeN<1>> for &'a mut [MaybeUninit<T>] {
         I: TrustedNdIter<Item = T, Shape = ShapeN<1>>,
     {
         let expected = ShapeN::new([self.len()]);
-        if !shapes_equal(&expected, iter.shape()) {
+        if !expected.eq_shape(iter.shape()) {
             return Err(CollectError::ShapeMismatch);
         }
         let len = self.len();
@@ -117,8 +82,6 @@ impl<'a, T> NdSinkUninit<T, ShapeN<1>> for &'a mut [MaybeUninit<T>] {
             }
         });
         let ptr = self.as_mut_ptr().cast::<T>();
-        // SAFETY: `iter: TrustedNdIter` guarantees every index in `0..len` was
-        // visited and initialized exactly once.
         Ok(unsafe { core::slice::from_raw_parts_mut(ptr, len) })
     }
 }
@@ -131,8 +94,6 @@ impl<T> FromNdIter<T, ShapeN<1>> for Vec<T> {
     {
         let len = iter.shape().axis_len(0).unwrap_or(0);
         let mut out = Self::with_capacity(len);
-        // Safe for arbitrary (non-Trusted) NdIter: if indices arrive sequentially
-        // or out-of-order, track written slots cleanly without UB.
         let mut slots: Vec<Option<T>> = (0..len).map(|_| None).collect();
         iter.for_each_indexed(|&[idx], item| {
             if let Some(slot) = slots.get_mut(idx) {
@@ -178,122 +139,68 @@ where
     }
 }
 
-#[cfg(feature = "alloc")]
-fn fill_flat_strides<Sh: Shape>(shape: &Sh, order: Order, strides: &mut [usize]) {
-    let rank = strides.len();
-    let mut stride = 1_usize;
-    match order {
-        Order::RowMajor => {
-            for axis in (0..rank).rev() {
-                if let Some(slot) = strides.get_mut(axis) {
-                    *slot = stride;
-                }
-                stride = stride.saturating_mul(shape.axis_len(axis).unwrap_or(0));
-            }
-        }
-        Order::ColMajor => {
-            for axis in 0..rank {
-                if let Some(slot) = strides.get_mut(axis) {
-                    *slot = stride;
-                }
-                stride = stride.saturating_mul(shape.axis_len(axis).unwrap_or(0));
-            }
-        }
+#[inline]
+pub(crate) fn try_collect_flat_into_slice<I>(
+    iter: I,
+    dst: &mut [I::Item],
+    order: Order,
+) -> Result<(), CollectError>
+where
+    I: NdIter,
+{
+    let shape = iter.shape().clone();
+    if shape.size() != Some(dst.len()) {
+        return Err(CollectError::ShapeMismatch);
     }
+    iter.for_each_indexed(|idx, item| {
+        if let Some(flat) = shape.flat_offset(I::Shape::index_as_slice(idx), order)
+            && let Some(slot) = dst.get_mut(flat)
+        {
+            *slot = item;
+        }
+    });
+    Ok(())
 }
 
-#[cfg(feature = "alloc")]
-pub(crate) fn collect_flat_vec<I>(iter: I, order: Order) -> Vec<I::Item>
+#[inline]
+pub(crate) fn try_collect_flat_into_uninit_slice<'a, I>(
+    iter: I,
+    dst: &'a mut [MaybeUninit<I::Item>],
+    order: Order,
+) -> Result<&'a mut [I::Item], CollectError>
 where
     I: TrustedNdIter,
 {
-    const INLINE_RANK: usize = 12;
+    let shape = iter.shape().clone();
+    let len = dst.len();
+    if shape.size() != Some(len) {
+        return Err(CollectError::ShapeMismatch);
+    }
+    iter.for_each_indexed(|idx, item| {
+        if let Some(flat) = shape.flat_offset(I::Shape::index_as_slice(idx), order)
+            && let Some(slot) = dst.get_mut(flat)
+        {
+            slot.write(item);
+        }
+    });
+    let ptr = dst.as_mut_ptr().cast::<I::Item>();
+    Ok(unsafe { core::slice::from_raw_parts_mut(ptr, len) })
+}
 
-    let shape = iter.shape();
-    let len = shape.size().unwrap_or(0);
+#[cfg(feature = "alloc")]
+pub(crate) fn collect_flat_from_iter<I, Out>(iter: I, order: Order) -> Out
+where
+    I: TrustedNdIter,
+    Out: FromIterator<I::Item>,
+{
+    let len = iter.shape().size().unwrap_or(0);
     if len == 0 {
-        return Vec::new();
+        return core::iter::empty().collect();
     }
-    let rank = shape.ndim();
-    let mut inline_strides = [0_usize; INLINE_RANK];
-    let mut heap_strides = if rank > INLINE_RANK {
-        alloc::vec![0_usize; rank]
-    } else {
-        Vec::new()
-    };
-    let strides: &mut [usize] = if rank <= INLINE_RANK {
-        inline_strides.get_mut(..rank).unwrap_or(&mut [])
-    } else {
-        heap_strides.as_mut_slice()
-    };
-    fill_flat_strides(shape, order, strides);
-
     let mut out: Vec<I::Item> = Vec::with_capacity(len);
-    let spare = out.spare_capacity_mut();
-    match strides {
-        [] => {
-            iter.for_each(|item| {
-                if let Some(slot) = spare.first_mut() {
-                    slot.write(item);
-                }
-            });
-        }
-        &mut [s0] => {
-            iter.for_each_indexed(|idx, item| {
-                let coords = I::Shape::index_as_slice(idx);
-                let flat = coords.first().copied().unwrap_or(0).wrapping_mul(s0);
-                if let Some(slot) = spare.get_mut(flat) {
-                    slot.write(item);
-                }
-            });
-        }
-        &mut [s0, s1] => {
-            iter.for_each_indexed(|idx, item| {
-                let coords = I::Shape::index_as_slice(idx);
-                let flat = coords
-                    .first()
-                    .copied()
-                    .unwrap_or(0)
-                    .wrapping_mul(s0)
-                    .wrapping_add(coords.get(1).copied().unwrap_or(0).wrapping_mul(s1));
-                if let Some(slot) = spare.get_mut(flat) {
-                    slot.write(item);
-                }
-            });
-        }
-        &mut [s0, s1, s2] => {
-            iter.for_each_indexed(|idx, item| {
-                let coords = I::Shape::index_as_slice(idx);
-                let flat = coords
-                    .first()
-                    .copied()
-                    .unwrap_or(0)
-                    .wrapping_mul(s0)
-                    .wrapping_add(coords.get(1).copied().unwrap_or(0).wrapping_mul(s1))
-                    .wrapping_add(coords.get(2).copied().unwrap_or(0).wrapping_mul(s2));
-                if let Some(slot) = spare.get_mut(flat) {
-                    slot.write(item);
-                }
-            });
-        }
-        strides => {
-            iter.for_each_indexed(|idx, item| {
-                let mut flat = 0_usize;
-                for (&coord, &ax_stride) in I::Shape::index_as_slice(idx).iter().zip(strides.iter())
-                {
-                    flat = flat.wrapping_add(coord.wrapping_mul(ax_stride));
-                }
-                if let Some(slot) = spare.get_mut(flat) {
-                    slot.write(item);
-                }
-            });
-        }
-    }
-    // SAFETY: `iter: TrustedNdIter` visited every logical index in `0..shape`
-    // exactly once, and contiguous `RowMajor`/`ColMajor` strides form a
-    // bijection onto `0..len`.
+    let _ = try_collect_flat_into_uninit_slice(iter, out.spare_capacity_mut(), order);
     unsafe {
         out.set_len(len);
     }
-    out
+    out.into_iter().collect()
 }
