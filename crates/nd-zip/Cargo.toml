@@ -13,10 +13,12 @@ alloc = ["nd-layout/alloc"]
 
 [dependencies]
 nd-core = { path = "../nd-core" }
+nd-iter = { path = "../nd-iter" }
 nd-layout = { path = "../nd-layout" }
 nd-storage = { path = "../nd-storage" }
 
 [dev-dependencies]
+nd-iter = { path = "../nd-iter", features = ["alloc"] }
 divan.workspace = true
 hegeltest.workspace = true
 nd-bits = { path = "../nd-bits" }
