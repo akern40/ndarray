@@ -132,36 +132,45 @@ where
                 return init;
             }
         }
-        let mut min_axis = N - 1;
-        let mut min_abs = strides
-            .get(min_axis)
-            .map_or(usize::MAX, |s| s.unsigned_abs());
-        for (idx, (&d, &s)) in dims.iter().zip(strides.iter()).enumerate() {
-            if d > 1 && s.unsigned_abs() < min_abs {
-                min_abs = s.unsigned_abs();
-                min_axis = idx;
-            }
-        }
-        ordered_dims.swap(min_axis, N - 1);
-        ordered_strides.swap(min_axis, N - 1);
-
-        let Some(&inner_len) = ordered_dims.last() else {
-            return init;
-        };
-        let Some(&raw_inner_stride) = ordered_strides.last() else {
-            return init;
-        };
-        let (base_start, inner_stride) = if raw_inner_stride < 0
-            && inner_len > 1
-            && let Some(neg) = raw_inner_stride.checked_neg()
-            && let Ok(span) = isize::try_from(inner_len - 1)
-            && let Some(start) = span.checked_mul(raw_inner_stride)
-        {
-            (start, neg)
+        // Fast path: when the last axis already has unit stride and all other axes
+        // have non-zero stride >= 1 (e.g. row-major tiles/windows/chunks), skip the
+        // min-axis swap and negative-stride checks.
+        let last_stride = strides.last().copied().unwrap_or(0);
+        if last_stride == 1 && strides.iter().all(|&s| s != 0) {
+            let inner_len = dims.last().copied().unwrap_or(0);
+            (0_isize, inner_len, 1_isize, N == 1)
         } else {
-            (0_isize, raw_inner_stride)
-        };
-        (base_start, inner_len, inner_stride, N == 1)
+            let mut min_axis = N - 1;
+            let mut min_abs = strides
+                .get(min_axis)
+                .map_or(usize::MAX, |s| s.unsigned_abs());
+            for (idx, (&d, &s)) in dims.iter().zip(strides.iter()).enumerate() {
+                if d > 1 && s.unsigned_abs() < min_abs {
+                    min_abs = s.unsigned_abs();
+                    min_axis = idx;
+                }
+            }
+            ordered_dims.swap(min_axis, N - 1);
+            ordered_strides.swap(min_axis, N - 1);
+
+            let Some(&inner_len) = ordered_dims.last() else {
+                return init;
+            };
+            let Some(&raw_inner_stride) = ordered_strides.last() else {
+                return init;
+            };
+            let (base_start, inner_stride) = if raw_inner_stride < 0
+                && inner_len > 1
+                && let Some(neg) = raw_inner_stride.checked_neg()
+                && let Ok(span) = isize::try_from(inner_len - 1)
+                && let Some(start) = span.checked_mul(raw_inner_stride)
+            {
+                (start, neg)
+            } else {
+                (0_isize, raw_inner_stride)
+            };
+            (base_start, inner_len, inner_stride, N == 1)
+        }
     };
     let mut coords = [0_usize; N];
     let mut offset = base_start;
