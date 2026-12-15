@@ -14,8 +14,9 @@ pub use array::{
 pub use iter::{Indexed, OffsetIter, OffsetIterMut};
 pub use nd_iter::{
     ArrayIntoIter, ArrayIntoIterMut, ArrayOrdIter, ArrayOrdIterMut, ArrayUnordIter,
-    ArrayUnordIterMut, PlannedLayout, PlannedTiles, PlannedTilesIntoIter, PlannedTilesOrdIter,
-    PlannedTilesUnordIter, TilesOrdIter, TilesOrdIterMut, TilesUnordIter, TilesUnordIterMut,
+    ArrayUnordIterMut, PlannedLayout, PlannedTiles, PlannedTilesIntoIter, PlannedTilesIntoIterMut,
+    PlannedTilesMut, PlannedTilesOrdIter, PlannedTilesOrdIterMut, PlannedTilesUnordIter,
+    PlannedTilesUnordIterMut, TilesOrdIter, TilesOrdIterMut, TilesUnordIter, TilesUnordIterMut,
 };
 pub use subview::{
     AxisChunksIter, AxisChunksIterMut, AxisIter, AxisIterMut, AxisView, AxisViewMut, TileIter,

@@ -311,7 +311,7 @@ fn unordered_indexed_tiles_walk_col_major_outer_order() {
 }
 
 #[test]
-fn planned_tiles_immutable() {
+fn planned_tiles_and_planned_tiles_mut() {
     // Immutable planned exact_chunks (col-major + dynamic-rank) and windows.
     let data: Vec<i32> = (1..=16).collect();
     let cm = StridedLayoutN::col_major(ShapeN::new([4, 4])).unwrap();
@@ -351,4 +351,14 @@ fn planned_tiles_immutable() {
         acc + t.into_iter_unord().fold(0, |a, _| a + 1)
     });
     assert_eq!(win_count, 9 * 4);
+
+    // Mutable planned exact_chunks.
+    let mut mut_data: Vec<i32> = (1..=16).collect();
+    let mut mut_view = ArrayViewMut::try_from_slice(&mut mut_data, cm, 0).unwrap();
+    let mut planned_mut = mut_view.exact_chunks_mut(&chunk).plan();
+    (&mut planned_mut).into_iter_unord().for_each(|t| {
+        t.into_iter_unord().for_each(|x| *x *= 2);
+    });
+    let expected: Vec<i32> = (1..=16).map(|x| x * 2).collect();
+    assert_eq!(mut_data, expected);
 }
