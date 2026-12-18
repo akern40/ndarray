@@ -6,8 +6,7 @@ extern crate alloc;
 use core::mem::MaybeUninit;
 use core::ops::ControlFlow;
 
-pub use nd_layout::IndexOwned;
-use nd_layout::{IndexSpace, Order, Ranked};
+use nd_layout::{DensePlacement, IndexOwned, IndexSpace, Layout, Order, Ranked};
 
 mod adapters;
 mod collect;
@@ -45,7 +44,7 @@ impl<I> IterAxis<I> {
     where
         I: SplitNdIter,
     {
-        self.iter.split_axis_at(self.axis, index)
+        self.iter.split_at(self.axis, index)
     }
 }
 
@@ -171,34 +170,24 @@ pub trait NdIter: Sized {
     }
 
     #[inline]
-    fn try_collect_flat_into(
-        self,
-        dst: &mut [Self::Item],
-        order: Order,
-    ) -> Result<(), CollectError> {
-        collect::try_collect_flat_into_slice(self, dst, order)
+    fn try_scatter_into<L>(self, dst: &mut [Self::Item], placement: &L) -> Result<(), CollectError>
+    where
+        L: Layout<Shape = Self::Shape, Index = <Self::Shape as IndexSpace>::Index>,
+    {
+        collect::try_scatter_into_slice(self, dst, placement)
     }
 
     #[inline]
-    fn try_collect_flat_into_uninit<'a>(
+    fn try_scatter_into_uninit<'a, L>(
         self,
         dst: &'a mut [MaybeUninit<Self::Item>],
-        order: Order,
+        placement: &DensePlacement<L>,
     ) -> Result<&'a mut [Self::Item], CollectError>
     where
         Self: TrustedNdIter,
+        L: Layout<Shape = Self::Shape, Index = <Self::Shape as IndexSpace>::Index>,
     {
-        collect::try_collect_flat_into_uninit_slice(self, dst, order)
-    }
-
-    #[cfg(feature = "alloc")]
-    #[must_use]
-    fn collect_flat<Out>(self, order: Order) -> Out
-    where
-        Self: TrustedNdIter,
-        Out: FromIterator<Self::Item>,
-    {
-        collect::collect_flat_from_iter(self, order)
+        collect::try_scatter_into_uninit_slice(self, dst, placement)
     }
 }
 
@@ -211,5 +200,5 @@ pub unsafe trait TrustedNdIter: NdIter {}
 
 pub trait SplitNdIter: NdIter {
     #[must_use]
-    fn split_axis_at(self, axis: usize, index: usize) -> Option<(Self, Self)>;
+    fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)>;
 }

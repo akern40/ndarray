@@ -1,5 +1,5 @@
 use hegel::{TestCase, generators as gs};
-use nd_layout::{AffineTraversal, IndexSpace, LaneLayout, Layout, Order, Ranked};
+use nd_layout::{AffineTraversal, DensePlacement, IndexSpace, LaneLayout, Layout, Order, Ranked};
 
 #[test]
 fn lane_layout_handles_empty_unit_negative_and_overflow() {
@@ -95,4 +95,42 @@ fn lane_layout_offsets_and_plans_match_formula(tc: TestCase) {
     };
     assert_eq!(ordered.len(), Some(len));
     assert_eq!(ordered.into_offsets().collect::<Vec<_>>(), expected);
+}
+
+#[test]
+fn dense_placement_validation_handles_lane_edge_cases() {
+    let dense = LaneLayout::try_new(3, 1).unwrap();
+    assert!(DensePlacement::try_new(dense).is_some());
+
+    let overlapping = LaneLayout::try_new(3, 0).unwrap();
+    assert_eq!(DensePlacement::try_new(overlapping), None);
+
+    let sparse = LaneLayout::try_new(3, 2).unwrap();
+    assert_eq!(DensePlacement::try_new(sparse), None);
+
+    let negative = LaneLayout::try_new(3, -1).unwrap();
+    assert_eq!(DensePlacement::try_new(negative), None);
+
+    let unit_zero_stride = LaneLayout::try_new(1, 0).unwrap();
+    assert!(DensePlacement::try_new(unit_zero_stride).is_some());
+
+    let empty = LaneLayout::try_new(0, isize::MAX).unwrap();
+    assert!(DensePlacement::try_new(empty).is_some());
+}
+
+#[hegel::test]
+fn dense_placement_validation_matches_lane_image(tc: TestCase) {
+    let len = tc.draw(gs::integers::<usize>().min_value(0).max_value(8));
+    let stride = tc.draw(gs::integers::<isize>().min_value(-8).max_value(8));
+    let Some(lane) = LaneLayout::try_new(len, stride) else {
+        unreachable!();
+    };
+
+    let mut offsets = lane.offsets(Order::RowMajor).collect::<Vec<_>>();
+    offsets.sort_unstable();
+    let dense = (0..len)
+        .map(|index| isize::try_from(index).unwrap())
+        .collect::<Vec<_>>();
+
+    assert_eq!(DensePlacement::try_new(lane).is_some(), offsets == dense);
 }

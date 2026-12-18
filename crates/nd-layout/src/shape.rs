@@ -1,8 +1,8 @@
 #[cfg(feature = "alloc")]
 use crate::ShapeDyn;
-use crate::{AxisValuesN, Order, Ranked};
+use crate::{AxisValuesN, Ranked};
 
-pub trait Shape: Ranked {
+pub trait Shape: Ranked + Eq {
     type Iter<'a>: Iterator<Item = usize>
     where
         Self: 'a;
@@ -25,43 +25,6 @@ pub trait Shape: Ranked {
     }
 
     fn iter_lens(&self) -> Self::Iter<'_>;
-
-    #[inline]
-    #[must_use]
-    fn eq_shape<S: Shape + ?Sized>(&self, other: &S) -> bool {
-        self.ndim() == other.ndim() && self.iter_lens().eq(other.iter_lens())
-    }
-
-    #[inline]
-    #[must_use]
-    fn flat_offset(&self, index: &[usize], order: Order) -> Option<usize> {
-        let rank = self.ndim();
-        if index.len() != rank {
-            return None;
-        }
-        let mut flat = 0_usize;
-        match order {
-            Order::RowMajor => {
-                for (&coord, len) in index.iter().zip(self.iter_lens()) {
-                    if coord >= len {
-                        return None;
-                    }
-                    flat = flat.checked_mul(len)?.checked_add(coord)?;
-                }
-            }
-            Order::ColMajor => {
-                for axis in (0..rank).rev() {
-                    let len = self.axis_len(axis)?;
-                    let coord = *index.get(axis)?;
-                    if coord >= len {
-                        return None;
-                    }
-                    flat = flat.checked_mul(len)?.checked_add(coord)?;
-                }
-            }
-        }
-        Some(flat)
-    }
 }
 
 pub trait ResizeAxis: Shape {

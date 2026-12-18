@@ -82,8 +82,8 @@ where
     F: FnMut(I::Item) -> U + Clone,
 {
     #[inline]
-    fn split_axis_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (left, right) = self.inner.split_axis_at(axis, index)?;
+    fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
+        let (left, right) = self.inner.split_at(axis, index)?;
         Some((
             Self {
                 inner: left,
@@ -179,8 +179,8 @@ unsafe impl<I: TrustedNdIter> TrustedNdIter for Indexed<I> {}
 
 impl<I: SplitNdIter> SplitNdIter for Indexed<I> {
     #[inline]
-    fn split_axis_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (left, right) = self.inner.split_axis_at(axis, index)?;
+    fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
+        let (left, right) = self.inner.split_at(axis, index)?;
         Some((Self { inner: left }, Self { inner: right }))
     }
 }

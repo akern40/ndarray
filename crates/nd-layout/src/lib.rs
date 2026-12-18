@@ -32,7 +32,7 @@ pub use axis_values_dyn::AxisValuesDyn;
 pub use index_space::{IndexOwned, IndexSpace};
 pub use indices::{Indices, IndicesIter, IterInOrder};
 pub use lane_layout::{LaneLayout, LaneOffsets, LanePlan};
-pub use layout::Layout;
+pub use layout::{DensePlacement, Layout};
 pub use order::Order;
 pub use rank::{ConstRank, DynRank, Rank, Ranked};
 pub use shape::{

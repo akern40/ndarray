@@ -5,19 +5,23 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::mem::MaybeUninit;
 
-use nd_layout::{IndexOwned, Order, Shape, ShapeN};
+use nd_layout::{DensePlacement, IndexOwned, IndexSpace, Layout, Shape, ShapeN};
 
 use crate::{NdIter, TrustedNdIter};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CollectError {
     ShapeMismatch,
+    InvalidPlacement,
 }
 
 impl fmt::Display for CollectError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ShapeMismatch => f.write_str("destination shape does not match iterator shape"),
+            Self::InvalidPlacement => {
+                f.write_str("placement layout is incompatible with the destination")
+            }
         }
     }
 }
@@ -51,7 +55,7 @@ impl<T> NdSink<T, ShapeN<1>> for [T] {
         I: NdIter<Item = T, Shape = ShapeN<1>>,
     {
         let expected = ShapeN::new([self.len()]);
-        if !expected.eq_shape(iter.shape()) {
+        if expected != *iter.shape() {
             return Err(CollectError::ShapeMismatch);
         }
         iter.for_each_indexed(|&[idx], item| {
@@ -72,7 +76,7 @@ impl<'a, T> NdSinkUninit<T, ShapeN<1>> for &'a mut [MaybeUninit<T>] {
         I: TrustedNdIter<Item = T, Shape = ShapeN<1>>,
     {
         let expected = ShapeN::new([self.len()]);
-        if !expected.eq_shape(iter.shape()) {
+        if expected != *iter.shape() {
             return Err(CollectError::ShapeMismatch);
         }
         let len = self.len();
@@ -140,20 +144,36 @@ where
 }
 
 #[inline]
-pub(crate) fn try_collect_flat_into_slice<I>(
+pub(crate) fn try_scatter_into_slice<I, L>(
     iter: I,
     dst: &mut [I::Item],
-    order: Order,
+    placement: &L,
 ) -> Result<(), CollectError>
 where
     I: NdIter,
+    L: Layout<Shape = I::Shape, Index = <I::Shape as IndexSpace>::Index>,
 {
-    let shape = iter.shape().clone();
-    if shape.size() != Some(dst.len()) {
+    if placement.shape() != iter.shape() {
         return Err(CollectError::ShapeMismatch);
     }
+    if iter.shape().iter_lens().any(|len| len == 0) {
+        return Ok(());
+    }
+    let valid_placement = placement.is_unique()
+        && placement
+            .offset_bounds()
+            .and_then(|(min, max)| {
+                let max = usize::try_from(max).ok()?;
+                (min >= 0 && max < dst.len()).then_some(())
+            })
+            .is_some();
+    if !valid_placement {
+        return Err(CollectError::InvalidPlacement);
+    }
     iter.for_each_indexed(|idx, item| {
-        if let Some(flat) = shape.flat_offset(I::Shape::index_as_slice(idx), order)
+        if let Some(flat) = placement
+            .offset(idx)
+            .and_then(|offset| usize::try_from(offset).ok())
             && let Some(slot) = dst.get_mut(flat)
         {
             *slot = item;
@@ -163,21 +183,23 @@ where
 }
 
 #[inline]
-pub(crate) fn try_collect_flat_into_uninit_slice<'a, I>(
+pub(crate) fn try_scatter_into_uninit_slice<'a, I, L>(
     iter: I,
     dst: &'a mut [MaybeUninit<I::Item>],
-    order: Order,
+    placement: &DensePlacement<L>,
 ) -> Result<&'a mut [I::Item], CollectError>
 where
     I: TrustedNdIter,
+    L: Layout<Shape = I::Shape, Index = <I::Shape as IndexSpace>::Index>,
 {
-    let shape = iter.shape().clone();
-    let len = dst.len();
-    if shape.size() != Some(len) {
+    if placement.shape() != iter.shape() || iter.shape().size() != Some(dst.len()) {
         return Err(CollectError::ShapeMismatch);
     }
+    let len = dst.len();
     iter.for_each_indexed(|idx, item| {
-        if let Some(flat) = shape.flat_offset(I::Shape::index_as_slice(idx), order)
+        if let Some(flat) = placement
+            .offset(idx)
+            .and_then(|offset| usize::try_from(offset).ok())
             && let Some(slot) = dst.get_mut(flat)
         {
             slot.write(item);
@@ -185,22 +207,4 @@ where
     });
     let ptr = dst.as_mut_ptr().cast::<I::Item>();
     Ok(unsafe { core::slice::from_raw_parts_mut(ptr, len) })
-}
-
-#[cfg(feature = "alloc")]
-pub(crate) fn collect_flat_from_iter<I, Out>(iter: I, order: Order) -> Out
-where
-    I: TrustedNdIter,
-    Out: FromIterator<I::Item>,
-{
-    let len = iter.shape().size().unwrap_or(0);
-    if len == 0 {
-        return core::iter::empty().collect();
-    }
-    let mut out: Vec<I::Item> = Vec::with_capacity(len);
-    let _ = try_collect_flat_into_uninit_slice(iter, out.spare_capacity_mut(), order);
-    unsafe {
-        out.set_len(len);
-    }
-    out.into_iter().collect()
 }
