@@ -2,7 +2,7 @@
 use crate::ShapeDyn;
 use crate::{AxisValuesN, Ranked};
 
-pub trait Shape: Ranked {
+pub trait Shape: Ranked + Eq {
     type Iter<'a>: Iterator<Item = usize>
     where
         Self: 'a;

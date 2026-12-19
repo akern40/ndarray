@@ -77,6 +77,7 @@ fn zero_length_axis_makes_size_zero_regardless_of_order() {
     assert_eq!(shape.size(), Some(0));
 }
 
+#[derive(Debug, Eq, PartialEq)]
 struct CustomShape<const N: usize>([usize; N]);
 
 impl<const N: usize> Ranked for CustomShape<N> {
