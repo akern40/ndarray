@@ -2,6 +2,7 @@ use hegel::TestCase;
 use hegel::generators as gs;
 use nd_bits::BitSlice;
 use nd_core::ArrayView;
+use nd_iter::{IntoNdIter, NdIter};
 use nd_layout::{Layout, Order, ShapeN};
 use nd_storage::Storage;
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
@@ -33,7 +34,11 @@ fn bit_slice_cursor_traversal_and_collect_across_word_types() {
     let u64_bits = BitSlice::new(&u64_words, 8).unwrap();
     let u64_layout = StridedLayoutN::contiguous(ShapeN::new([8]), Order::RowMajor).unwrap();
     let u64_array = ArrayView::try_new(&u64_bits, u64_layout, 0).unwrap();
-    let flipped: Vec<u8> = u64_array.map(|b| u8::from(!b)).collect_ord(Order::RowMajor);
+    let flipped: Vec<u8> = u64_array
+        .into_iter_ord(Order::RowMajor)
+        .map(|b| u8::from(!b))
+        .into_iter()
+        .collect();
     assert_eq!(flipped, vec![1, 0, 0, 1, 1, 0, 1, 0]);
 }
 

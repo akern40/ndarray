@@ -13,6 +13,7 @@ workspace = true
 nd-storage = { path = "../nd-storage" }
 
 [dev-dependencies]
+nd-iter = { path = "../nd-iter" }
 hegeltest.workspace = true
 divan.workspace = true
 nd-core = { path = "../nd-core" }
