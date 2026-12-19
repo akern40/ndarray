@@ -10,10 +10,10 @@ use nd_layout::{
 };
 use nd_storage::{Cursor, CursorMut, CursorStorage, CursorStorageMut, PtrCursor, StableStorage};
 
-use crate::traversal::{UnordTraversalMut, collect_mapped_array};
+use crate::traversal::collect_mapped_array;
 use crate::{
-    ArrayUnordIter, AxisView, AxisViewMut, FromArray, Indexed, OffsetIter, OffsetIterMut, Tiles,
-    TilesMut, WindowsMut,
+    ArrayUnordIter, ArrayUnordIterMut, AxisView, AxisViewMut, FromArray, Indexed, OffsetIter,
+    OffsetIterMut, Tiles, TilesMut, WindowsMut,
 };
 
 #[derive(Clone, Copy)]
@@ -258,8 +258,11 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
 
     #[inline]
     #[must_use]
-    pub fn iter_unord_mut(&mut self) -> UnordTraversalMut<'_, C, L> {
-        UnordTraversalMut::new(self)
+    pub fn iter_unord_mut(&mut self) -> ArrayUnordIterMut<'_, C, L>
+    where
+        L: Clone,
+    {
+        ArrayUnordIterMut::new(self.view_mut())
     }
 
     #[inline]
