@@ -6,17 +6,14 @@ pub struct AxisValuesN<T, const N: usize> {
 }
 
 impl<T, const N: usize> AxisValuesN<T, N> {
-    #[must_use]
     pub const fn new(values: [T; N]) -> Self {
         Self { values }
     }
 
-    #[must_use]
     pub const fn as_array(&self) -> &[T; N] {
         &self.values
     }
 
-    #[must_use]
     pub const fn as_slice(&self) -> &[T] {
         &self.values
     }
@@ -25,7 +22,6 @@ impl<T, const N: usize> AxisValuesN<T, N> {
         &mut self.values
     }
 
-    #[must_use]
     pub const fn into_array(self) -> [T; N]
     where
         T: Copy,
@@ -33,7 +29,6 @@ impl<T, const N: usize> AxisValuesN<T, N> {
         self.values
     }
 
-    #[must_use]
     pub fn with_value(mut self, axis: usize, value: T) -> Option<Self> {
         let slot = self.values.get_mut(axis)?;
         *slot = value;
@@ -74,7 +69,6 @@ impl<T: Copy, const N: usize> AxisValuesN<T, N> {
         self
     }
 
-    #[must_use]
     pub fn swap_values(mut self, first: usize, second: usize) -> Option<Self> {
         if first >= N || second >= N {
             return None;
@@ -83,7 +77,6 @@ impl<T: Copy, const N: usize> AxisValuesN<T, N> {
         Some(self)
     }
 
-    #[must_use]
     pub fn permute_values(self, order: &[usize]) -> Option<Self> {
         if order.len() != N {
             return None;

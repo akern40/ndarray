@@ -36,12 +36,10 @@ pub struct BitSlice<'a, W: BitWord = usize> {
 }
 
 impl<'a, W: BitWord> BitSlice<'a, W> {
-    #[must_use]
     pub fn new(words: &'a [W], bit_len: usize) -> Option<Self> {
         Self::from_offset(words, 0, bit_len)
     }
 
-    #[must_use]
     pub fn from_offset(words: &'a [W], bit_offset: usize, bit_len: usize) -> Option<Self> {
         if W::BITS == 0 {
             return None;
@@ -55,27 +53,22 @@ impl<'a, W: BitWord> BitSlice<'a, W> {
         })
     }
 
-    #[must_use]
     pub const fn len(&self) -> usize {
         self.bit_len
     }
 
-    #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.bit_len == 0
     }
 
-    #[must_use]
     pub const fn words(&self) -> &'a [W] {
         self.words
     }
 
-    #[must_use]
     pub const fn bit_offset(&self) -> usize {
         self.bit_offset
     }
 
-    #[must_use]
     pub fn get(&self, index: usize) -> Option<bool> {
         if index >= self.bit_len {
             return None;

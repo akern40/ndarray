@@ -21,7 +21,6 @@ impl Rank for DynRank {
 pub trait Ranked {
     type NDim: Rank;
 
-    #[must_use]
     fn ndim(&self) -> usize;
 }
 

@@ -7,24 +7,18 @@ pub unsafe trait Layout: IndexSpace {
 
     type IntoOffsets: Iterator<Item = isize>;
 
-    #[must_use]
     fn offset(&self, index: &Self::Index) -> Option<isize>;
 
-    #[must_use]
     fn offset_unchecked(&self, index: &Self::Index) -> isize;
 
-    #[must_use]
     fn offset_bounds(&self) -> Option<(isize, isize)>;
 
-    #[must_use]
     fn is_unique(&self) -> bool;
 
-    #[must_use]
     fn forward_contiguous_len(&self) -> Option<usize> {
         None
     }
 
-    #[must_use]
     fn axis_stride(&self, _axis: usize) -> Option<isize> {
         None
     }
@@ -55,7 +49,6 @@ pub struct DensePlacement<L> {
 }
 
 impl<L: Layout> DensePlacement<L> {
-    #[must_use]
     pub fn try_new(layout: L) -> Option<Self> {
         let len = layout.shape().size()?;
         if len == 0 {
@@ -65,17 +58,14 @@ impl<L: Layout> DensePlacement<L> {
         (layout.is_unique() && layout.offset_bounds() == Some((0, max))).then_some(Self { layout })
     }
 
-    #[must_use]
     pub const unsafe fn new_unchecked(layout: L) -> Self {
         Self { layout }
     }
 
-    #[must_use]
     pub const fn layout(&self) -> &L {
         &self.layout
     }
 
-    #[must_use]
     pub fn into_inner(self) -> L {
         self.layout
     }

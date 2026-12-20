@@ -837,7 +837,6 @@ where
 
 impl<C: Cursor, L: Layout<NDim = ConstRank<1>>> ArrayRef<C, L> {
     #[inline]
-    #[must_use]
     pub fn iter(&self) -> OffsetIter<'_, C, L> {
         self.iter_ord(Order::RowMajor)
     }
@@ -845,7 +844,6 @@ impl<C: Cursor, L: Layout<NDim = ConstRank<1>>> ArrayRef<C, L> {
 
 impl<C: CursorMut, L: Layout<NDim = ConstRank<1>>> ArrayRef<C, L> {
     #[inline]
-    #[must_use]
     pub fn iter_mut(&mut self) -> OffsetIterMut<'_, C, L> {
         self.iter_ord_mut(Order::RowMajor)
     }
@@ -1722,7 +1720,6 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
     /// Precomputes the inner tile traversal plan once so it is amortized
     /// across all tiles yielded by this collection.
     #[inline]
-    #[must_use]
     pub fn plan(self) -> PlannedTiles<'a, C, OuterL, InnerL> {
         let (cursor, outer, inner) = self.into_raw_parts();
         let unord_plan = build_unord_affine_plan(&inner);
@@ -1738,7 +1735,6 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
 
 impl<C: Cursor, OuterL: Layout, InnerL: Layout> PlannedTiles<'_, C, OuterL, InnerL> {
     #[inline]
-    #[must_use]
     pub fn shape(&self) -> &OuterL::Shape {
         self.outer.shape()
     }
@@ -2091,7 +2087,6 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
     /// Precomputes the inner tile traversal plan once so it is amortized
     /// across all mutable tiles yielded by this collection.
     #[inline]
-    #[must_use]
     pub fn plan(self) -> PlannedTilesMut<'a, C, OuterL, InnerL> {
         let (cursor, outer, inner) = self.into_raw_parts();
         let unord_plan = build_unord_affine_plan(&inner);
@@ -2107,7 +2102,6 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
 
 impl<C: CursorMut, OuterL: Layout, InnerL: Layout> PlannedTilesMut<'_, C, OuterL, InnerL> {
     #[inline]
-    #[must_use]
     pub fn shape(&self) -> &OuterL::Shape {
         self.outer.shape()
     }

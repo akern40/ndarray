@@ -31,19 +31,16 @@ impl<I> IterAxis<I> {
     }
 
     #[inline]
-    #[must_use]
     pub const fn axis(&self) -> usize {
         self.axis
     }
 
     #[inline]
-    #[must_use]
     pub fn into_inner(self) -> I {
         self.iter
     }
 
     #[inline]
-    #[must_use]
     pub fn split_at(self, index: usize) -> Option<(I, I)>
     where
         I: SplitNdIter,
@@ -60,10 +57,8 @@ pub trait IntoNdIter: Sized {
         + IntoIterator<Item = Self::Item>;
     type Unord: NdIter<Item = Self::Item, Shape = Self::Shape>;
 
-    #[must_use]
     fn into_iter_ord(self, order: Order) -> Self::Ord;
 
-    #[must_use]
     fn into_iter_unord(self) -> Self::Unord;
 }
 
@@ -71,7 +66,6 @@ pub trait NdIter: Sized {
     type Item;
     type Shape: IndexOwned;
 
-    #[must_use]
     fn shape(&self) -> &Self::Shape;
 
     fn try_fold_indexed<B, F>(self, init: B, f: F) -> ControlFlow<B, B>
@@ -79,7 +73,6 @@ pub trait NdIter: Sized {
         F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>;
 
     #[inline]
-    #[must_use]
     fn axis(self, axis: usize) -> Option<IterAxis<Self>> {
         (axis < self.shape().ndim()).then(|| IterAxis::new(self, axis))
     }
@@ -93,7 +86,6 @@ pub trait NdIter: Sized {
     }
 
     #[inline]
-    #[must_use]
     fn fold<B, F>(self, init: B, mut f: F) -> B
     where
         F: FnMut(B, Self::Item) -> B,
@@ -104,7 +96,6 @@ pub trait NdIter: Sized {
     }
 
     #[inline]
-    #[must_use]
     fn fold_indexed<B, F>(self, init: B, mut f: F) -> B
     where
         F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> B,
@@ -133,7 +124,6 @@ pub trait NdIter: Sized {
     }
 
     #[inline]
-    #[must_use]
     fn map<U, F>(self, f: F) -> Map<Self, F>
     where
         F: FnMut(Self::Item) -> U,
@@ -142,13 +132,11 @@ pub trait NdIter: Sized {
     }
 
     #[inline]
-    #[must_use]
     fn indexed(self) -> Indexed<Self> {
         Indexed::new(self)
     }
 
     #[inline]
-    #[must_use]
     fn collect<Out>(self) -> Out
     where
         Out: FromNdIter<Self::Item, Self::Shape>,
@@ -196,13 +184,11 @@ pub trait NdIter: Sized {
 }
 
 pub trait OrderedNdIter: NdIter + IntoIterator<Item = <Self as NdIter>::Item> {
-    #[must_use]
     fn order(&self) -> Order;
 }
 
 pub unsafe trait TrustedNdIter: NdIter {}
 
 pub trait SplitNdIter: NdIter {
-    #[must_use]
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)>;
 }

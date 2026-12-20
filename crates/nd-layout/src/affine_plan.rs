@@ -14,22 +14,18 @@ pub struct AffineAxis {
 }
 
 impl AffineAxis {
-    #[must_use]
     pub const fn new(len: usize, stride: isize) -> Self {
         Self { len, stride }
     }
 
-    #[must_use]
     pub const fn len(self) -> usize {
         self.len
     }
 
-    #[must_use]
     pub const fn is_empty(self) -> bool {
         self.len == 0
     }
 
-    #[must_use]
     pub const fn stride(self) -> isize {
         self.stride
     }
@@ -138,7 +134,6 @@ pub struct AffinePlan {
 }
 
 impl AffinePlan {
-    #[must_use]
     pub const fn empty() -> Self {
         Self {
             base_offset: 0,
@@ -149,7 +144,6 @@ impl AffinePlan {
         }
     }
 
-    #[must_use]
     pub fn try_from_axes(base_offset: isize, axes: &[AffineAxis]) -> Option<Self> {
         if axes.is_empty() || axes.iter().any(|axis| axis.is_empty()) {
             return Some(Self::empty());
@@ -166,7 +160,6 @@ impl AffinePlan {
         })
     }
 
-    #[must_use]
     pub fn normalize_unordered<I>(logical_axes: I) -> Option<Self>
     where
         I: IntoIterator<Item = AffineAxis>,
@@ -220,7 +213,6 @@ impl AffinePlan {
         Some(Self { base_offset, axes })
     }
 
-    #[must_use]
     pub fn normalize_ordered<I>(order: Order, logical_axes: I) -> Option<Self>
     where
         I: IntoIterator<Item = AffineAxis>,
@@ -262,27 +254,22 @@ impl AffinePlan {
         })
     }
 
-    #[must_use]
     pub const fn base_offset(&self) -> isize {
         self.base_offset
     }
 
-    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.axes.is_empty()
     }
 
-    #[must_use]
     pub fn ndim(&self) -> usize {
         self.axes.len()
     }
 
-    #[must_use]
     pub fn inner(&self) -> Option<AffineAxis> {
         self.axes.as_slice().first().copied()
     }
 
-    #[must_use]
     pub fn outer(&self) -> &[AffineAxis] {
         match self.axes.as_slice().split_first() {
             Some((_, rest)) => rest,
@@ -290,12 +277,10 @@ impl AffinePlan {
         }
     }
 
-    #[must_use]
     pub fn axes(&self) -> &[AffineAxis] {
         self.axes.as_slice()
     }
 
-    #[must_use]
     pub fn len(&self) -> Option<usize> {
         if self.is_empty() {
             return Some(0);
@@ -306,17 +291,14 @@ impl AffinePlan {
             .try_fold(1_usize, |acc, axis| acc.checked_mul(axis.len))
     }
 
-    #[must_use]
     pub fn offsets(&self) -> AffinePlanOffsets<'_> {
         AffinePlanOffsets::new(self)
     }
 
-    #[must_use]
     pub fn into_offsets(self) -> IntoAffinePlanOffsets {
         IntoAffinePlanOffsets::new(self)
     }
     #[inline]
-    #[must_use]
     pub fn fold_runs<B, F>(&self, init: B, mut f: F) -> B
     where
         F: FnMut(B, isize, usize, isize) -> B,
@@ -644,7 +626,6 @@ impl IntoAffinePlanOffsets {
     }
 
     #[inline]
-    #[must_use]
     pub fn fold_runs<B, F>(mut self, mut init: B, mut f: F) -> B
     where
         F: FnMut(B, isize, usize, isize) -> B,

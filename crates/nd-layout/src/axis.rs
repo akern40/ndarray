@@ -3,20 +3,16 @@ use crate::{Layout, Ranked, RemoveShapeAxis, ResizeAxis, Shape};
 pub trait ReorderAxes: Layout {
     type Reordered: Layout<NDim = Self::NDim>;
 
-    #[must_use]
     fn reverse_axes(self) -> Self::Reordered;
 
-    #[must_use]
     fn swap_axes(self, first: usize, second: usize) -> Option<Self::Reordered>;
 
-    #[must_use]
     fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered>;
 }
 
 pub trait InvertAxis: Layout {
     type Inverted: Layout<NDim = Self::NDim>;
 
-    #[must_use]
     fn invert_axis(self, axis: usize) -> Option<(Self::Inverted, isize)>;
 }
 
@@ -28,7 +24,6 @@ pub struct SplitLayouts<L> {
 }
 
 impl<L> SplitLayouts<L> {
-    #[must_use]
     pub const fn new(left: L, right: L, right_translation: isize) -> Self {
         Self {
             left,
@@ -37,22 +32,18 @@ impl<L> SplitLayouts<L> {
         }
     }
 
-    #[must_use]
     pub const fn left(&self) -> &L {
         &self.left
     }
 
-    #[must_use]
     pub const fn right(&self) -> &L {
         &self.right
     }
 
-    #[must_use]
     pub const fn right_translation(&self) -> isize {
         self.right_translation
     }
 
-    #[must_use]
     pub fn into_parts(self) -> (L, L, isize) {
         (self.left, self.right, self.right_translation)
     }
@@ -61,21 +52,18 @@ impl<L> SplitLayouts<L> {
 pub trait SliceAxis<S>: Layout {
     type Sliced: Layout<NDim = Self::NDim>;
 
-    #[must_use]
     fn slice_axis(self, axis: usize, slice: S) -> Option<(Self::Sliced, isize)>;
 }
 
 pub trait SplitAt: Layout {
     type Part: Layout<NDim = Self::NDim>;
 
-    #[must_use]
     fn split_at(self, axis: usize, index: usize) -> Option<SplitLayouts<Self::Part>>;
 }
 
 pub unsafe trait StepAxis: Layout {
     type Stepped: Layout<NDim = Self::NDim>;
 
-    #[must_use]
     fn step_axis(self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)>;
 }
 
@@ -83,18 +71,15 @@ pub trait SplitAxis: Layout {
     type Origins: Layout;
     type Body: Layout;
 
-    #[must_use]
     fn split_axis(self, axis: usize) -> Option<(Self::Origins, Self::Body)>;
 }
 
 pub unsafe trait IndexAxis: Layout {
     type Indexed: Layout;
 
-    #[must_use]
     fn index_axis(self, axis: usize, index: usize) -> Option<(Self::Indexed, isize)>;
 
     #[inline]
-    #[must_use]
     fn axis_uniform_step(&self, _axis: usize) -> Option<(Self::Indexed, isize)> {
         None
     }
@@ -103,28 +88,24 @@ pub unsafe trait IndexAxis: Layout {
 pub trait InsertAxis: Layout {
     type Inserted: Layout;
 
-    #[must_use]
     fn insert_axis(self, axis: usize) -> Option<Self::Inserted>;
 }
 
 pub trait MergeAxes: Layout {
     type Merged: Layout;
 
-    #[must_use]
     fn merge_axes(self, take: usize, into: usize) -> Option<Self::Merged>;
 }
 
 pub trait Broadcast<S: Shape>: Layout {
     type Broadcasted: Layout<NDim = S::NDim>;
 
-    #[must_use]
     fn broadcast(self, target: S) -> Option<Self::Broadcasted>;
 }
 
 pub trait Reshape<S: Shape>: Layout {
     type Reshaped: Layout<NDim = S::NDim>;
 
-    #[must_use]
     fn reshape(self, target: S) -> Option<Self::Reshaped>;
 }
 
@@ -150,12 +131,10 @@ impl<T> AxisSelection<T> {
         Self { target, axis }
     }
 
-    #[must_use]
     pub const fn axis(&self) -> usize {
         self.axis
     }
 
-    #[must_use]
     pub fn into_inner(self) -> T {
         self.target
     }

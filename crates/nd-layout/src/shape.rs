@@ -7,10 +7,8 @@ pub trait Shape: Ranked + Eq {
     where
         Self: 'a;
 
-    #[must_use]
     fn axis_len(&self, axis: usize) -> Option<usize>;
 
-    #[must_use]
     fn size(&self) -> Option<usize> {
         let mut product = Some(1_usize);
         for len in self.iter_lens() {
@@ -30,41 +28,34 @@ pub trait Shape: Ranked + Eq {
 pub trait ResizeAxis: Shape {
     type Resized: Shape<NDim = Self::NDim>;
 
-    #[must_use]
     fn resize_axis(self, axis: usize, len: usize) -> Option<Self::Resized>;
 }
 
 pub trait ReorderShape: Shape {
     type Reordered: Shape<NDim = Self::NDim>;
 
-    #[must_use]
     fn reverse_axes(self) -> Self::Reordered;
 
-    #[must_use]
     fn swap_axes(self, first: usize, second: usize) -> Option<Self::Reordered>;
 
-    #[must_use]
     fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered>;
 }
 
 pub trait RemoveShapeAxis: Shape {
     type Removed: Shape;
 
-    #[must_use]
     fn remove_axis(self, axis: usize) -> Option<Self::Removed>;
 }
 
 pub trait InsertShapeAxis: Shape {
     type Inserted: Shape;
 
-    #[must_use]
     fn insert_axis(self, axis: usize, len: usize) -> Option<Self::Inserted>;
 }
 
 pub trait BroadcastShape<Rhs: Shape>: Shape {
     type Broadcasted: Shape;
 
-    #[must_use]
     fn broadcast_with(&self, other: &Rhs) -> Option<Self::Broadcasted>;
 }
 
@@ -103,7 +94,6 @@ pub(crate) fn broadcast_slices(lhs: &[usize], rhs: &[usize], out: &mut [usize]) 
 pub type ShapeN<const N: usize> = AxisValuesN<usize, N>;
 
 impl<const N: usize> ShapeN<N> {
-    #[must_use]
     pub fn try_from_shape<S: Shape + ?Sized>(shape: &S) -> Option<Self> {
         if shape.ndim() != N {
             return None;
@@ -120,7 +110,6 @@ impl<const N: usize> ShapeN<N> {
     }
 
     #[cfg(feature = "alloc")]
-    #[must_use]
     pub fn into_dyn(self) -> ShapeDyn {
         ShapeDyn::new(self.as_array())
     }

@@ -6,6 +6,7 @@ use nd_layout::{IndexOwned, IndexSpace, Indices, IndicesIter, IterInOrder, Order
 
 use crate::{NdIter, OrderedNdIter, SplitNdIter, TrustedNdIter};
 
+#[must_use = "iterators are lazy and do nothing unless consumed"]
 pub struct Map<I, F> {
     inner: I,
     f: F,
@@ -123,6 +124,7 @@ where
 }
 
 #[derive(Clone, Debug)]
+#[must_use = "iterators are lazy and do nothing unless consumed"]
 pub struct Indexed<I> {
     inner: I,
 }

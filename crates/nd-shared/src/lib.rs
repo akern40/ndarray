@@ -33,12 +33,10 @@ where
 }
 
 impl<O: StableStorage, L: Layout> ArcArray<O, L> {
-    #[must_use]
     pub fn try_new(owner: O, layout: L, zero_position: usize) -> Option<Self> {
         Self::try_from_arc(Arc::new(owner), layout, zero_position)
     }
 
-    #[must_use]
     pub fn try_from_arc(owner: Arc<O>, layout: L, zero_position: usize) -> Option<Self> {
         if !layout.is_unique() {
             return None;
@@ -54,25 +52,21 @@ impl<O: StableStorage, L: Layout> ArcArray<O, L> {
     }
 
     #[inline]
-    #[must_use]
     pub const fn owner(&self) -> &Arc<O> {
         &self.owner
     }
 
     #[inline]
-    #[must_use]
     pub const fn zero_position(&self) -> usize {
         self.zero_position
     }
 
     #[inline]
-    #[must_use]
     pub fn strong_count(&self) -> usize {
         Arc::strong_count(&self.owner)
     }
 
     #[inline]
-    #[must_use]
     pub fn is_unique(&self) -> bool {
         Arc::strong_count(&self.owner) == 1 && Arc::weak_count(&self.owner) == 0
     }
@@ -185,12 +179,10 @@ pub struct RcArray<O: StableStorage, L: Layout> {
 }
 
 impl<O: StableStorage, L: Layout> RcArray<O, L> {
-    #[must_use]
     pub fn try_new(owner: O, layout: L, zero_position: usize) -> Option<Self> {
         Self::try_from_rc(Rc::new(owner), layout, zero_position)
     }
 
-    #[must_use]
     pub fn try_from_rc(owner: Rc<O>, layout: L, zero_position: usize) -> Option<Self> {
         if !layout.is_unique() {
             return None;
@@ -206,25 +198,21 @@ impl<O: StableStorage, L: Layout> RcArray<O, L> {
     }
 
     #[inline]
-    #[must_use]
     pub const fn owner(&self) -> &Rc<O> {
         &self.owner
     }
 
     #[inline]
-    #[must_use]
     pub const fn zero_position(&self) -> usize {
         self.zero_position
     }
 
     #[inline]
-    #[must_use]
     pub fn strong_count(&self) -> usize {
         Rc::strong_count(&self.owner)
     }
 
     #[inline]
-    #[must_use]
     pub fn is_unique(&self) -> bool {
         Rc::strong_count(&self.owner) == 1 && Rc::weak_count(&self.owner) == 0
     }

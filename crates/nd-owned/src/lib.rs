@@ -24,7 +24,6 @@ unsafe impl<T: Sync> Sync for OwnedBuf<T> {}
 
 impl<T> OwnedBuf<T> {
     #[inline]
-    #[must_use]
     pub fn from_vec(vec: Vec<T>) -> Self {
         let mut vec = ManuallyDrop::new(vec);
         let len = vec.len();
@@ -39,44 +38,37 @@ impl<T> OwnedBuf<T> {
     }
 
     #[inline]
-    #[must_use]
     pub fn into_vec(self) -> Vec<T> {
         let this = ManuallyDrop::new(self);
         unsafe { Vec::from_raw_parts(this.ptr.as_ptr(), this.len, this.capacity) }
     }
 
     #[inline]
-    #[must_use]
     pub const fn len(&self) -> usize {
         self.len
     }
 
     #[inline]
-    #[must_use]
     pub const fn capacity(&self) -> usize {
         self.capacity
     }
 
     #[inline]
-    #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.len == 0
     }
 
     #[inline]
-    #[must_use]
     pub const fn as_ptr(&self) -> NonNull<T> {
         self.ptr
     }
 
     #[inline]
-    #[must_use]
     pub fn as_slice(&self) -> &[T] {
         unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
     }
 
     #[inline]
-    #[must_use]
     pub fn as_mut_slice(&mut self) -> &mut [T] {
         unsafe { core::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.len) }
     }

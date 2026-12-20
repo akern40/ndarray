@@ -12,7 +12,6 @@ pub struct LaneLayout {
 }
 
 impl LaneLayout {
-    #[must_use]
     pub fn try_new(len: usize, stride: isize) -> Option<Self> {
         if len > 1 {
             let steps = isize::try_from(len - 1).ok()?;
@@ -24,17 +23,14 @@ impl LaneLayout {
         })
     }
 
-    #[must_use]
     pub const fn len(self) -> usize {
         self.shape.as_array()[0]
     }
 
-    #[must_use]
     pub const fn is_empty(self) -> bool {
         self.len() == 0
     }
 
-    #[must_use]
     pub const fn stride(self) -> isize {
         self.stride
     }
@@ -198,32 +194,26 @@ pub struct LanePlan {
 }
 
 impl LanePlan {
-    #[must_use]
     pub const fn new(outer: AffinePlan, lane: LaneLayout) -> Self {
         Self { outer, lane }
     }
 
-    #[must_use]
     pub const fn outer(&self) -> &AffinePlan {
         &self.outer
     }
 
-    #[must_use]
     pub const fn lane(&self) -> LaneLayout {
         self.lane
     }
 
-    #[must_use]
     pub fn into_parts(self) -> (AffinePlan, LaneLayout) {
         (self.outer, self.lane)
     }
 
-    #[must_use]
     pub fn len(&self) -> Option<usize> {
         self.outer.len()
     }
 
-    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.outer.is_empty()
     }

@@ -138,7 +138,6 @@ pub struct IndexedPlan {
 }
 
 impl IndexedPlan {
-    #[must_use]
     pub fn unordered<Sh, F>(shape: &Sh, mut axis_stride: F) -> Option<Self>
     where
         Sh: IndexOwned,
@@ -189,7 +188,6 @@ impl IndexedPlan {
         })
     }
 
-    #[must_use]
     pub fn ordered<Sh, F>(shape: &Sh, order: Order, mut axis_stride: F) -> Option<Self>
     where
         Sh: IndexOwned,

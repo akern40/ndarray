@@ -10,14 +10,12 @@ use crate::{
 pub type ShapeDyn = AxisValuesDyn<usize>;
 
 impl ShapeDyn {
-    #[must_use]
     pub fn from_shape<S: Shape + ?Sized>(shape: &S) -> Self {
         let mut values = Vec::with_capacity(shape.ndim());
         values.extend(shape.iter_lens());
         Self::from(values)
     }
 
-    #[must_use]
     pub fn try_into_fixed<const N: usize>(&self) -> Option<ShapeN<N>> {
         let values: [usize; N] = self.as_slice().try_into().ok()?;
         Some(ShapeN::new(values))

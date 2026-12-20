@@ -17,7 +17,6 @@ pub struct Indices<Sh> {
 
 impl<Sh> Indices<Sh> {
     #[inline]
-    #[must_use]
     pub fn new(shape: Sh) -> Self
     where
         Self: From<Sh>,
@@ -26,19 +25,16 @@ impl<Sh> Indices<Sh> {
     }
 
     #[inline]
-    #[must_use]
     pub const fn shape(&self) -> &Sh {
         &self.shape
     }
 
     #[inline]
-    #[must_use]
     pub const fn origin(&self) -> &Sh {
         &self.origin
     }
 
     #[inline]
-    #[must_use]
     pub const fn end(&self) -> &Sh {
         &self.end
     }
@@ -60,7 +56,6 @@ pub struct IndicesIter<Sh> {
 
 impl<const N: usize> Indices<ShapeN<N>> {
     #[inline]
-    #[must_use]
     pub fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
         let axis_len = self.shape.axis_len(axis)?;
         if index > axis_len {
@@ -241,7 +236,6 @@ impl<const N: usize> FusedIterator for IndicesIter<ShapeN<N>> {}
 
 #[cfg(feature = "alloc")]
 impl Indices<ShapeDyn> {
-    #[must_use]
     pub fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
         let axis_len = self.shape.axis_len(axis)?;
         if index > axis_len {

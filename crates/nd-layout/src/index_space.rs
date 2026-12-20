@@ -9,29 +9,22 @@ pub trait IndexSpace: Ranked {
     type Shape: Shape<NDim = Self::NDim>;
     type Index: ?Sized;
 
-    #[must_use]
     fn shape(&self) -> &Self::Shape;
 
-    #[must_use]
     fn contains(&self, index: &Self::Index) -> bool;
 }
 
 pub trait IndexOwned: IndexSpace<Shape = Self> + Shape + Clone {
     type OwnedIndex;
 
-    #[must_use]
     fn zero_index(&self) -> Self::OwnedIndex;
 
-    #[must_use]
     fn index_as_mut_slice(owned: &mut Self::OwnedIndex) -> &mut [usize];
 
-    #[must_use]
     fn index_ref(owned: &Self::OwnedIndex) -> &Self::Index;
 
-    #[must_use]
     fn own_index(index: &Self::Index) -> Self::OwnedIndex;
 
-    #[must_use]
     fn index_as_slice(index: &Self::Index) -> &[usize];
 }
 

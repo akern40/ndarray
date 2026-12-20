@@ -22,7 +22,6 @@ use crate::{Strides, StridesN};
 pub trait Strided: Layout {
     type Strides: Strides<NDim = Self::NDim>;
 
-    #[must_use]
     fn strides(&self) -> &Self::Strides;
 }
 
@@ -527,7 +526,6 @@ where
     St: Strides<NDim = Sh::NDim>,
 {
     #[inline]
-    #[must_use]
     pub fn try_new(shape: Sh, strides: St) -> Option<Self> {
         if shape.ndim() != strides.ndim() {
             return None;
@@ -546,17 +544,14 @@ where
 }
 
 impl<const N: usize> StridedLayoutN<N> {
-    #[must_use]
     pub fn row_major<S: Into<ShapeN<N>>>(shape: S) -> Option<Self> {
         Self::contiguous(shape, Order::RowMajor)
     }
 
-    #[must_use]
     pub fn col_major<S: Into<ShapeN<N>>>(shape: S) -> Option<Self> {
         Self::contiguous(shape, Order::ColMajor)
     }
 
-    #[must_use]
     pub fn contiguous<S: Into<ShapeN<N>>>(shape: S, order: Order) -> Option<Self> {
         let shape = shape.into();
         let mut strides = [0_isize; N];
@@ -572,17 +567,14 @@ impl<const N: usize> StridedLayoutN<N> {
 
 #[cfg(feature = "alloc")]
 impl StridedLayoutDyn {
-    #[must_use]
     pub fn row_major<S: Into<ShapeDyn>>(shape: S) -> Option<Self> {
         Self::contiguous(shape, Order::RowMajor)
     }
 
-    #[must_use]
     pub fn col_major<S: Into<ShapeDyn>>(shape: S) -> Option<Self> {
         Self::contiguous(shape, Order::ColMajor)
     }
 
-    #[must_use]
     pub fn contiguous<S: Into<ShapeDyn>>(shape: S, order: Order) -> Option<Self> {
         let shape = shape.into();
         let mut strides = vec![0_isize; shape.ndim()];
@@ -2039,7 +2031,6 @@ fn compute_reshape_strides(
 
 impl<const N: usize> StridedLayoutN<N> {
     #[cfg(feature = "alloc")]
-    #[must_use]
     pub fn into_dyn(self) -> StridedLayoutDyn {
         StridedLayout {
             shape: ShapeDyn::new(self.shape.as_array()),
@@ -2266,7 +2257,6 @@ impl_rank_step!(
 
 #[cfg(feature = "alloc")]
 impl StridedLayoutDyn {
-    #[must_use]
     pub fn try_into_fixed<const N: usize>(self) -> Option<StridedLayoutN<N>> {
         let shape: [usize; N] = self.shape.as_slice().try_into().ok()?;
         let strides: [isize; N] = self.strides.as_slice().try_into().ok()?;
