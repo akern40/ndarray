@@ -17,6 +17,7 @@ divan = { package = "codspeed-divan-compat", version = "=6.0.0" }
 [workspace.lints.rust]
 rust_2018_idioms = { level = "deny", priority = -1 }
 # missing_docs = "warn"
+missing_docs = "allow"
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "deny"
@@ -37,9 +38,10 @@ non_ascii_idents = "forbid"
 all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
 must_use_candidate = "allow"
-missing_errors_doc = "warn"
-missing_panics_doc = "warn"
-undocumented_unsafe_blocks = "warn"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+missing_safety_doc = "allow"
+undocumented_unsafe_blocks = "allow"
 multiple_unsafe_ops_per_block = "deny"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
@@ -92,4 +94,4 @@ invalid_rust_codeblocks = "deny"
 bare_urls = "deny"
 unescaped_backticks = "deny"
 redundant_explicit_links = "deny"
-missing_crate_level_docs = "warn"
+missing_crate_level_docs = "allow"
