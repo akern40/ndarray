@@ -80,6 +80,10 @@ pub trait InsertShapeAxis: Shape {
     fn insert_axis(self, axis: usize, len: usize) -> Option<Self::Inserted>;
 }
 
+pub trait TryFromAxisLens: Shape + Sized {
+    fn try_from_fn<F: FnMut(usize) -> Option<usize>>(ndim: usize, f: F) -> Option<Self>;
+}
+
 pub type ShapeN<const N: usize> = AxisValuesN<usize, N>;
 
 impl<const N: usize> ShapeN<N> {

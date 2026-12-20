@@ -3,9 +3,8 @@ use alloc::vec::Vec;
 
 #[cfg(feature = "alloc")]
 use crate::ShapeDyn;
-use crate::{Layout, Rank, Shape, ShapeN};
+use crate::{Layout, Rank, Shape, ShapeN, TryFromAxisLens};
 
-/// Trait for broadcasting a shape with another.
 pub trait CoBroadcast<Rhs: Shape>: Shape {
     /// The type of the target shape.
     type Output: Shape;
@@ -23,10 +22,6 @@ pub trait CoBroadcast<Rhs: Shape>: Shape {
 
 pub trait CoBroadcastTo<Rhs: Shape>: Shape {
     fn co_broadcast_to<T: TryFromAxisLens>(&self, other: &Rhs) -> Option<T>;
-}
-
-pub trait TryFromAxisLens: Shape + Sized {
-    fn try_from_fn<F: FnMut(usize) -> Option<usize>>(ndim: usize, f: F) -> Option<Self>;
 }
 
 pub unsafe trait Broadcast<S: Shape>: Layout {
