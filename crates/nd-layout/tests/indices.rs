@@ -1,13 +1,16 @@
 extern crate alloc;
 
+#[cfg(feature = "alloc")]
 use alloc::vec;
 use alloc::vec::Vec;
 
 use hegel::{TestCase, generators as gs};
-use nd_layout::{Indices, IterInOrder, Order, ShapeDyn, ShapeN};
+#[cfg(feature = "alloc")]
+use nd_layout::ShapeDyn;
+use nd_layout::{Indices, IterInOrder, Order, ShapeN};
 
 #[test]
-fn indices_handles_rank_0_empty_fixed_and_dynamic() {
+fn indices_handles_rank_0_empty_and_high_fixed_rank() {
     let mut r0 = Indices::new(ShapeN::new([])).iter_in(Order::RowMajor);
     assert_eq!(r0.size_hint(), (1, Some(1)));
     assert_eq!(r0.next(), Some([]));
@@ -38,6 +41,14 @@ fn indices_handles_rank_0_empty_fixed_and_dynamic() {
     assert_eq!(collected_r12[2], [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     assert_eq!(collected_r12[3], [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
 
+    let shape = ShapeN::new([2, 3]);
+    assert!(Indices::new(shape).split_at(2, 0).is_none());
+    assert!(Indices::new(shape).split_at(0, 3).is_none());
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn indices_handles_dynamic_rank_0_empty_and_2d() {
     let dyn_r0: Vec<Vec<usize>> = Indices::new(ShapeDyn::from(vec![]))
         .iter_in(Order::RowMajor)
         .collect();
@@ -62,10 +73,6 @@ fn indices_handles_rank_0_empty_fixed_and_dynamic() {
             vec![1, 2],
         ]
     );
-
-    let shape = ShapeN::new([2, 3]);
-    assert!(Indices::new(shape).split_at(2, 0).is_none());
-    assert!(Indices::new(shape).split_at(0, 3).is_none());
 }
 
 #[hegel::test]
@@ -98,13 +105,6 @@ fn indices_next_fold_and_split_match_row_major_coords(tc: TestCase) {
     assert_eq!(via_next, expected);
     assert_eq!(via_fold, expected);
 
-    let dyn_shape = ShapeDyn::from(dims.to_vec());
-    let via_dyn: Vec<Vec<usize>> = Indices::new(dyn_shape.clone())
-        .iter_in(Order::RowMajor)
-        .collect();
-    let expected_dyn: Vec<Vec<usize>> = expected.iter().map(|c| c.to_vec()).collect();
-    assert_eq!(via_dyn, expected_dyn);
-
     let (left, right) = Indices::new(shape).split_at(axis, split).unwrap();
     let mut combined: Vec<[usize; 3]> = left.iter_in(Order::RowMajor).collect();
     for coord in &combined {
@@ -118,9 +118,19 @@ fn indices_next_fold_and_split_match_row_major_coords(tc: TestCase) {
     combined.sort_unstable();
     assert_eq!(combined, expected);
 
-    let (dyn_left, dyn_right) = Indices::new(dyn_shape).split_at(axis, split).unwrap();
-    let mut dyn_combined: Vec<Vec<usize>> = dyn_left.iter_in(Order::RowMajor).collect();
-    dyn_combined.extend(dyn_right.iter_in(Order::RowMajor));
-    dyn_combined.sort_unstable();
-    assert_eq!(dyn_combined, expected_dyn);
+    #[cfg(feature = "alloc")]
+    {
+        let dyn_shape = ShapeDyn::from(dims.to_vec());
+        let via_dyn: Vec<Vec<usize>> = Indices::new(dyn_shape.clone())
+            .iter_in(Order::RowMajor)
+            .collect();
+        let expected_dyn: Vec<Vec<usize>> = expected.iter().map(|c| c.to_vec()).collect();
+        assert_eq!(via_dyn, expected_dyn);
+
+        let (dyn_left, dyn_right) = Indices::new(dyn_shape).split_at(axis, split).unwrap();
+        let mut dyn_combined: Vec<Vec<usize>> = dyn_left.iter_in(Order::RowMajor).collect();
+        dyn_combined.extend(dyn_right.iter_in(Order::RowMajor));
+        dyn_combined.sort_unstable();
+        assert_eq!(dyn_combined, expected_dyn);
+    }
 }
