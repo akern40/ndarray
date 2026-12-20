@@ -177,7 +177,7 @@ fn contiguous_reduce_sum(bencher: Bencher<'_, '_>) {
     assert_eq!(
         array
             .iter_ord(Order::RowMajor)
-            .fold(0_u64, |acc, &x| acc + x),
+            .fold(0_u64, |acc, &x| acc.wrapping_add(x)),
         data.iter().sum::<u64>()
     );
 
@@ -187,7 +187,7 @@ fn contiguous_reduce_sum(bencher: Bencher<'_, '_>) {
         |array| {
             array
                 .iter_ord(Order::RowMajor)
-                .fold(0_u64, |acc, &x| acc + x)
+                .fold(0_u64, |acc, &x| acc.wrapping_add(x))
         },
     );
 }
@@ -207,7 +207,7 @@ fn row_strided_reduce_sum(bencher: Bencher<'_, '_>) {
     assert_eq!(
         array
             .iter_ord(Order::RowMajor)
-            .fold(0_u64, |acc, &x| acc + x),
+            .fold(0_u64, |acc, &x| acc.wrapping_add(x)),
         array.iter_ord(Order::RowMajor).sum::<u64>()
     );
 
@@ -217,7 +217,7 @@ fn row_strided_reduce_sum(bencher: Bencher<'_, '_>) {
         |array| {
             array
                 .iter_ord(Order::RowMajor)
-                .fold(0_u64, |acc, &x| acc + x)
+                .fold(0_u64, |acc, &x| acc.wrapping_add(x))
         },
     );
 }
@@ -247,7 +247,7 @@ fn non_unit_stride_reduce_sum(bencher: Bencher<'_, '_>) {
     assert_eq!(
         array
             .iter_ord(Order::RowMajor)
-            .fold(0_u64, |acc, &x| acc + x),
+            .fold(0_u64, |acc, &x| acc.wrapping_add(x)),
         array.iter_ord(Order::RowMajor).sum::<u64>()
     );
 
@@ -257,7 +257,7 @@ fn non_unit_stride_reduce_sum(bencher: Bencher<'_, '_>) {
         |array| {
             array
                 .iter_ord(Order::RowMajor)
-                .fold(0_u64, |acc, &x| acc + x)
+                .fold(0_u64, |acc, &x| acc.wrapping_add(x))
         },
     );
 }
@@ -278,7 +278,7 @@ fn reversed_dense_reduce_sum(bencher: Bencher<'_, '_>) {
     assert_eq!(
         array
             .iter_ord(Order::RowMajor)
-            .fold(0_u64, |acc, &x| acc + x),
+            .fold(0_u64, |acc, &x| acc.wrapping_add(x)),
         data.iter().sum::<u64>()
     );
 
@@ -288,7 +288,7 @@ fn reversed_dense_reduce_sum(bencher: Bencher<'_, '_>) {
         |array| {
             array
                 .iter_ord(Order::RowMajor)
-                .fold(0_u64, |acc, &x| acc + x)
+                .fold(0_u64, |acc, &x| acc.wrapping_add(x))
         },
     );
 }

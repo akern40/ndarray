@@ -1909,8 +1909,7 @@ where
 }
 
 // SAFETY: `PlannedTilesOrdIter` visits every tile coordinate in `0..outer.shape()` exactly once.
-unsafe impl<'p, 'a, C, OuterL, InnerL> TrustedNdIter
-    for PlannedTilesOrdIter<'p, 'a, C, OuterL, InnerL>
+unsafe impl<'a, C, OuterL, InnerL> TrustedNdIter for PlannedTilesOrdIter<'_, 'a, C, OuterL, InnerL>
 where
     C: Cursor + 'a,
     OuterL: Layout,
@@ -1923,7 +1922,7 @@ where
 {
 }
 
-impl<'p, 'a, C, OuterL, InnerL> OrderedNdIter for PlannedTilesOrdIter<'p, 'a, C, OuterL, InnerL>
+impl<'a, C, OuterL, InnerL> OrderedNdIter for PlannedTilesOrdIter<'_, 'a, C, OuterL, InnerL>
 where
     C: Cursor + 'a,
     OuterL: Layout,
@@ -2027,8 +2026,8 @@ where
 }
 
 // SAFETY: `PlannedTilesUnordIter` visits every tile coordinate in `0..outer.shape()` exactly once.
-unsafe impl<'p, 'a, C, OuterL, InnerL> TrustedNdIter
-    for PlannedTilesUnordIter<'p, 'a, C, OuterL, InnerL>
+unsafe impl<'a, C, OuterL, InnerL> TrustedNdIter
+    for PlannedTilesUnordIter<'_, 'a, C, OuterL, InnerL>
 where
     C: Cursor + 'a,
     OuterL: Layout,
@@ -2123,8 +2122,8 @@ impl<'p, C: CursorMut, OuterL: Layout + 'p, InnerL: Layout> fmt::Debug
     }
 }
 
-impl<'p, 'a, C: CursorMut + 'p, OuterL: Layout + 'p, InnerL: Layout> Iterator
-    for PlannedTilesIntoIterMut<'p, 'a, C, OuterL, InnerL>
+impl<'p, C: CursorMut + 'p, OuterL: Layout + 'p, InnerL: Layout> Iterator
+    for PlannedTilesIntoIterMut<'p, '_, C, OuterL, InnerL>
 {
     type Item = ArrayViewMut<'p, C, PlannedLayout<'p, InnerL>>;
 
@@ -2179,7 +2178,7 @@ where
     }
 }
 
-impl<'p, 'a, C, OuterL, InnerL> NdIter for PlannedTilesOrdIterMut<'p, 'a, C, OuterL, InnerL>
+impl<'p, C, OuterL, InnerL> NdIter for PlannedTilesOrdIterMut<'p, '_, C, OuterL, InnerL>
 where
     C: CursorMut + 'p,
     OuterL: Layout + 'p,
@@ -2275,7 +2274,7 @@ where
     }
 }
 
-impl<'p, 'a, C, OuterL, InnerL> OrderedNdIter for PlannedTilesOrdIterMut<'p, 'a, C, OuterL, InnerL>
+impl<'p, C, OuterL, InnerL> OrderedNdIter for PlannedTilesOrdIterMut<'p, '_, C, OuterL, InnerL>
 where
     C: CursorMut + 'p,
     OuterL: Layout + 'p,
@@ -2293,8 +2292,8 @@ where
 }
 
 // SAFETY: `PlannedTilesOrdIterMut` visits every tile coordinate in `0..outer.shape()` exactly once.
-unsafe impl<'p, 'a, C, OuterL, InnerL> TrustedNdIter
-    for PlannedTilesOrdIterMut<'p, 'a, C, OuterL, InnerL>
+unsafe impl<'p, C, OuterL, InnerL> TrustedNdIter
+    for PlannedTilesOrdIterMut<'p, '_, C, OuterL, InnerL>
 where
     C: CursorMut + 'p,
     OuterL: Layout + 'p,
@@ -2307,7 +2306,7 @@ where
 {
 }
 
-impl<'p, 'a, C, OuterL, InnerL> NdIter for PlannedTilesUnordIterMut<'p, 'a, C, OuterL, InnerL>
+impl<'p, C, OuterL, InnerL> NdIter for PlannedTilesUnordIterMut<'p, '_, C, OuterL, InnerL>
 where
     C: CursorMut + 'p,
     OuterL: Layout + 'p,
@@ -2394,8 +2393,8 @@ where
 }
 
 // SAFETY: `PlannedTilesUnordIterMut` visits every tile coordinate in `0..outer.shape()` exactly once.
-unsafe impl<'p, 'a, C, OuterL, InnerL> TrustedNdIter
-    for PlannedTilesUnordIterMut<'p, 'a, C, OuterL, InnerL>
+unsafe impl<'p, C, OuterL, InnerL> TrustedNdIter
+    for PlannedTilesUnordIterMut<'p, '_, C, OuterL, InnerL>
 where
     C: CursorMut + 'p,
     OuterL: Layout + 'p,

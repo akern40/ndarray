@@ -7,7 +7,7 @@ use nd_storage::PtrCursor;
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
 
 fn sum_erased(arr: &ArrayRef<PtrCursor<i32>, StridedLayoutN<2>>) -> i32 {
-    arr.iter_ord(Order::RowMajor).fold(0, |acc, &x| acc + x)
+    arr.iter_ord(Order::RowMajor).sum()
 }
 
 #[test]

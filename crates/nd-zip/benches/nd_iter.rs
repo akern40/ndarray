@@ -141,7 +141,7 @@ fn zip3_axpy_unord_for_each(bencher: Bencher<'_, '_>) {
                 .for_each(|(dst, &a, &b)| {
                     *dst = a.wrapping_mul(2).wrapping_add(b);
                 });
-            out[0]
+            out.first().copied().unwrap_or_else(|| unreachable!())
         },
     );
 }

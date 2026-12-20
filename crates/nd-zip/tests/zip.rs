@@ -442,7 +442,7 @@ fn zip_supports_window_tile_producers_and_dyn_indices() {
         .and(src.windows(&ShapeN::new([2, 2])))
         .iter_ord(Order::RowMajor)
         .fold(Vec::new(), |mut acc, idx, w| {
-            acc.push((idx, w.iter_ord(Order::RowMajor).fold(0_i32, |s, &x| s + x)));
+            acc.push((idx, w.iter_ord(Order::RowMajor).sum::<i32>()));
             acc
         });
     assert_eq!(win_sums.len(), 9);
@@ -502,10 +502,7 @@ fn zip_tile_producers_and_indices_match_reference(tc: TestCase) {
             assert_eq!(src.get(&[r, c]), Some(&v));
             acc + v
         });
-    assert_eq!(
-        idx_sum,
-        src.iter_ord(Order::RowMajor).fold(0_i32, |acc, &v| acc + v)
-    );
+    assert_eq!(idx_sum, src.iter_ord(Order::RowMajor).sum::<i32>());
 
     let mut dst = ArrayViewMut::try_from_slice(&mut dst_data, layout, 0).unwrap();
     let chunk_shape = ShapeN::new([c0, c1]);

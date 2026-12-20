@@ -156,10 +156,10 @@ fn axis_iter_lanes_and_iter_mut_fold_match_elements_across_orders(tc: TestCase) 
         .lanes()
         .into_iter_in(Order::RowMajor)
         .fold(0_i32, |acc, lane| {
-            acc + lane.iter_ord(Order::RowMajor).fold(0_i32, |s, &x| s + x)
+            acc + lane.iter_ord(Order::RowMajor).sum::<i32>()
         });
     let axis_sum = view.axis(axis).iter().fold(0_i32, |acc, sub| {
-        acc + sub.iter_ord(Order::RowMajor).fold(0_i32, |s, &x| s + x)
+        acc + sub.iter_ord(Order::RowMajor).sum::<i32>()
     });
     assert_eq!(lane_sum, expected_sum);
     assert_eq!(axis_sum, expected_sum);
@@ -284,7 +284,7 @@ fn chunks_windows_and_axis_chunks_fold_match_elements(tc: TestCase) {
 
     let view = ArrayView::try_from_slice(&data, layout, zero).unwrap();
     let axis_chunks_sum = view.axis(axis).chunks(c0).fold(0_i32, |acc, chunk| {
-        acc + chunk.iter_ord(Order::RowMajor).fold(0_i32, |s, &x| s + x)
+        acc + chunk.iter_ord(Order::RowMajor).sum::<i32>()
     });
     assert_eq!(axis_chunks_sum, total_sum);
 
@@ -417,7 +417,7 @@ fn axis_windows_and_step_fold_match_iter(tc: TestCase) {
         .step_axis(0, signed_step)
         .into_iter_in(Order::RowMajor)
         .fold(Vec::new(), |mut acc, w| {
-            acc.push(w.iter_ord(Order::RowMajor).fold(0_i32, |s, &x| s + x));
+            acc.push(w.iter_ord(Order::RowMajor).sum::<i32>());
             acc
         });
     assert_eq!(via_iter, via_fold);
