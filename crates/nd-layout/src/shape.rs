@@ -1,6 +1,6 @@
 #[cfg(feature = "alloc")]
 use crate::ShapeDyn;
-use crate::{AxisValuesN, Ranked};
+use crate::{AxisValuesN, Rank, Ranked};
 
 pub trait Shape: Ranked + Eq {
     type Iter<'a>: Iterator<Item = usize>
@@ -53,42 +53,50 @@ pub trait InsertShapeAxis: Shape {
     fn insert_axis(self, axis: usize, len: usize) -> Option<Self::Inserted>;
 }
 
-pub trait BroadcastShape<Rhs: Shape>: Shape {
-    type Broadcasted: Shape;
+pub trait CoBroadcast<Rhs: Shape>: Shape {
+    type Output: Shape;
 
-    fn broadcast_with(&self, other: &Rhs) -> Option<Self::Broadcasted>;
+    fn co_broadcast(&self, other: &Rhs) -> Option<Self::Output>;
 }
 
-pub(crate) const fn broadcast_axis_len(a: usize, b: usize) -> Option<usize> {
-    if a == b {
-        Some(a)
-    } else if a == 1 {
+pub trait CoBroadcastTo<Rhs: Shape>: Shape {
+    fn co_broadcast_to<T: TryFromAxisLens>(&self, other: &Rhs) -> Option<T>;
+}
+
+pub trait TryFromAxisLens: Shape + Sized {
+    fn try_from_fn<F: FnMut(usize) -> Option<usize>>(ndim: usize, f: F) -> Option<Self>;
+}
+
+impl<Lhs: Shape, Rhs: Shape> CoBroadcastTo<Rhs> for Lhs {
+    #[inline]
+    fn co_broadcast_to<T: TryFromAxisLens>(&self, other: &Rhs) -> Option<T> {
+        let lhs_rank = self.ndim();
+        let rhs_rank = other.ndim();
+        let rank = T::NDim::N.unwrap_or(lhs_rank.max(rhs_rank));
+        let lhs_pad = rank.checked_sub(lhs_rank)?;
+        let rhs_pad = rank.checked_sub(rhs_rank)?;
+        T::try_from_fn(rank, |axis| {
+            let a = match axis.checked_sub(lhs_pad) {
+                Some(axis) => self.axis_len(axis)?,
+                None => 1,
+            };
+            let b = match axis.checked_sub(rhs_pad) {
+                Some(axis) => other.axis_len(axis)?,
+                None => 1,
+            };
+            broadcast_axis_len(a, b)
+        })
+    }
+}
+
+const fn broadcast_axis_len(a: usize, b: usize) -> Option<usize> {
+    if a == 1 {
         Some(b)
-    } else if b == 1 {
+    } else if b == 1 || a == b {
         Some(a)
     } else {
         None
     }
-}
-
-#[cfg(feature = "alloc")]
-pub(crate) fn broadcast_slices(lhs: &[usize], rhs: &[usize], out: &mut [usize]) -> Option<()> {
-    let (long, short) = if lhs.len() >= rhs.len() {
-        (lhs, rhs)
-    } else {
-        (rhs, lhs)
-    };
-    let pad = long.len() - short.len();
-    out.get_mut(..pad)?.copy_from_slice(long.get(..pad)?);
-    for ((&a, &b), dst) in long
-        .get(pad..)?
-        .iter()
-        .zip(short.iter())
-        .zip(out.get_mut(pad..)?.iter_mut())
-    {
-        *dst = broadcast_axis_len(a, b)?;
-    }
-    Some(())
 }
 
 pub type ShapeN<const N: usize> = AxisValuesN<usize, N>;
@@ -164,18 +172,24 @@ impl<const N: usize> ReorderShape for ShapeN<N> {
     }
 }
 
-impl<const N: usize> BroadcastShape<Self> for ShapeN<N> {
-    type Broadcasted = Self;
+impl<const N: usize> CoBroadcast<Self> for ShapeN<N> {
+    type Output = Self;
 
-    fn broadcast_with(&self, other: &Self) -> Option<Self::Broadcasted> {
+    #[inline]
+    fn co_broadcast(&self, other: &Self) -> Option<Self::Output> {
+        self.co_broadcast_to(other)
+    }
+}
+
+impl<const N: usize> TryFromAxisLens for ShapeN<N> {
+    #[inline]
+    fn try_from_fn<F: FnMut(usize) -> Option<usize>>(ndim: usize, mut f: F) -> Option<Self> {
+        if ndim != N {
+            return None;
+        }
         let mut out = [0; N];
-        for ((&a, &b), dst) in self
-            .as_array()
-            .iter()
-            .zip(other.as_array().iter())
-            .zip(out.iter_mut())
-        {
-            *dst = broadcast_axis_len(a, b)?;
+        for (axis, dst) in out.iter_mut().enumerate() {
+            *dst = f(axis)?;
         }
         Some(Self::new(out))
     }

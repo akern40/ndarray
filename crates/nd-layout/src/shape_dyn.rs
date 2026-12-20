@@ -1,10 +1,8 @@
-use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::shape::broadcast_slices;
 use crate::{
-    AxisValuesDyn, BroadcastShape, InsertShapeAxis, Ranked, RemoveShapeAxis, ReorderShape,
-    ResizeAxis, Shape, ShapeN,
+    AxisValuesDyn, CoBroadcast, CoBroadcastTo, InsertShapeAxis, Ranked, RemoveShapeAxis,
+    ReorderShape, ResizeAxis, Shape, ShapeN, TryFromAxisLens,
 };
 
 pub type ShapeDyn = AxisValuesDyn<usize>;
@@ -90,35 +88,40 @@ impl InsertShapeAxis for ShapeDyn {
     }
 }
 
-impl BroadcastShape<Self> for ShapeDyn {
-    type Broadcasted = Self;
+impl CoBroadcast<Self> for ShapeDyn {
+    type Output = Self;
 
-    fn broadcast_with(&self, other: &Self) -> Option<Self::Broadcasted> {
-        let out_ndim = self.ndim().max(other.ndim());
-        let mut out = vec![0; out_ndim];
-        broadcast_slices(self.as_slice(), other.as_slice(), &mut out)?;
-        Some(Self::from(out))
+    #[inline]
+    fn co_broadcast(&self, other: &Self) -> Option<Self::Output> {
+        self.co_broadcast_to(other)
     }
 }
 
-impl<const N: usize> BroadcastShape<ShapeDyn> for ShapeN<N> {
-    type Broadcasted = ShapeDyn;
+impl<const N: usize> CoBroadcast<ShapeDyn> for ShapeN<N> {
+    type Output = ShapeDyn;
 
-    fn broadcast_with(&self, other: &ShapeDyn) -> Option<Self::Broadcasted> {
-        let out_ndim = N.max(other.ndim());
-        let mut out = vec![0; out_ndim];
-        broadcast_slices(self.as_array(), other.as_slice(), &mut out)?;
-        Some(ShapeDyn::from(out))
+    #[inline]
+    fn co_broadcast(&self, other: &ShapeDyn) -> Option<Self::Output> {
+        self.co_broadcast_to(other)
     }
 }
 
-impl<const M: usize> BroadcastShape<ShapeN<M>> for ShapeDyn {
-    type Broadcasted = Self;
+impl<const M: usize> CoBroadcast<ShapeN<M>> for ShapeDyn {
+    type Output = Self;
 
-    fn broadcast_with(&self, other: &ShapeN<M>) -> Option<Self::Broadcasted> {
-        let out_ndim = self.ndim().max(M);
-        let mut out = vec![0; out_ndim];
-        broadcast_slices(self.as_slice(), other.as_array(), &mut out)?;
+    #[inline]
+    fn co_broadcast(&self, other: &ShapeN<M>) -> Option<Self::Output> {
+        self.co_broadcast_to(other)
+    }
+}
+
+impl TryFromAxisLens for ShapeDyn {
+    #[inline]
+    fn try_from_fn<F: FnMut(usize) -> Option<usize>>(ndim: usize, mut f: F) -> Option<Self> {
+        let mut out = Vec::with_capacity(ndim);
+        for axis in 0..ndim {
+            out.push(f(axis)?);
+        }
         Some(Self::from(out))
     }
 }

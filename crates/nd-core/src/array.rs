@@ -6,7 +6,8 @@ use core::ops::{Deref, DerefMut};
 use core::ptr;
 
 use nd_layout::{
-    ExactChunks, IndexSpace, Indices, IterInOrder, Layout, Order, Ranked, Shape, Windows,
+    Broadcast, CoBroadcast, CoBroadcastTo, ExactChunks, IndexSpace, Indices, IterInOrder, Layout,
+    Order, Ranked, Shape, TryFromAxisLens, Windows,
 };
 use nd_storage::{Cursor, CursorMut, CursorStorage, CursorStorageMut, PtrCursor, StableStorage};
 
@@ -28,7 +29,7 @@ type ArrayPartsUnsized<C, L> = ArrayParts<C, L, [()]>;
 
 impl<C: Cursor, L: Layout> ArrayPartsSized<C, L> {
     #[inline]
-    const fn new(cursor: C, layout: L) -> Self {
+    const unsafe fn new(cursor: C, layout: L) -> Self {
         Self {
             cursor,
             layout,
@@ -66,7 +67,7 @@ pub struct RawArrayParts<C: Cursor, L: Layout>(ArrayPartsSized<C, L>);
 impl<C: Cursor, L: Layout> RawArrayParts<C, L> {
     #[inline]
     pub const unsafe fn new(cursor: C, layout: L) -> Self {
-        Self(ArrayPartsSized::new(cursor, layout))
+        Self(unsafe { ArrayPartsSized::new(cursor, layout) })
     }
 
     #[inline]
@@ -158,7 +159,7 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
         L: Clone,
     {
         ArrayView {
-            parts: ArrayPartsSized::new(self.0.cursor, self.0.layout.clone()),
+            parts: unsafe { ArrayPartsSized::new(self.0.cursor, self.0.layout.clone()) },
             _marker: PhantomData,
         }
     }
@@ -220,7 +221,7 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
         L: Clone,
     {
         ArrayViewMut {
-            parts: ArrayPartsSized::new(self.0.cursor, self.0.layout.clone()),
+            parts: unsafe { ArrayPartsSized::new(self.0.cursor, self.0.layout.clone()) },
             _marker: PhantomData,
         }
     }
@@ -429,6 +430,17 @@ impl<C: Cursor + fmt::Debug, L: Layout + fmt::Debug> fmt::Debug for ArrayView<'_
 }
 
 impl<'a, C: Cursor, L: Layout> ArrayView<'a, C, L> {
+    #[inline]
+    pub fn broadcast_to<T: Shape>(self, target: T) -> Option<ArrayView<'a, C, L::Broadcasted>>
+    where
+        L: Broadcast<T>,
+    {
+        validate_nonzero_axis_product(&target)?;
+        let (cursor, layout) = self.into_parts();
+        let layout = layout.broadcast_to(target)?;
+        Some(unsafe { ArrayView::from_raw_parts(cursor, layout) })
+    }
+
     pub fn try_new<S>(storage: &'a S, layout: L, zero_position: usize) -> Option<Self>
     where
         S: CursorStorage<Cursor = C>,
@@ -436,7 +448,7 @@ impl<'a, C: Cursor, L: Layout> ArrayView<'a, C, L> {
         validate_cursor_storage_layout(storage, &layout, zero_position)?;
         let cursor = unsafe { storage.cursor_at(zero_position) };
         Some(Self {
-            parts: ArrayPartsSized::new(cursor, layout),
+            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
             _marker: PhantomData,
         })
     }
@@ -444,7 +456,7 @@ impl<'a, C: Cursor, L: Layout> ArrayView<'a, C, L> {
     #[inline]
     pub const unsafe fn from_raw_parts(cursor: C, layout: L) -> Self {
         Self {
-            parts: ArrayPartsSized::new(cursor, layout),
+            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
             _marker: PhantomData,
         }
     }
@@ -460,7 +472,7 @@ impl<'a, T, L: Layout> ArrayView<'a, PtrCursor<T>, L> {
         validate_cursor_storage_layout(&slice, &layout, zero_position)?;
         let cursor = unsafe { slice.cursor_at(zero_position) };
         Some(Self {
-            parts: ArrayPartsSized::new(cursor, layout),
+            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
             _marker: PhantomData,
         })
     }
@@ -495,6 +507,114 @@ impl<C: Cursor, L: Layout> IndexSpace for ArrayView<'_, C, L> {
         self.parts.layout.contains(index)
     }
 }
+
+pub trait CoBroadcastViews {
+    type Output;
+
+    fn co_broadcast(self) -> Option<Self::Output>;
+}
+
+pub trait CoBroadcastViewsTo<T: TryFromAxisLens> {
+    type Output;
+
+    fn co_broadcast_to(self) -> Option<Self::Output>;
+}
+
+macro_rules! impl_co_broadcast_views {
+    (($z:lifetime, $cz:ident, $lz:ident, $last:ident, $before_last:ty, $target:ident);
+        ($a:lifetime, $ca:ident, $la:ident, $first:ident)
+        $(, ($b:lifetime, $cb:ident, $lb:ident, $view:ident, $prev:ty, $next:ident))*
+    ) => {
+        impl<$a, $($b,)* $z, $ca, $($cb,)* $cz, $la, $($lb, $next,)* $lz, $target>
+            CoBroadcastViews
+            for (ArrayView<$a, $ca, $la>, $(ArrayView<$b, $cb, $lb>,)* ArrayView<$z, $cz, $lz>)
+        where
+            $ca: Cursor,
+            $la: Broadcast<$target>,
+            $(
+                $cb: Cursor,
+                $lb: Broadcast<$target>,
+                $prev: CoBroadcast<$lb::Shape, Output = $next>,
+                $next: Shape,
+            )*
+            $cz: Cursor,
+            $lz: Broadcast<$target>,
+            $before_last: CoBroadcast<$lz::Shape, Output = $target>,
+            $target: Shape + Clone,
+        {
+            type Output = (
+                ArrayView<$a, $ca, $la::Broadcasted>,
+                $(ArrayView<$b, $cb, $lb::Broadcasted>,)*
+                ArrayView<$z, $cz, $lz::Broadcasted>,
+            );
+
+            fn co_broadcast(self) -> Option<Self::Output> {
+                let ($first, $($view,)* $last) = self;
+                let target = $first.shape();
+                $(let target = target.co_broadcast($view.shape())?;)*
+                let target = target.co_broadcast($last.shape())?;
+                Some((
+                    $first.broadcast_to(target.clone())?,
+                    $($view.broadcast_to(target.clone())?,)*
+                    $last.broadcast_to(target)?,
+                ))
+            }
+        }
+
+        impl<$a, $($b,)* $z, $ca, $($cb,)* $cz, $la, $($lb,)* $lz, T>
+            CoBroadcastViewsTo<T>
+            for (ArrayView<$a, $ca, $la>, $(ArrayView<$b, $cb, $lb>,)* ArrayView<$z, $cz, $lz>)
+        where
+            T: TryFromAxisLens + Clone,
+            $ca: Cursor,
+            $la: Broadcast<T>,
+            $($cb: Cursor, $lb: Broadcast<T>,)*
+            $cz: Cursor,
+            $lz: Broadcast<T>,
+        {
+            type Output = (
+                ArrayView<$a, $ca, $la::Broadcasted>,
+                $(ArrayView<$b, $cb, $lb::Broadcasted>,)*
+                ArrayView<$z, $cz, $lz::Broadcasted>,
+            );
+
+            fn co_broadcast_to(self) -> Option<Self::Output> {
+                let ($first, $($view,)* $last) = self;
+                let target = $first.shape();
+                $(let target = target.co_broadcast_to::<T>($view.shape())?;)*
+                let target = target.co_broadcast_to::<T>($last.shape())?;
+                Some((
+                    $first.broadcast_to(target.clone())?,
+                    $($view.broadcast_to(target.clone())?,)*
+                    $last.broadcast_to(target)?,
+                ))
+            }
+        }
+    };
+}
+
+macro_rules! impl_co_broadcast_arities {
+    ([$($views:tt),+] ($b:lifetime, $cb:ident, $lb:ident, $view:ident, $prev:ty, $next:ident) $($rest:tt)*) => {
+        impl_co_broadcast_views!(($b, $cb, $lb, $view, $prev, $next); $($views),+);
+        impl_co_broadcast_arities!([$($views),+, ($b, $cb, $lb, $view, $prev, $next)] $($rest)*);
+    };
+    ([$($views:tt),+]) => {};
+}
+
+impl_co_broadcast_arities!(
+    [('a, C0, L0, a)]
+    ('b, C1, L1, b, L0::Shape, S1)
+    ('c, C2, L2, c, S1, S2)
+    ('d, C3, L3, d, S2, S3)
+    ('e, C4, L4, e, S3, S4)
+    ('f, C5, L5, f, S4, S5)
+    ('g, C6, L6, g, S5, S6)
+    ('h, C7, L7, h, S6, S7)
+    ('i, C8, L8, i, S7, S8)
+    ('j, C9, L9, j, S8, S9)
+    ('k, C10, L10, k, S9, S10)
+    ('l, C11, L11, l, S10, S11)
+);
 
 pub struct ArrayViewMut<'a, C: CursorMut, L: Layout> {
     parts: ArrayPartsSized<C, L>,
@@ -535,7 +655,7 @@ impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
         validate_cursor_storage_layout(storage, &layout, zero_position)?;
         let cursor = unsafe { storage.cursor_at_mut(zero_position) };
         Some(Self {
-            parts: ArrayPartsSized::new(cursor, layout),
+            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
             _marker: PhantomData,
         })
     }
@@ -543,7 +663,7 @@ impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
     #[inline]
     pub const unsafe fn from_raw_parts(cursor: C, layout: L) -> Self {
         Self {
-            parts: ArrayPartsSized::new(cursor, layout),
+            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
             _marker: PhantomData,
         }
     }
@@ -562,7 +682,7 @@ impl<'a, T, L: Layout> ArrayViewMut<'a, PtrCursor<T>, L> {
         validate_cursor_storage_layout(&slice, &layout, zero_position)?;
         let cursor = unsafe { slice.cursor_at_mut(zero_position) };
         Some(Self {
-            parts: ArrayPartsSized::new(cursor, layout),
+            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
             _marker: PhantomData,
         })
     }
@@ -647,7 +767,7 @@ impl<O: StableStorage, L: Layout> Array<O, L> {
         validate_cursor_storage_layout(&owner, &layout, zero_position)?;
         let cursor = unsafe { owner.cursor_at(zero_position) };
         Some(Self {
-            parts: ArrayPartsSized::new(cursor, layout),
+            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
             owner,
         })
     }

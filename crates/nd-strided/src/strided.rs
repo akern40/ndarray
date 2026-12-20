@@ -2387,10 +2387,10 @@ impl MergeAxes for StridedLayoutDyn {
     }
 }
 
-impl<const N: usize, const M: usize> Broadcast<ShapeN<M>> for StridedLayoutN<N> {
+unsafe impl<const N: usize, const M: usize> Broadcast<ShapeN<M>> for StridedLayoutN<N> {
     type Broadcasted = StridedLayoutN<M>;
 
-    fn broadcast(self, target: ShapeN<M>) -> Option<Self::Broadcasted> {
+    fn broadcast_to(self, target: ShapeN<M>) -> Option<Self::Broadcasted> {
         let mut strides = [0; M];
         let dst_has_zero = fill_broadcast_strides(
             self.shape.as_array(),
@@ -2413,10 +2413,10 @@ impl<const N: usize, const M: usize> Broadcast<ShapeN<M>> for StridedLayoutN<N> 
 }
 
 #[cfg(feature = "alloc")]
-impl<const N: usize> Broadcast<ShapeDyn> for StridedLayoutN<N> {
+unsafe impl<const N: usize> Broadcast<ShapeDyn> for StridedLayoutN<N> {
     type Broadcasted = StridedLayoutDyn;
 
-    fn broadcast(self, target: ShapeDyn) -> Option<Self::Broadcasted> {
+    fn broadcast_to(self, target: ShapeDyn) -> Option<Self::Broadcasted> {
         let mut strides = vec![0; target.ndim()];
         let dst_has_zero = fill_broadcast_strides(
             self.shape.as_array(),
@@ -2439,10 +2439,10 @@ impl<const N: usize> Broadcast<ShapeDyn> for StridedLayoutN<N> {
 }
 
 #[cfg(feature = "alloc")]
-impl<const M: usize> Broadcast<ShapeN<M>> for StridedLayoutDyn {
+unsafe impl<const M: usize> Broadcast<ShapeN<M>> for StridedLayoutDyn {
     type Broadcasted = StridedLayoutN<M>;
 
-    fn broadcast(self, target: ShapeN<M>) -> Option<Self::Broadcasted> {
+    fn broadcast_to(self, target: ShapeN<M>) -> Option<Self::Broadcasted> {
         let mut strides = [0; M];
         let dst_has_zero = fill_broadcast_strides(
             self.shape.as_slice(),
@@ -2465,10 +2465,10 @@ impl<const M: usize> Broadcast<ShapeN<M>> for StridedLayoutDyn {
 }
 
 #[cfg(feature = "alloc")]
-impl Broadcast<ShapeDyn> for StridedLayoutDyn {
+unsafe impl Broadcast<ShapeDyn> for StridedLayoutDyn {
     type Broadcasted = Self;
 
-    fn broadcast(self, target: ShapeDyn) -> Option<Self::Broadcasted> {
+    fn broadcast_to(self, target: ShapeDyn) -> Option<Self::Broadcasted> {
         let mut strides = vec![0; target.ndim()];
         let dst_has_zero = fill_broadcast_strides(
             self.shape.as_slice(),
