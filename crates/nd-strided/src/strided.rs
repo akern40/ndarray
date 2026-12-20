@@ -1354,18 +1354,6 @@ unsafe impl Layout for StridedLayoutDyn {
             return f(init, 0, len, 1);
         }
         if let Some(plan) = self.unordered_plan() {
-            if let Some((repeated, other)) = plan.axes().split_last()
-                && repeated.stride() == 0
-                && !other.is_empty()
-                && let Some(plan) = AffinePlan::try_from_axes(plan.base_offset(), other)
-            {
-                return plan.fold_runs(init, |acc, start, len, stride| {
-                    (0..len).fold(acc, |acc, index| {
-                        let offset = start.wrapping_add(index.cast_signed().wrapping_mul(stride));
-                        f(acc, offset, repeated.len(), 0)
-                    })
-                });
-            }
             return plan.fold_runs(init, &mut f);
         }
         self.offsets(Order::RowMajor)
