@@ -1,8 +1,8 @@
 use alloc::vec::Vec;
 
 use crate::{
-    AxisValuesDyn, CoBroadcast, CoBroadcastTo, InsertShapeAxis, Ranked, RemoveShapeAxis,
-    ReorderShape, ResizeAxis, Shape, ShapeN, TryFromAxisLens,
+    AxisValuesDyn, InsertShapeAxis, Ranked, RemoveShapeAxis, ReorderShape, ResizeAxis, Shape,
+    ShapeN,
 };
 
 pub type ShapeDyn = AxisValuesDyn<usize>;
@@ -85,43 +85,5 @@ impl InsertShapeAxis for ShapeDyn {
         values.push(len);
         values.extend_from_slice(src.get(axis..)?);
         Some(Self::from(values))
-    }
-}
-
-impl CoBroadcast<Self> for ShapeDyn {
-    type Output = Self;
-
-    #[inline]
-    fn co_broadcast(&self, other: &Self) -> Option<Self::Output> {
-        self.co_broadcast_to(other)
-    }
-}
-
-impl<const N: usize> CoBroadcast<ShapeDyn> for ShapeN<N> {
-    type Output = ShapeDyn;
-
-    #[inline]
-    fn co_broadcast(&self, other: &ShapeDyn) -> Option<Self::Output> {
-        self.co_broadcast_to(other)
-    }
-}
-
-impl<const M: usize> CoBroadcast<ShapeN<M>> for ShapeDyn {
-    type Output = Self;
-
-    #[inline]
-    fn co_broadcast(&self, other: &ShapeN<M>) -> Option<Self::Output> {
-        self.co_broadcast_to(other)
-    }
-}
-
-impl TryFromAxisLens for ShapeDyn {
-    #[inline]
-    fn try_from_fn<F: FnMut(usize) -> Option<usize>>(ndim: usize, mut f: F) -> Option<Self> {
-        let mut out = Vec::with_capacity(ndim);
-        for axis in 0..ndim {
-            out.push(f(axis)?);
-        }
-        Some(Self::from(out))
     }
 }

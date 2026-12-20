@@ -1,14 +1,21 @@
 #[cfg(feature = "alloc")]
 use crate::ShapeDyn;
-use crate::{AxisValuesN, Rank, Ranked};
+use crate::{AxisValuesN, Ranked};
 
+/// Trait for array shapes: the length of each axis of an array.
 pub trait Shape: Ranked + Eq {
+    /// The iterator type for the shape.
     type Iter<'a>: Iterator<Item = usize>
     where
         Self: 'a;
 
+    /// Axis length; returns `None` if `axis` is out of bounds.
     fn axis_len(&self, axis: usize) -> Option<usize>;
 
+    /// Number of elements in the shape, i.e., the product of axis lengths.
+    ///
+    /// If the number of elements in the shape is greater than [`usize::MAX`],
+    /// returns `None`.
     fn size(&self) -> Option<usize> {
         let mut product = Some(1_usize);
         for len in self.iter_lens() {
@@ -22,81 +29,55 @@ pub trait Shape: Ranked + Eq {
         product
     }
 
+    /// Iterator over the length of each axis.
     fn iter_lens(&self) -> Self::Iter<'_>;
 }
 
+/// Trait for resizing the length of an axis (e.g., for concatenation).
 pub trait ResizeAxis: Shape {
+    /// The type of the shape with the resized axis.
     type Resized: Shape<NDim = Self::NDim>;
 
+    /// Resize a single axis to a new length.
+    ///
+    /// Returns `None` if `axis` is out of bounds.
     fn resize_axis(self, axis: usize, len: usize) -> Option<Self::Resized>;
 }
 
+/// Trait for reordering the axes of a shape.
 pub trait ReorderShape: Shape {
+    /// The type of the shape with the reordered axes.
     type Reordered: Shape<NDim = Self::NDim>;
 
+    /// Reverse a shape's axes.
     fn reverse_axes(self) -> Self::Reordered;
 
+    /// Swap two axes; returns `None` if either provided axis is out of bounds.
     fn swap_axes(self, first: usize, second: usize) -> Option<Self::Reordered>;
 
+    /// Permute two axes; returns `None` if the order is an invalid permutation.
     fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered>;
 }
 
+/// Trait for removing an axis from a shape.
 pub trait RemoveShapeAxis: Shape {
+    /// The type of the shape with the axis removed.
     type Removed: Shape;
 
+    /// Remove an axis from a shape; returns `None` if `axis` is out of bounds.
     fn remove_axis(self, axis: usize) -> Option<Self::Removed>;
 }
 
+/// Trait for inserting an axis from a shape.
 pub trait InsertShapeAxis: Shape {
+    /// The type of the shape with the axis inserted.
     type Inserted: Shape;
 
+    /// Insert a new axis in a shape.
+    ///
+    /// The new axis is inserted right before `axis`, i.e., `axis = 0` will
+    /// prepend a new axis. Returns `None` if `axis` is out of bounds.
     fn insert_axis(self, axis: usize, len: usize) -> Option<Self::Inserted>;
-}
-
-pub trait CoBroadcast<Rhs: Shape>: Shape {
-    type Output: Shape;
-
-    fn co_broadcast(&self, other: &Rhs) -> Option<Self::Output>;
-}
-
-pub trait CoBroadcastTo<Rhs: Shape>: Shape {
-    fn co_broadcast_to<T: TryFromAxisLens>(&self, other: &Rhs) -> Option<T>;
-}
-
-pub trait TryFromAxisLens: Shape + Sized {
-    fn try_from_fn<F: FnMut(usize) -> Option<usize>>(ndim: usize, f: F) -> Option<Self>;
-}
-
-impl<Lhs: Shape, Rhs: Shape> CoBroadcastTo<Rhs> for Lhs {
-    #[inline]
-    fn co_broadcast_to<T: TryFromAxisLens>(&self, other: &Rhs) -> Option<T> {
-        let lhs_rank = self.ndim();
-        let rhs_rank = other.ndim();
-        let rank = T::NDim::N.unwrap_or(lhs_rank.max(rhs_rank));
-        let lhs_pad = rank.checked_sub(lhs_rank)?;
-        let rhs_pad = rank.checked_sub(rhs_rank)?;
-        T::try_from_fn(rank, |axis| {
-            let a = match axis.checked_sub(lhs_pad) {
-                Some(axis) => self.axis_len(axis)?,
-                None => 1,
-            };
-            let b = match axis.checked_sub(rhs_pad) {
-                Some(axis) => other.axis_len(axis)?,
-                None => 1,
-            };
-            broadcast_axis_len(a, b)
-        })
-    }
-}
-
-const fn broadcast_axis_len(a: usize, b: usize) -> Option<usize> {
-    if a == 1 {
-        Some(b)
-    } else if b == 1 || a == b {
-        Some(a)
-    } else {
-        None
-    }
 }
 
 pub type ShapeN<const N: usize> = AxisValuesN<usize, N>;
@@ -169,29 +150,6 @@ impl<const N: usize> ReorderShape for ShapeN<N> {
 
     fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered> {
         AxisValuesN::permute_values(self, order)
-    }
-}
-
-impl<const N: usize> CoBroadcast<Self> for ShapeN<N> {
-    type Output = Self;
-
-    #[inline]
-    fn co_broadcast(&self, other: &Self) -> Option<Self::Output> {
-        self.co_broadcast_to(other)
-    }
-}
-
-impl<const N: usize> TryFromAxisLens for ShapeN<N> {
-    #[inline]
-    fn try_from_fn<F: FnMut(usize) -> Option<usize>>(ndim: usize, mut f: F) -> Option<Self> {
-        if ndim != N {
-            return None;
-        }
-        let mut out = [0; N];
-        for (axis, dst) in out.iter_mut().enumerate() {
-            *dst = f(axis)?;
-        }
-        Some(Self::new(out))
     }
 }
 
