@@ -436,10 +436,8 @@ impl<'a, C: Cursor, L: Layout> ArrayView<'a, C, L> {
     {
         validate_nonzero_axis_product(&target)?;
         let (cursor, layout) = self.into_parts();
-        Some(ArrayView {
-            parts: ArrayPartsSized::new(cursor, layout.broadcast_to(target)?),
-            _marker: PhantomData,
-        })
+        let layout = layout.broadcast_to(target)?;
+        Some(unsafe { ArrayView::from_raw_parts(cursor, layout) })
     }
 
     pub fn try_new<S>(storage: &'a S, layout: L, zero_position: usize) -> Option<Self>

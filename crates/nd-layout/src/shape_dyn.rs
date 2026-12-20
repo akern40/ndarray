@@ -1,4 +1,3 @@
-use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::{
@@ -118,12 +117,14 @@ impl<const M: usize> CoBroadcast<ShapeN<M>> for ShapeDyn {
 
 impl CoBroadcastTarget for ShapeDyn {
     #[inline]
-    fn try_from_axis_lens<F>(min_rank: usize, fill: F) -> Option<Self>
+    fn try_from_fn<F>(ndim: usize, mut f: F) -> Option<Self>
     where
-        F: FnOnce(&mut [usize]) -> Option<()>,
+        F: FnMut(usize) -> Option<usize>,
     {
-        let mut out = vec![1; min_rank];
-        fill(&mut out)?;
+        let mut out = Vec::with_capacity(ndim);
+        for axis in 0..ndim {
+            out.push(f(axis)?);
+        }
         Some(Self::from(out))
     }
 }

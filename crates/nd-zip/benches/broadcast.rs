@@ -5,10 +5,26 @@ use nd_layout::{Broadcast, CoBroadcast, CoBroadcastTo, ShapeDyn, ShapeN};
 use nd_strided::StridedLayoutN;
 use ndarray::{ArrayViewD, IxDyn};
 
-use super::bench_with;
-
-#[path = "traversal.rs"]
+#[path = "broadcast/traversal.rs"]
 mod traversal;
+
+fn main() {
+    divan::main();
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "centralized helper that black-boxes benchmark inputs"
+)]
+fn bench_with<I, O, G, B>(bencher: Bencher<'_, '_>, gen_input: G, mut body: B)
+where
+    G: FnMut() -> I,
+    B: FnMut(I) -> O,
+{
+    bencher
+        .with_inputs(gen_input)
+        .bench_local_values(|input| body(divan::black_box(input)));
+}
 
 macro_rules! bench_ranks {
     ($name:ident, $body:ident) => {

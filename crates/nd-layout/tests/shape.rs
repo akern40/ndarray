@@ -1,8 +1,29 @@
 use hegel::{TestCase, generators as gs};
 use nd_layout::{
-    CoBroadcast, CoBroadcastTo, ConstRank, InsertShapeAxis, Ranked, RemoveShapeAxis, ReorderShape,
-    ResizeAxis, SelectAxis, Shape, ShapeN,
+    CoBroadcast, CoBroadcastTarget, CoBroadcastTo, ConstRank, InsertShapeAxis, Ranked,
+    RemoveShapeAxis, ReorderShape, ResizeAxis, SelectAxis, Shape, ShapeN,
 };
+
+#[test]
+fn broadcast_target_constructor_pads_and_checks_rank_before_calling() {
+    assert_eq!(
+        ShapeN::<4>::try_from_fn(2, |axis| Some(axis + 2)),
+        Some(ShapeN::new([1, 1, 2, 3]))
+    );
+    assert_eq!(ShapeN::<2>::try_from_fn(3, |_| unreachable!()), None);
+    assert_eq!(
+        ShapeN::<2>::try_from_fn(0, |_| unreachable!()),
+        Some(ShapeN::new([1, 1]))
+    );
+    assert_eq!(
+        ShapeN::<4>::try_from_fn(3, |axis| match axis {
+            0 => Some(2),
+            1 => None,
+            _ => unreachable!(),
+        }),
+        None
+    );
+}
 
 #[hegel::test]
 fn axis_len_matches_backing_array(tc: TestCase) {

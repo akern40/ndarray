@@ -2,9 +2,28 @@
 
 use hegel::{TestCase, generators as gs};
 use nd_layout::{
-    CoBroadcast, CoBroadcastTo, DynRank, InsertShapeAxis, Rank, Ranked, RemoveShapeAxis,
-    ReorderShape, ResizeAxis, SelectAxis, Shape, ShapeDyn, ShapeN,
+    CoBroadcast, CoBroadcastTarget, CoBroadcastTo, DynRank, InsertShapeAxis, Rank, Ranked,
+    RemoveShapeAxis, ReorderShape, ResizeAxis, SelectAxis, Shape, ShapeDyn, ShapeN,
 };
+
+#[test]
+fn dynamic_broadcast_target_constructor_uses_exact_rank() {
+    assert_eq!(
+        ShapeDyn::try_from_fn(2, |axis| Some(axis + 2)),
+        Some(ShapeDyn::new(&[2, 3]))
+    );
+    assert_eq!(
+        ShapeDyn::try_from_fn(0, |_| unreachable!()),
+        Some(ShapeDyn::new(&[]))
+    );
+    assert_eq!(
+        ShapeDyn::try_from_fn(2, |axis| {
+            assert_eq!(axis, 0);
+            None
+        }),
+        None
+    );
+}
 
 #[test]
 fn dyn_shape_has_dynamic_rank() {

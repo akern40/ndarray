@@ -20,7 +20,7 @@ enum Pattern {
 
 #[derive(Clone, Copy, Debug)]
 enum Consumer {
-    Sum,
+    Fold,
     Zip,
     MapCollect,
 }
@@ -32,7 +32,7 @@ const PATTERNS: [Pattern; 5] = [
     Pattern::Rank0,
     Pattern::Leading,
 ];
-const CONSUMERS: [Consumer; 3] = [Consumer::Sum, Consumer::Zip, Consumer::MapCollect];
+const CONSUMERS: [Consumer; 3] = [Consumer::Fold, Consumer::Zip, Consumer::MapCollect];
 const SIZES: [usize; 3] = [4, 128, 2048];
 
 fn cases() -> impl Iterator<Item = (Pattern, Consumer, usize)> {
@@ -107,26 +107,36 @@ impl Inputs {
 
 #[derive(Debug, PartialEq)]
 enum Output {
-    Sum(u64),
+    Fold(u64),
     Values(Vec<u64>),
     Ndarray(ndarray::ArrayD<u64>),
 }
 
+#[inline]
+fn mix(x: u64) -> u64 {
+    (x ^ x.rotate_left(13)).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1
+}
+
+#[inline]
+fn fold_item(acc: u64, x: u64) -> u64 {
+    divan::black_box(acc).wrapping_mul(mix(x))
+}
+
 fn raw_operation(input: &Inputs, consumer: Consumer) -> Output {
     match consumer {
-        Consumer::Sum => {
-            let mut acc = 0;
-            input.visit(|x, _| acc += x);
-            Output::Sum(acc)
+        Consumer::Fold => {
+            let mut acc = 1;
+            input.visit(|x, _| acc = fold_item(acc, x));
+            Output::Fold(acc)
         }
         Consumer::Zip => {
-            let mut acc = 0;
-            input.visit(|x, y| acc += x * y);
-            Output::Sum(acc)
+            let mut acc = 1;
+            input.visit(|x, y| acc = fold_item(acc, x * y));
+            Output::Fold(acc)
         }
         Consumer::MapCollect => {
             let mut out = Vec::with_capacity(input.rhs.len());
-            input.visit(|x, _| out.push(x * 3));
+            input.visit(|x, _| out.push(mix(x)));
             Output::Values(out)
         }
     }
@@ -206,30 +216,32 @@ where
     for<'a> View<'a, L>: IntoNdIter<Item = &'a u64>,
 {
     match (consumer, outer) {
-        (Consumer::Sum, None) => Output::Sum(x.into_iter_unord().fold(0, |acc, &x| acc + x)),
-        (Consumer::Sum, Some(y)) => Output::Sum(
+        (Consumer::Fold, None) => {
+            Output::Fold(x.into_iter_unord().fold(1, |acc, &x| fold_item(acc, x)))
+        }
+        (Consumer::Fold, Some(y)) => Output::Fold(
             Zip::from(x)
                 .and(y)
                 .iter_unord()
-                .fold(0, |acc, &x, &y| acc + x + y),
+                .fold(1, |acc, &x, &y| fold_item(acc, x + y)),
         ),
-        (Consumer::Zip, None) => Output::Sum(
+        (Consumer::Zip, None) => Output::Fold(
             Zip::from(x)
                 .and(rhs)
                 .iter_unord()
-                .fold(0, |acc, &x, &b| acc + x * b),
+                .fold(1, |acc, &x, &b| fold_item(acc, x * b)),
         ),
-        (Consumer::Zip, Some(y)) => Output::Sum(
+        (Consumer::Zip, Some(y)) => Output::Fold(
             Zip::from(x)
                 .and(y)
                 .and(rhs)
                 .iter_unord()
-                .fold(0, |acc, &x, &y, &b| acc + (x + y) * b),
+                .fold(1, |acc, &x, &y, &b| fold_item(acc, (x + y) * b)),
         ),
         (Consumer::MapCollect, None) => {
             let out = Vec::with_capacity(x.layout().shape().size().unwrap_or(0));
             let out = x.into_iter_ord(Order::RowMajor).fold(out, |mut out, &x| {
-                out.push(x * 3);
+                out.push(mix(x));
                 out
             });
             Output::Values(out)
@@ -239,7 +251,7 @@ where
             Zip::from(x)
                 .and(y)
                 .iter_ord(Order::RowMajor)
-                .for_each(|&x, &y| out.push((x + y) * 3));
+                .for_each(|&x, &y| out.push(mix(x + y)));
             Output::Values(out)
         }
     }
@@ -256,30 +268,30 @@ fn upstream_operation(
     consumer: Consumer,
 ) -> Output {
     match (consumer, outer) {
-        (Consumer::Sum, None) => Output::Sum(x.iter().sum()),
-        (Consumer::Sum, Some(y)) => Output::Sum(
+        (Consumer::Fold, None) => Output::Fold(x.iter().fold(1, |acc, &x| fold_item(acc, x))),
+        (Consumer::Fold, Some(y)) => Output::Fold(
             ndarray::Zip::from(x)
                 .and(y)
-                .fold(0, |acc, &x, &y| acc + x + y),
+                .fold(1, |acc, &x, &y| fold_item(acc, x + y)),
         ),
-        (Consumer::Zip, None) => Output::Sum(
+        (Consumer::Zip, None) => Output::Fold(
             ndarray::Zip::from(x)
                 .and(rhs)
-                .fold(0, |acc, &x, &b| acc + x * b),
+                .fold(1, |acc, &x, &b| fold_item(acc, x * b)),
         ),
-        (Consumer::Zip, Some(y)) => Output::Sum(
+        (Consumer::Zip, Some(y)) => Output::Fold(
             ndarray::Zip::from(x)
                 .and(y)
                 .and(rhs)
-                .fold(0, |acc, &x, &y, &b| acc + (x + y) * b),
+                .fold(1, |acc, &x, &y, &b| fold_item(acc, (x + y) * b)),
         ),
         (Consumer::MapCollect, None) => {
-            Output::Ndarray(ndarray::Zip::from(x).map_collect(|&x| x * 3))
+            Output::Ndarray(ndarray::Zip::from(x).map_collect(|&x| mix(x)))
         }
         (Consumer::MapCollect, Some(y)) => Output::Ndarray(
             ndarray::Zip::from(x)
                 .and(y)
-                .map_collect(|&x, &y| (x + y) * 3),
+                .map_collect(|&x, &y| mix(x + y)),
         ),
     }
 }
