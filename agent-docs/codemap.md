@@ -19,7 +19,7 @@ nd-layout
 │   ├── Shape                        trait: per-axis lengths (iter_lens, axis_len, size...)
 │   ├── ShapeN<N>  (= AxisValuesN<usize, N>)     fixed-rank shape
 │   ├── ShapeDyn   (= AxisValuesDyn<usize>)      dynamic-rank shape
-│   └── shape algebra traits: ResizeAxis, ReorderShape, RemoveShapeAxis, InsertShapeAxis, BroadcastShape
+│   └── shape algebra traits: ResizeAxis, ReorderShape, RemoveShapeAxis, InsertShapeAxis, CoBroadcast, CoBroadcastTo
 │
 ├── IndexSpace                       trait: shape() + contains(index); the read-only geometric interface
 │   └── implemented by shapes themselves, layouts, and array types downstream
@@ -43,7 +43,7 @@ nd-layout
 │
 ├── axis algebra traits              (layout → layout transformations with translations)
 │   ├── ReorderAxes, InvertAxis, SliceAxis, SplitAt, StepAxis, SplitAxis,
-│   │   IndexAxis, InsertAxis, MergeAxes, Broadcast, Reshape, SelectAxis
+│   │   IndexAxis, InsertAxis, MergeAxes, Broadcast (broadcast_to), Reshape, SelectAxis
 │   └── AxisSelection<T>             fluent single-axis chaining (.slice/.invert/.split/.index/.merge...)
 │
 ├── Indices<Sh>                      coordinate space: shape + origin + end (position-valued, no memory)

@@ -1354,6 +1354,18 @@ unsafe impl Layout for StridedLayoutDyn {
             return f(init, 0, len, 1);
         }
         if let Some(plan) = self.unordered_plan() {
+            if let Some((repeated, other)) = plan.axes().split_last()
+                && repeated.stride() == 0
+                && !other.is_empty()
+                && let Some(plan) = AffinePlan::try_from_axes(plan.base_offset(), other)
+            {
+                return plan.fold_runs(init, |acc, start, len, stride| {
+                    (0..len).fold(acc, |acc, index| {
+                        let offset = start.wrapping_add(index.cast_signed().wrapping_mul(stride));
+                        f(acc, offset, repeated.len(), 0)
+                    })
+                });
+            }
             return plan.fold_runs(init, &mut f);
         }
         self.offsets(Order::RowMajor)
@@ -2387,10 +2399,10 @@ impl MergeAxes for StridedLayoutDyn {
     }
 }
 
-impl<const N: usize, const M: usize> Broadcast<ShapeN<M>> for StridedLayoutN<N> {
+unsafe impl<const N: usize, const M: usize> Broadcast<ShapeN<M>> for StridedLayoutN<N> {
     type Broadcasted = StridedLayoutN<M>;
 
-    fn broadcast(self, target: ShapeN<M>) -> Option<Self::Broadcasted> {
+    fn broadcast_to(self, target: ShapeN<M>) -> Option<Self::Broadcasted> {
         let mut strides = [0; M];
         let dst_has_zero = fill_broadcast_strides(
             self.shape.as_array(),
@@ -2413,10 +2425,10 @@ impl<const N: usize, const M: usize> Broadcast<ShapeN<M>> for StridedLayoutN<N> 
 }
 
 #[cfg(feature = "alloc")]
-impl<const N: usize> Broadcast<ShapeDyn> for StridedLayoutN<N> {
+unsafe impl<const N: usize> Broadcast<ShapeDyn> for StridedLayoutN<N> {
     type Broadcasted = StridedLayoutDyn;
 
-    fn broadcast(self, target: ShapeDyn) -> Option<Self::Broadcasted> {
+    fn broadcast_to(self, target: ShapeDyn) -> Option<Self::Broadcasted> {
         let mut strides = vec![0; target.ndim()];
         let dst_has_zero = fill_broadcast_strides(
             self.shape.as_array(),
@@ -2439,10 +2451,10 @@ impl<const N: usize> Broadcast<ShapeDyn> for StridedLayoutN<N> {
 }
 
 #[cfg(feature = "alloc")]
-impl<const M: usize> Broadcast<ShapeN<M>> for StridedLayoutDyn {
+unsafe impl<const M: usize> Broadcast<ShapeN<M>> for StridedLayoutDyn {
     type Broadcasted = StridedLayoutN<M>;
 
-    fn broadcast(self, target: ShapeN<M>) -> Option<Self::Broadcasted> {
+    fn broadcast_to(self, target: ShapeN<M>) -> Option<Self::Broadcasted> {
         let mut strides = [0; M];
         let dst_has_zero = fill_broadcast_strides(
             self.shape.as_slice(),
@@ -2465,10 +2477,10 @@ impl<const M: usize> Broadcast<ShapeN<M>> for StridedLayoutDyn {
 }
 
 #[cfg(feature = "alloc")]
-impl Broadcast<ShapeDyn> for StridedLayoutDyn {
+unsafe impl Broadcast<ShapeDyn> for StridedLayoutDyn {
     type Broadcasted = Self;
 
-    fn broadcast(self, target: ShapeDyn) -> Option<Self::Broadcasted> {
+    fn broadcast_to(self, target: ShapeDyn) -> Option<Self::Broadcasted> {
         let mut strides = vec![0; target.ndim()];
         let dst_has_zero = fill_broadcast_strides(
             self.shape.as_slice(),

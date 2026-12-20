@@ -2,8 +2,8 @@ use divan::Bencher;
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
 use nd_layout::{
-    AffineAxis, AffinePlan, BroadcastShape, InsertShapeAxis, Order, RemoveShapeAxis, ReorderShape,
-    ResizeAxis, ShapeN,
+    AffineAxis, AffinePlan, InsertShapeAxis, Order, RemoveShapeAxis, ReorderShape, ResizeAxis,
+    ShapeN,
 };
 
 const SHAPE_4D: [usize; 4] = [8, 16, 32, 64];
@@ -67,17 +67,6 @@ fn shape_fixed_4d_insert_axis(bencher: Bencher<'_, '_>) {
     );
 }
 
-#[divan::bench]
-fn shape_fixed_4d_broadcast_with(bencher: Bencher<'_, '_>) {
-    let lhs = ShapeN::new([8, 1, 32, 1]);
-    let rhs = ShapeN::new([1, 16, 1, 64]);
-    bench_with(
-        bencher,
-        || (lhs, rhs),
-        |(lhs, rhs)| lhs.broadcast_with(&rhs),
-    );
-}
-
 #[cfg(feature = "alloc")]
 #[divan::bench]
 fn shape_dyn_4d_remove_axis(bencher: Bencher<'_, '_>) {
@@ -97,18 +86,6 @@ fn shape_dyn_4d_insert_axis(bencher: Bencher<'_, '_>) {
         bencher,
         || (shape.clone(), 2_usize, 12_usize),
         |(shape, axis, len)| shape.insert_axis(axis, len),
-    );
-}
-
-#[cfg(feature = "alloc")]
-#[divan::bench]
-fn shape_dyn_2d_4d_broadcast_with(bencher: Bencher<'_, '_>) {
-    let lhs = ShapeDyn::new(&[1, 64]);
-    let rhs = ShapeDyn::new(&[8, 16, 32, 1]);
-    bench_with(
-        bencher,
-        || (&lhs, &rhs),
-        |(lhs, rhs)| lhs.broadcast_with(rhs),
     );
 }
 

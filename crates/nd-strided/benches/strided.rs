@@ -2,8 +2,8 @@ use divan::Bencher;
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
 use nd_layout::{
-    AffineTraversal, Broadcast, IndexAxis, InsertAxis, InvertAxis, Layout, MergeAxes, Order,
-    ReorderAxes, Reshape, ShapeN, SliceAxis, SplitAt, StepAxis,
+    AffineTraversal, IndexAxis, InsertAxis, InvertAxis, Layout, MergeAxes, Order, ReorderAxes,
+    Reshape, ShapeN, SliceAxis, SplitAt, StepAxis,
 };
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
 #[cfg(feature = "alloc")]
@@ -317,19 +317,6 @@ fn fixed_4d_merge_axes(bencher: Bencher<'_, '_>) {
 }
 
 #[divan::bench]
-fn fixed_2d_to_4d_broadcast(bencher: Bencher<'_, '_>) {
-    let Some(layout) = StridedLayout::try_new(ShapeN::new([1, 64]), StridesN::new([64, 1])) else {
-        unreachable!()
-    };
-    let target = ShapeN::new([8, 16, 32, 64]);
-    bench_with(
-        bencher,
-        || (layout, target),
-        |(layout, target)| layout.broadcast(target),
-    );
-}
-
-#[divan::bench]
 fn fixed_4d_to_2d_reshape(bencher: Bencher<'_, '_>) {
     let layout = fixed_layout_4d();
     let target = ShapeN::new([128, 2048]);
@@ -370,21 +357,6 @@ fn dyn_4d_merge_axes(bencher: Bencher<'_, '_>) {
         bencher,
         || (layout.clone(), 1_usize, 2_usize),
         |(layout, take, into)| layout.merge_axes(take, into),
-    );
-}
-
-#[cfg(feature = "alloc")]
-#[divan::bench]
-fn dyn_2d_to_4d_broadcast(bencher: Bencher<'_, '_>) {
-    let Some(layout) = StridedLayout::try_new(ShapeDyn::new(&[1, 64]), StridesDyn::new(&[64, 1]))
-    else {
-        unreachable!()
-    };
-    let target = ShapeDyn::new(&[8, 16, 32, 64]);
-    bench_with(
-        bencher,
-        || (layout.clone(), target.clone()),
-        |(layout, target)| layout.broadcast(target),
     );
 }
 

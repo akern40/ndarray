@@ -4,6 +4,9 @@ use nd_layout::{Order, ShapeN};
 use nd_strided::StridedLayoutN;
 use nd_zip::Zip;
 
+#[path = "broadcast/benchmarks.rs"]
+mod broadcast;
+
 const ROWS: usize = 128;
 const COLS: usize = 128;
 

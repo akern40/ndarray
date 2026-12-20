@@ -308,27 +308,6 @@ mod layouts {
     }
 
     #[divan::bench]
-    fn broadcast_zero_stride_unord_fold(bencher: Bencher<'_, '_>) {
-        let data = seq_data(COLS);
-        let Some(layout) =
-            StridedLayoutN::try_new(ShapeN::new([ROWS, COLS]), StridesN::new([0, 1]))
-        else {
-            unreachable!()
-        };
-        let Some(view) = ArrayView::try_from_slice(&data, layout, 0) else {
-            unreachable!()
-        };
-        bench_with(
-            bencher,
-            || view,
-            |v| {
-                v.into_iter_unord()
-                    .fold(0_u64, |acc, &x| acc.wrapping_add(x))
-            },
-        );
-    }
-
-    #[divan::bench]
     fn dyn_rank_2d_unord_fold(bencher: Bencher<'_, '_>) {
         let data = seq_data(ROWS * COLS);
         let Some(layout) = StridedLayoutDyn::try_new(

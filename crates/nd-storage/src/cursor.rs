@@ -138,6 +138,10 @@ impl<T> Cursor for PtrCursor<T> {
         if len == 0 {
             return init;
         }
+        if stride == 0 {
+            let item = unsafe { self.ptr.as_ref() };
+            return (0..len).fold(init, |acc, _| f(acc, item));
+        }
         if stride == 1 {
             let run = unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), len) };
             return run.iter().fold(init, f);

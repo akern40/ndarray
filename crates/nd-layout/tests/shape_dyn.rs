@@ -2,8 +2,8 @@
 
 use hegel::{TestCase, generators as gs};
 use nd_layout::{
-    BroadcastShape, DynRank, InsertShapeAxis, Rank, Ranked, RemoveShapeAxis, ReorderShape,
-    ResizeAxis, SelectAxis, Shape, ShapeDyn, ShapeN,
+    CoBroadcast, CoBroadcastTo, DynRank, InsertShapeAxis, Rank, Ranked, RemoveShapeAxis,
+    ReorderShape, ResizeAxis, SelectAxis, Shape, ShapeDyn, ShapeN,
 };
 
 #[test]
@@ -162,7 +162,7 @@ fn dyn_shape_ops_match_fixed_rank(tc: TestCase) {
 }
 
 #[hegel::test]
-fn dyn_broadcast_shape_right_aligns_mixed_ranks(tc: TestCase) {
+fn co_broadcast_agrees_across_mixed_ranks(tc: TestCase) {
     let a: [usize; 2] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(4)));
     let b: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(4)));
     let fixed_a = ShapeN::new(a);
@@ -170,20 +170,82 @@ fn dyn_broadcast_shape_right_aligns_mixed_ranks(tc: TestCase) {
     let dyn_a = fixed_a.into_dyn();
     let dyn_b = fixed_b.into_dyn();
 
-    let res_dd = dyn_a.broadcast_with(&dyn_b);
-    let res_fd = fixed_a.broadcast_with(&dyn_b);
-    let res_df = dyn_a.broadcast_with(&fixed_b);
-    let res_rev = dyn_b.broadcast_with(&dyn_a);
+    let res_dd = dyn_a.co_broadcast(&dyn_b);
+    let res_fd = fixed_a.co_broadcast(&dyn_b);
+    let res_df = dyn_a.co_broadcast(&fixed_b);
+    let res_rev = dyn_b.co_broadcast(&dyn_a);
 
     assert_eq!(res_dd, res_fd);
     assert_eq!(res_dd, res_df);
     assert_eq!(res_dd, res_rev);
+    assert_eq!(res_dd, fixed_a.co_broadcast_to::<ShapeDyn>(&fixed_b));
+    assert_eq!(dyn_a.co_broadcast(&ShapeN::new([])), Some(dyn_a.clone()));
+    assert_eq!(
+        fixed_a.co_broadcast_to::<ShapeN<2>>(&ShapeN::new([])),
+        Some(fixed_a)
+    );
 
     let padded_a = ShapeN::new([1, 1, a[0], a[1]]);
     assert_eq!(
-        res_dd.and_then(|s| s.try_into_fixed::<4>()),
-        padded_a.broadcast_with(&fixed_b)
+        res_dd.as_ref().and_then(ShapeDyn::try_into_fixed::<4>),
+        padded_a.co_broadcast(&fixed_b)
     );
+    assert_eq!(
+        res_dd.as_ref().and_then(ShapeDyn::try_into_fixed::<4>),
+        fixed_a.co_broadcast_to::<ShapeN<4>>(&fixed_b)
+    );
+}
+
+fn derived_shape(tc: &TestCase, target: &[usize]) -> ShapeDyn {
+    let drop = tc.draw(gs::integers::<usize>().max_value(target.len()));
+    ShapeDyn::from(
+        target
+            .iter()
+            .skip(drop)
+            .map(|&len| if tc.draw(gs::booleans()) { len } else { 1 })
+            .collect::<Vec<_>>(),
+    )
+}
+
+#[hegel::test]
+fn co_broadcast_of_compatible_shapes_is_associative_and_bounded(tc: TestCase) {
+    let target: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(5)));
+    let a = derived_shape(&tc, &target);
+    let b = derived_shape(&tc, &target);
+    let c = derived_shape(&tc, &target);
+    let target = ShapeDyn::new(&target);
+    let Some(ab) = a.co_broadcast(&b) else {
+        unreachable!()
+    };
+    let Some(bc) = b.co_broadcast(&c) else {
+        unreachable!()
+    };
+    let abc = ab.co_broadcast(&c);
+    assert!(abc.is_some());
+    assert_eq!(abc, a.co_broadcast(&bc));
+    assert_eq!(a.co_broadcast(&ab), Some(ab.clone()));
+    assert_eq!(b.co_broadcast(&ab), Some(ab.clone()));
+    assert_eq!(ab.co_broadcast(&target), Some(target));
+}
+
+#[hegel::test]
+fn co_broadcast_rejects_a_single_incompatible_aligned_axis(tc: TestCase) {
+    let mut target: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(5)));
+    let axis_from_right = tc.draw(gs::integers::<usize>().max_value(2));
+    let len = target.iter_mut().rev().nth(axis_from_right).unwrap();
+    *len = (*len).max(2);
+    let a = target
+        .iter()
+        .skip(usize::from(tc.draw(gs::booleans())))
+        .copied()
+        .collect::<Vec<_>>();
+    let mut b = target
+        .iter()
+        .skip(usize::from(tc.draw(gs::booleans())))
+        .copied()
+        .collect::<Vec<_>>();
+    *b.iter_mut().rev().nth(axis_from_right).unwrap() += 1;
+    assert_eq!(ShapeDyn::from(a).co_broadcast(&ShapeDyn::from(b)), None);
 }
 
 #[hegel::test]

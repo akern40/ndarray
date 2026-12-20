@@ -6,7 +6,8 @@ use alloc::vec::Vec;
 use hegel::{TestCase, generators as gs};
 use nd_bits::BitSlice;
 use nd_core::{Array, ArrayView, ArrayViewMut};
-use nd_layout::{InvertAxis, Layout, Order, ShapeN};
+use nd_iter::IntoNdIter;
+use nd_layout::{CoBroadcastTo, InvertAxis, Layout, Order, ShapeN};
 use nd_owned::OwnedBuf;
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
 use nd_zip::Zip;
@@ -131,6 +132,35 @@ fn zip_fold_visits_in_canonical_logical_order() {
             .fold((), |(), &x| visited.push(x));
         assert_eq!(visited, vec![0, 1, 2, 10, 11, 12]);
     }
+}
+
+#[hegel::test]
+fn zip_of_broadcast_views_matches_an_outer_difference(tc: TestCase) {
+    let m = tc.draw(gs::integers::<usize>().max_value(12));
+    let n = tc.draw(gs::integers::<usize>().max_value(12));
+    let col: Vec<i16> = (0..m).map(|_| tc.draw(gs::integers())).collect();
+    let row: Vec<i16> = (0..n).map(|_| tc.draw(gs::integers())).collect();
+    let col_shape = ShapeN::new([m, 1]);
+    let row_shape = ShapeN::new([n]);
+    let target = col_shape.co_broadcast_to::<ShapeN<2>>(&row_shape).unwrap();
+    let col_layout = StridedLayoutN::row_major(col_shape).unwrap();
+    let row_layout = StridedLayoutN::row_major(row_shape).unwrap();
+    let col = ArrayView::try_from_slice(&col, col_layout, 0).unwrap();
+    let row = ArrayView::try_from_slice(&row, row_layout, 0).unwrap();
+    let actual: Vec<_> = Zip::from(col.broadcast_to(target).unwrap())
+        .and(row.broadcast_to(target).unwrap())
+        .into_iter_ord(Order::RowMajor)
+        .into_iter()
+        .map(|(&a, &b)| i32::from(a) - i32::from(b))
+        .collect();
+    let mut expected = Vec::new();
+    for i in 0..m {
+        for j in 0..n {
+            expected
+                .push(i32::from(*col.get(&[i, 0]).unwrap()) - i32::from(*row.get(&[j]).unwrap()));
+        }
+    }
+    assert_eq!(actual, expected);
 }
 
 #[test]

@@ -6,7 +6,7 @@ use core::ops::{Deref, DerefMut};
 use core::ptr;
 
 use nd_layout::{
-    ExactChunks, IndexSpace, Indices, IterInOrder, Layout, Order, Ranked, Shape, Windows,
+    Broadcast, ExactChunks, IndexSpace, Indices, IterInOrder, Layout, Order, Ranked, Shape, Windows,
 };
 use nd_storage::{Cursor, CursorMut, CursorStorage, CursorStorageMut, PtrCursor, StableStorage};
 
@@ -429,6 +429,19 @@ impl<C: Cursor + fmt::Debug, L: Layout + fmt::Debug> fmt::Debug for ArrayView<'_
 }
 
 impl<'a, C: Cursor, L: Layout> ArrayView<'a, C, L> {
+    #[inline]
+    pub fn broadcast_to<T: Shape>(self, target: T) -> Option<ArrayView<'a, C, L::Broadcasted>>
+    where
+        L: Broadcast<T>,
+    {
+        validate_nonzero_axis_product(&target)?;
+        let (cursor, layout) = self.into_parts();
+        Some(ArrayView {
+            parts: ArrayPartsSized::new(cursor, layout.broadcast_to(target)?),
+            _marker: PhantomData,
+        })
+    }
+
     pub fn try_new<S>(storage: &'a S, layout: L, zero_position: usize) -> Option<Self>
     where
         S: CursorStorage<Cursor = C>,

@@ -97,10 +97,10 @@ pub trait MergeAxes: Layout {
     fn merge_axes(self, take: usize, into: usize) -> Option<Self::Merged>;
 }
 
-pub trait Broadcast<S: Shape>: Layout {
-    type Broadcasted: Layout<NDim = S::NDim>;
+pub unsafe trait Broadcast<S: Shape>: Layout {
+    type Broadcasted: Layout<Shape = S>;
 
-    fn broadcast(self, target: S) -> Option<Self::Broadcasted>;
+    fn broadcast_to(self, target: S) -> Option<Self::Broadcasted>;
 }
 
 pub trait Reshape<S: Shape>: Layout {
