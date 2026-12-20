@@ -31,7 +31,10 @@ fn seq_data(len: usize) -> Vec<u64> {
 // 1. Layouts x Methods (128x128 = 16,384 elements)
 // ============================================================================
 mod layouts {
-    use super::*;
+    use super::{
+        ArrayView, Bencher, IntoNdIter, LaneLayout, NdIter, Order, ShapeDyn, ShapeN,
+        StridedLayoutDyn, StridedLayoutN, StridesDyn, StridesN, bench_with, seq_data,
+    };
 
     const ROWS: usize = 128;
     const COLS: usize = 128;
@@ -364,7 +367,10 @@ mod layouts {
             || view.view(),
             |v| {
                 v.into_iter_unord().indexed().fold(0_u64, |acc, (idx, &x)| {
-                    acc.wrapping_add(x).wrapping_add((idx[0] ^ idx[1]) as u64)
+                    let &[row, col] = idx.as_slice() else {
+                        unreachable!()
+                    };
+                    acc.wrapping_add(x).wrapping_add((row ^ col) as u64)
                 })
             },
         );
@@ -387,7 +393,8 @@ mod layouts {
             || view.view(),
             |v| {
                 v.into_iter_unord().fold_indexed(0_u64, |acc, idx, &x| {
-                    acc.wrapping_add(x).wrapping_add((idx[0] ^ idx[1]) as u64)
+                    let &[row, col] = idx else { unreachable!() };
+                    acc.wrapping_add(x).wrapping_add((row ^ col) as u64)
                 })
             },
         );
@@ -436,7 +443,9 @@ mod layouts {
 // 2. Shapes & Ranks (all ~16,384 elements)
 // ============================================================================
 mod shapes {
-    use super::*;
+    use super::{
+        ArrayView, Bencher, IntoNdIter, NdIter, ShapeN, StridedLayoutN, bench_with, seq_data,
+    };
 
     #[divan::bench]
     fn shape_1d_16384_unord_fold(bencher: Bencher<'_, '_>) {
@@ -559,7 +568,10 @@ mod shapes {
 // 3. Collection & Sinks & Split (128x128)
 // ============================================================================
 mod collect_and_split {
-    use super::*;
+    use super::{
+        ArrayView, ArrayViewMut, Bencher, IntoNdIter, MaybeUninit, NdIter, ShapeN, StridedLayoutN,
+        bench_with, seq_data,
+    };
 
     const ROWS: usize = 128;
     const COLS: usize = 128;
@@ -585,7 +597,7 @@ mod collect_and_split {
                     .into_iter_unord()
                     .map(|&x| x.wrapping_mul(3))
                     .try_scatter_into(&mut out, &out_layout);
-                out[0]
+                out.first().copied().unwrap_or_else(|| unreachable!())
             },
         );
     }
@@ -611,7 +623,7 @@ mod collect_and_split {
                     .into_iter_unord()
                     .map(|&x| x.wrapping_mul(3))
                     .try_scatter_into(&mut out, &out_layout);
-                out[0]
+                out.first().copied().unwrap_or_else(|| unreachable!())
             },
         );
     }
@@ -637,7 +649,7 @@ mod collect_and_split {
                     .into_iter_unord()
                     .map(|&x| x.wrapping_mul(3))
                     .try_collect_into(&mut dst);
-                out[0]
+                out.first().copied().unwrap_or_else(|| unreachable!())
             },
         );
     }
@@ -663,8 +675,9 @@ mod collect_and_split {
                     .into_iter_unord()
                     .map(|&x| x.wrapping_mul(3))
                     .try_collect_into_uninit(dst);
+                let first = out.first().copied().unwrap_or_else(|| unreachable!());
                 // SAFETY: just initialized all elements via TrustedNdIter
-                unsafe { out[0].assume_init() }
+                unsafe { first.assume_init() }
             },
         );
     }
@@ -701,7 +714,10 @@ mod collect_and_split {
 // 4. Tiling: exact_chunks across tile sizes & layouts (plan-per-tile cost!)
 // ============================================================================
 mod tiles_chunks {
-    use super::*;
+    use super::{
+        ArrayView, Bencher, IntoNdIter, NdIter, Order, ShapeDyn, ShapeN, StridedLayoutDyn,
+        StridedLayoutN, StridesDyn, bench_with, seq_data,
+    };
 
     const ROWS: usize = 128;
     const COLS: usize = 128;
@@ -858,8 +874,11 @@ mod tiles_chunks {
                     for tc in (0..COLS).step_by(tile) {
                         for r in 0..tile {
                             let row_base = (tr + r) * COLS + tc;
-                            for c in 0..tile {
-                                acc = acc.wrapping_add(s[row_base + c]);
+                            let row = s
+                                .get(row_base..row_base + tile)
+                                .unwrap_or_else(|| unreachable!());
+                            for &x in row {
+                                acc = acc.wrapping_add(x);
                             }
                         }
                     }
@@ -874,7 +893,9 @@ mod tiles_chunks {
 // 5. Tiling: windows across window sizes (many tiny tiles!)
 // ============================================================================
 mod tiles_windows {
-    use super::*;
+    use super::{
+        ArrayView, Bencher, IntoNdIter, NdIter, ShapeN, StridedLayoutN, bench_with, seq_data,
+    };
 
     const ROWS: usize = 64;
     const COLS: usize = 64;
@@ -935,8 +956,11 @@ mod tiles_windows {
                     for wc in 0..=(COLS - win) {
                         for r in 0..win {
                             let row_base = (wr + r) * COLS + wc;
-                            for c in 0..win {
-                                acc = acc.wrapping_add(s[row_base + c]);
+                            let row = s
+                                .get(row_base..row_base + win)
+                                .unwrap_or_else(|| unreachable!());
+                            for &x in row {
+                                acc = acc.wrapping_add(x);
                             }
                         }
                     }
@@ -951,7 +975,10 @@ mod tiles_windows {
 // 6. Tiling: lanes (1D subarrays along axis 0 and axis 1) & TilesMut
 // ============================================================================
 mod tiles_lanes_and_mut {
-    use super::*;
+    use super::{
+        ArrayView, ArrayViewMut, Bencher, IntoNdIter, NdIter, ShapeN, StridedLayoutN, bench_with,
+        seq_data,
+    };
 
     const ROWS: usize = 128;
     const COLS: usize = 128;
@@ -1053,7 +1080,7 @@ mod tiles_lanes_and_mut {
                         *x = x.wrapping_add(1);
                     });
                 });
-                data[0]
+                data.first().copied().unwrap_or_else(|| unreachable!())
             },
         );
     }
@@ -1078,7 +1105,7 @@ mod tiles_lanes_and_mut {
                         *x = x.wrapping_add(1);
                     });
                 });
-                data[0]
+                data.first().copied().unwrap_or_else(|| unreachable!())
             },
         );
     }

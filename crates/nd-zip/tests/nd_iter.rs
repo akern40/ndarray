@@ -6,8 +6,10 @@ use nd_strided::StridedLayoutN;
 use nd_zip::Zip;
 
 fn make_2d(data: Vec<i32>, shape: [usize; 2]) -> Array<OwnedBuf<i32>, StridedLayoutN<2>> {
-    let layout = StridedLayoutN::row_major(ShapeN::new(shape)).unwrap();
-    Array::try_new(OwnedBuf::from_vec(data), layout, 0).unwrap()
+    let Some(layout) = StridedLayoutN::row_major(ShapeN::new(shape)) else {
+        unreachable!()
+    };
+    Array::try_new(OwnedBuf::from_vec(data), layout, 0).unwrap_or_else(|| unreachable!())
 }
 
 #[test]

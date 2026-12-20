@@ -239,10 +239,7 @@ fn pointer_traversal_and_collect_work_on_mut_slice_and_rank_zero() {
         unreachable!()
     };
 
-    assert_eq!(
-        array.iter_ord(Order::RowMajor).fold(0, |acc, &x| acc + x),
-        18
-    );
+    assert_eq!(array.iter_ord(Order::RowMajor).sum::<u64>(), 18);
     assert_eq!(
         array
             .iter_ord(Order::RowMajor)
@@ -274,12 +271,7 @@ fn pointer_traversal_and_collect_work_on_mut_slice_and_rank_zero() {
     else {
         unreachable!()
     };
-    assert_eq!(
-        rank0_array
-            .iter_ord(Order::RowMajor)
-            .fold(0, |acc, &x| acc + x),
-        42
-    );
+    assert_eq!(rank0_array.iter_ord(Order::RowMajor).sum::<u64>(), 42);
     assert_eq!(rank0_array.collect_ord::<Vec<_>>(Order::RowMajor), vec![42]);
     assert_eq!(
         rank0_array
@@ -338,12 +330,7 @@ fn pointer_traversal_handles_empty_and_reversed_layouts() {
     let Some(rev_array) = ArrayView::try_from_slice(data.as_slice(), rev_layout, 5) else {
         unreachable!()
     };
-    assert_eq!(
-        rev_array
-            .iter_ord(Order::RowMajor)
-            .fold(0, |acc, &x| acc + x),
-        210
-    );
+    assert_eq!(rev_array.iter_ord(Order::RowMajor).sum::<u64>(), 210);
     assert_eq!(
         rev_array
             .iter_ord(Order::RowMajor)
@@ -402,12 +389,7 @@ fn pointer_traversal_matches_offset_iter_3d(tc: TestCase) {
     for_each_values.sort_unstable();
     assert_eq!(for_each_values, expected_sorted);
 
-    assert_eq!(
-        array
-            .iter_ord(Order::RowMajor)
-            .fold(0_u64, |acc, &x| acc + x),
-        expected_sum
-    );
+    assert_eq!(array.iter_ord(Order::RowMajor).sum::<u64>(), expected_sum);
 
     let folded = array
         .iter_ord(Order::RowMajor)
@@ -449,16 +431,14 @@ fn pointer_traversal_handles_dynamic_rank_above_twelve() {
     let expected: Vec<u64> = array.iter_ord(Order::RowMajor).copied().collect();
     assert_eq!(expected.len(), 1 << 14);
     assert_eq!(
-        array
-            .iter_ord(Order::RowMajor)
-            .fold(0_u64, |acc, &x| acc + x),
+        array.iter_ord(Order::RowMajor).sum::<u64>(),
         expected.iter().copied().sum::<u64>()
     );
     assert_eq!(array.collect_ord::<Vec<_>>(Order::RowMajor), expected);
 }
 
 fn sum_erased(arr: &ArrayRef<PtrCursor<u64>, StridedLayoutN<2>>) -> u64 {
-    arr.iter_ord(Order::RowMajor).fold(0_u64, |acc, &x| acc + x)
+    arr.iter_ord(Order::RowMajor).sum()
 }
 
 fn bump_first(arr: &mut ArrayRef<PtrCursor<u64>, StridedLayoutN<2>>) {
@@ -605,10 +585,7 @@ fn non_affine_custom_layout_supports_fold_reduce_for_each_map_and_collect() {
         unreachable!()
     };
 
-    assert_eq!(
-        view.iter_ord(Order::RowMajor).fold(0, |acc, &x| acc + x),
-        130
-    );
+    assert_eq!(view.iter_ord(Order::RowMajor).sum::<u64>(), 130);
     assert_eq!(
         view.iter_ord(Order::RowMajor)
             .fold(Vec::new(), |mut acc, &x| {
