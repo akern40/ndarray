@@ -6,7 +6,8 @@ use core::ops::{Deref, DerefMut};
 use core::ptr;
 
 use nd_layout::{
-    Broadcast, ExactChunks, IndexSpace, Indices, IterInOrder, Layout, Order, Ranked, Shape, Windows,
+    Broadcast, CoBroadcast, CoBroadcastTo, ExactChunks, IndexSpace, Indices, IterInOrder, Layout,
+    Order, Ranked, Shape, TryFromAxisLens, Windows,
 };
 use nd_storage::{Cursor, CursorMut, CursorStorage, CursorStorageMut, PtrCursor, StableStorage};
 
@@ -506,6 +507,114 @@ impl<C: Cursor, L: Layout> IndexSpace for ArrayView<'_, C, L> {
         self.parts.layout.contains(index)
     }
 }
+
+pub trait CoBroadcastViews {
+    type Output;
+
+    fn co_broadcast(self) -> Option<Self::Output>;
+}
+
+pub trait CoBroadcastViewsTo<T: TryFromAxisLens> {
+    type Output;
+
+    fn co_broadcast_to(self) -> Option<Self::Output>;
+}
+
+macro_rules! impl_co_broadcast_views {
+    (($z:lifetime, $cz:ident, $lz:ident, $last:ident, $before_last:ty, $target:ident);
+        ($a:lifetime, $ca:ident, $la:ident, $first:ident)
+        $(, ($b:lifetime, $cb:ident, $lb:ident, $view:ident, $prev:ty, $next:ident))*
+    ) => {
+        impl<$a, $($b,)* $z, $ca, $($cb,)* $cz, $la, $($lb, $next,)* $lz, $target>
+            CoBroadcastViews
+            for (ArrayView<$a, $ca, $la>, $(ArrayView<$b, $cb, $lb>,)* ArrayView<$z, $cz, $lz>)
+        where
+            $ca: Cursor,
+            $la: Broadcast<$target>,
+            $(
+                $cb: Cursor,
+                $lb: Broadcast<$target>,
+                $prev: CoBroadcast<$lb::Shape, Output = $next>,
+                $next: Shape,
+            )*
+            $cz: Cursor,
+            $lz: Broadcast<$target>,
+            $before_last: CoBroadcast<$lz::Shape, Output = $target>,
+            $target: Shape + Clone,
+        {
+            type Output = (
+                ArrayView<$a, $ca, $la::Broadcasted>,
+                $(ArrayView<$b, $cb, $lb::Broadcasted>,)*
+                ArrayView<$z, $cz, $lz::Broadcasted>,
+            );
+
+            fn co_broadcast(self) -> Option<Self::Output> {
+                let ($first, $($view,)* $last) = self;
+                let target = $first.shape();
+                $(let target = target.co_broadcast($view.shape())?;)*
+                let target = target.co_broadcast($last.shape())?;
+                Some((
+                    $first.broadcast_to(target.clone())?,
+                    $($view.broadcast_to(target.clone())?,)*
+                    $last.broadcast_to(target)?,
+                ))
+            }
+        }
+
+        impl<$a, $($b,)* $z, $ca, $($cb,)* $cz, $la, $($lb,)* $lz, T>
+            CoBroadcastViewsTo<T>
+            for (ArrayView<$a, $ca, $la>, $(ArrayView<$b, $cb, $lb>,)* ArrayView<$z, $cz, $lz>)
+        where
+            T: TryFromAxisLens + Clone,
+            $ca: Cursor,
+            $la: Broadcast<T>,
+            $($cb: Cursor, $lb: Broadcast<T>,)*
+            $cz: Cursor,
+            $lz: Broadcast<T>,
+        {
+            type Output = (
+                ArrayView<$a, $ca, $la::Broadcasted>,
+                $(ArrayView<$b, $cb, $lb::Broadcasted>,)*
+                ArrayView<$z, $cz, $lz::Broadcasted>,
+            );
+
+            fn co_broadcast_to(self) -> Option<Self::Output> {
+                let ($first, $($view,)* $last) = self;
+                let target = $first.shape();
+                $(let target = target.co_broadcast_to::<T>($view.shape())?;)*
+                let target = target.co_broadcast_to::<T>($last.shape())?;
+                Some((
+                    $first.broadcast_to(target.clone())?,
+                    $($view.broadcast_to(target.clone())?,)*
+                    $last.broadcast_to(target)?,
+                ))
+            }
+        }
+    };
+}
+
+macro_rules! impl_co_broadcast_arities {
+    ([$($views:tt),+] ($b:lifetime, $cb:ident, $lb:ident, $view:ident, $prev:ty, $next:ident) $($rest:tt)*) => {
+        impl_co_broadcast_views!(($b, $cb, $lb, $view, $prev, $next); $($views),+);
+        impl_co_broadcast_arities!([$($views),+, ($b, $cb, $lb, $view, $prev, $next)] $($rest)*);
+    };
+    ([$($views:tt),+]) => {};
+}
+
+impl_co_broadcast_arities!(
+    [('a, C0, L0, a)]
+    ('b, C1, L1, b, L0::Shape, S1)
+    ('c, C2, L2, c, S1, S2)
+    ('d, C3, L3, d, S2, S3)
+    ('e, C4, L4, e, S3, S4)
+    ('f, C5, L5, f, S4, S5)
+    ('g, C6, L6, g, S5, S6)
+    ('h, C7, L7, h, S6, S7)
+    ('i, C8, L8, i, S7, S8)
+    ('j, C9, L9, j, S8, S9)
+    ('k, C10, L10, k, S9, S10)
+    ('l, C11, L11, l, S10, S11)
+);
 
 pub struct ArrayViewMut<'a, C: CursorMut, L: Layout> {
     parts: ArrayPartsSized<C, L>,
