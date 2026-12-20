@@ -28,7 +28,7 @@ type ArrayPartsUnsized<C, L> = ArrayParts<C, L, [()]>;
 
 impl<C: Cursor, L: Layout> ArrayPartsSized<C, L> {
     #[inline]
-    const fn new(cursor: C, layout: L) -> Self {
+    const unsafe fn new(cursor: C, layout: L) -> Self {
         Self {
             cursor,
             layout,
@@ -66,7 +66,7 @@ pub struct RawArrayParts<C: Cursor, L: Layout>(ArrayPartsSized<C, L>);
 impl<C: Cursor, L: Layout> RawArrayParts<C, L> {
     #[inline]
     pub const unsafe fn new(cursor: C, layout: L) -> Self {
-        Self(ArrayPartsSized::new(cursor, layout))
+        Self(unsafe { ArrayPartsSized::new(cursor, layout) })
     }
 
     #[inline]
@@ -158,7 +158,7 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
         L: Clone,
     {
         ArrayView {
-            parts: ArrayPartsSized::new(self.0.cursor, self.0.layout.clone()),
+            parts: unsafe { ArrayPartsSized::new(self.0.cursor, self.0.layout.clone()) },
             _marker: PhantomData,
         }
     }
@@ -220,7 +220,7 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
         L: Clone,
     {
         ArrayViewMut {
-            parts: ArrayPartsSized::new(self.0.cursor, self.0.layout.clone()),
+            parts: unsafe { ArrayPartsSized::new(self.0.cursor, self.0.layout.clone()) },
             _marker: PhantomData,
         }
     }
@@ -447,7 +447,7 @@ impl<'a, C: Cursor, L: Layout> ArrayView<'a, C, L> {
         validate_cursor_storage_layout(storage, &layout, zero_position)?;
         let cursor = unsafe { storage.cursor_at(zero_position) };
         Some(Self {
-            parts: ArrayPartsSized::new(cursor, layout),
+            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
             _marker: PhantomData,
         })
     }
@@ -455,7 +455,7 @@ impl<'a, C: Cursor, L: Layout> ArrayView<'a, C, L> {
     #[inline]
     pub const unsafe fn from_raw_parts(cursor: C, layout: L) -> Self {
         Self {
-            parts: ArrayPartsSized::new(cursor, layout),
+            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
             _marker: PhantomData,
         }
     }
@@ -471,7 +471,7 @@ impl<'a, T, L: Layout> ArrayView<'a, PtrCursor<T>, L> {
         validate_cursor_storage_layout(&slice, &layout, zero_position)?;
         let cursor = unsafe { slice.cursor_at(zero_position) };
         Some(Self {
-            parts: ArrayPartsSized::new(cursor, layout),
+            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
             _marker: PhantomData,
         })
     }
@@ -546,7 +546,7 @@ impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
         validate_cursor_storage_layout(storage, &layout, zero_position)?;
         let cursor = unsafe { storage.cursor_at_mut(zero_position) };
         Some(Self {
-            parts: ArrayPartsSized::new(cursor, layout),
+            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
             _marker: PhantomData,
         })
     }
@@ -554,7 +554,7 @@ impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
     #[inline]
     pub const unsafe fn from_raw_parts(cursor: C, layout: L) -> Self {
         Self {
-            parts: ArrayPartsSized::new(cursor, layout),
+            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
             _marker: PhantomData,
         }
     }
@@ -573,7 +573,7 @@ impl<'a, T, L: Layout> ArrayViewMut<'a, PtrCursor<T>, L> {
         validate_cursor_storage_layout(&slice, &layout, zero_position)?;
         let cursor = unsafe { slice.cursor_at_mut(zero_position) };
         Some(Self {
-            parts: ArrayPartsSized::new(cursor, layout),
+            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
             _marker: PhantomData,
         })
     }
@@ -658,7 +658,7 @@ impl<O: StableStorage, L: Layout> Array<O, L> {
         validate_cursor_storage_layout(&owner, &layout, zero_position)?;
         let cursor = unsafe { owner.cursor_at(zero_position) };
         Some(Self {
-            parts: ArrayPartsSized::new(cursor, layout),
+            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
             owner,
         })
     }
