@@ -66,25 +66,21 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub const fn axis(&self) -> usize {
         self.axis
     }
 
     #[inline]
-    #[must_use]
     pub const fn len(&self) -> usize {
         self.len
     }
 
     #[inline]
-    #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.len == 0
     }
 
     #[inline]
-    #[must_use]
     pub fn iter(self) -> AxisIter<'a, C, L>
     where
         L: IndexAxis + Clone,
@@ -94,7 +90,6 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn try_lanes(self) -> Option<Tiles<'a, C, L::Outer, L::Lane>>
     where
         L: Lanes,
@@ -105,7 +100,6 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
 
     #[inline]
     #[track_caller]
-    #[must_use]
     pub fn lanes(self) -> Tiles<'a, C, L::Outer, L::Lane>
     where
         L: Lanes,
@@ -119,7 +113,6 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn try_chunks(self, chunk_size: usize) -> Option<AxisChunksIter<'a, C, L>>
     where
         L: AxisChunks,
@@ -133,7 +126,6 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
 
     #[inline]
     #[track_caller]
-    #[must_use]
     pub fn chunks(self, chunk_size: usize) -> AxisChunksIter<'a, C, L>
     where
         L: AxisChunks,
@@ -147,7 +139,6 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn try_windows(self, window_size: usize) -> Option<Tiles<'a, C, L::Outer, L::Window>>
     where
         L: AxisWindows,
@@ -162,7 +153,6 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
 
     #[inline]
     #[track_caller]
-    #[must_use]
     pub fn windows(self, window_size: usize) -> Tiles<'a, C, L::Outer, L::Window>
     where
         L: AxisWindows,
@@ -199,25 +189,21 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub const fn axis(&self) -> usize {
         self.axis
     }
 
     #[inline]
-    #[must_use]
     pub const fn len(&self) -> usize {
         self.len
     }
 
     #[inline]
-    #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.len == 0
     }
 
     #[inline]
-    #[must_use]
     pub fn iter(self) -> AxisIterMut<'a, C, L>
     where
         L: IndexAxis + Clone,
@@ -227,7 +213,6 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn try_lanes(self) -> Option<TilesMut<'a, C, L::Outer, L::Lane>>
     where
         L: Lanes,
@@ -238,7 +223,6 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
 
     #[inline]
     #[track_caller]
-    #[must_use]
     pub fn lanes(self) -> TilesMut<'a, C, L::Outer, L::Lane>
     where
         L: Lanes,
@@ -252,7 +236,6 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn try_chunks(self, chunk_size: usize) -> Option<AxisChunksIterMut<'a, C, L>>
     where
         L: AxisChunks,
@@ -266,7 +249,6 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
 
     #[inline]
     #[track_caller]
-    #[must_use]
     pub fn chunks(self, chunk_size: usize) -> AxisChunksIterMut<'a, C, L>
     where
         L: AxisChunks,
@@ -280,7 +262,6 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn try_windows(self, window_size: usize) -> Option<WindowsMut<'a, C, L::Outer, L::Window>>
     where
         L: AxisWindows,
@@ -295,7 +276,6 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
 
     #[inline]
     #[track_caller]
-    #[must_use]
     pub fn windows(self, window_size: usize) -> WindowsMut<'a, C, L::Outer, L::Window>
     where
         L: AxisWindows,
@@ -632,7 +612,6 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
     }
 
     #[inline]
-    #[must_use]
     pub fn try_step_axis(
         self,
         axis: usize,
@@ -649,7 +628,6 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
 
     #[inline]
     #[track_caller]
-    #[must_use]
     pub fn step_axis(self, axis: usize, step: isize) -> Tiles<'a, C, OuterL::Stepped, InnerL>
     where
         OuterL: StepAxis,
@@ -662,7 +640,6 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
     }
 
     #[inline]
-    #[must_use]
     pub fn try_step(self, steps: &[isize]) -> Option<Self>
     where
         OuterL: StepAxis<Stepped = OuterL>,
@@ -686,37 +663,31 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
     }
 
     #[inline]
-    #[must_use]
     pub fn shape(&self) -> &OuterL::Shape {
         self.outer.shape()
     }
 
     #[inline]
-    #[must_use]
     pub fn axis_stride(&self, axis: usize) -> Option<isize> {
         self.outer.axis_stride(axis)
     }
 
     #[inline]
-    #[must_use]
     pub fn is_unique(&self) -> bool {
         self.outer.is_unique()
     }
 
     #[inline]
-    #[must_use]
     pub fn into_raw_parts(self) -> (C, OuterL, InnerL) {
         (self.cursor, self.outer, self.inner)
     }
 
     #[inline]
-    #[must_use]
     pub const unsafe fn from_raw_parts(cursor: C, outer: OuterL, inner: InnerL) -> Self {
         Self::new(cursor, outer, inner)
     }
 
     #[inline]
-    #[must_use]
     pub fn indexed(self, order: Order) -> Indexed<TileIter<'a, C, OuterL, InnerL>, OuterL::Shape>
     where
         OuterL::Shape: Clone,
@@ -738,7 +709,6 @@ impl<C: Cursor, OuterL: Layout, InnerL: Layout> fmt::Debug for Tiles<'_, C, Oute
 
 impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout + Clone> Tiles<'a, C, OuterL, InnerL> {
     #[inline]
-    #[must_use]
     pub fn into_iter_in(self, order: Order) -> TileIter<'a, C, OuterL, InnerL> {
         TileIter::new(self.cursor, self.outer, self.inner, order)
     }
@@ -887,7 +857,6 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
     }
 
     #[inline]
-    #[must_use]
     pub fn try_step_axis(
         self,
         axis: usize,
@@ -904,7 +873,6 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
 
     #[inline]
     #[track_caller]
-    #[must_use]
     pub fn step_axis(self, axis: usize, step: isize) -> TilesMut<'a, C, OuterL::Stepped, InnerL>
     where
         OuterL: StepAxis,
@@ -917,7 +885,6 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
     }
 
     #[inline]
-    #[must_use]
     pub fn try_step(self, steps: &[isize]) -> Option<Self>
     where
         OuterL: StepAxis<Stepped = OuterL>,
@@ -941,37 +908,31 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
     }
 
     #[inline]
-    #[must_use]
     pub fn shape(&self) -> &OuterL::Shape {
         self.outer.shape()
     }
 
     #[inline]
-    #[must_use]
     pub fn axis_stride(&self, axis: usize) -> Option<isize> {
         self.outer.axis_stride(axis)
     }
 
     #[inline]
-    #[must_use]
     pub fn is_unique(&self) -> bool {
         self.outer.is_unique()
     }
 
     #[inline]
-    #[must_use]
     pub fn into_raw_parts(self) -> (C, OuterL, InnerL) {
         (self.cursor, self.outer, self.inner)
     }
 
     #[inline]
-    #[must_use]
     pub const unsafe fn from_raw_parts(cursor: C, outer: OuterL, inner: InnerL) -> Self {
         unsafe { Self::new(cursor, outer, inner) }
     }
 
     #[inline]
-    #[must_use]
     pub fn indexed(self, order: Order) -> Indexed<TileIterMut<'a, C, OuterL, InnerL>, OuterL::Shape>
     where
         OuterL::Shape: Clone,
@@ -991,7 +952,6 @@ impl<C: CursorMut, OuterL: Layout, InnerL: Layout> fmt::Debug for TilesMut<'_, C
 
 impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout + Clone> TilesMut<'a, C, OuterL, InnerL> {
     #[inline]
-    #[must_use]
     pub fn into_iter_in(self, order: Order) -> TileIterMut<'a, C, OuterL, InnerL> {
         unsafe { TileIterMut::new(self.cursor, self.outer, self.inner, order) }
     }
@@ -1151,7 +1111,6 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
     }
 
     #[inline]
-    #[must_use]
     pub fn try_step_axis(
         self,
         axis: usize,
@@ -1171,7 +1130,6 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
 
     #[inline]
     #[track_caller]
-    #[must_use]
     pub fn step_axis(self, axis: usize, step: isize) -> WindowsMut<'a, C, OuterL::Stepped, InnerL>
     where
         OuterL: StepAxis,
@@ -1189,7 +1147,6 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
     }
 
     #[inline]
-    #[must_use]
     pub fn try_step(self, steps: &[isize]) -> Option<Self>
     where
         OuterL: StepAxis<Stepped = OuterL>,
@@ -1218,12 +1175,10 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
         unsafe { Self::new(cursor, outer, self.inner, self.order) }
     }
 
-    #[must_use]
     pub const fn remaining(&self) -> Option<usize> {
         self.remaining
     }
 
-    #[must_use]
     pub fn next_window(&mut self) -> Option<ArrayViewMut<'_, C, InnerL>>
     where
         InnerL: Clone,

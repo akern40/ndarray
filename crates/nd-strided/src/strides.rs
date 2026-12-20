@@ -5,7 +5,6 @@ pub trait Strides: Ranked {
     where
         Self: 'a;
 
-    #[must_use]
     fn axis_stride(&self, axis: usize) -> Option<isize>;
 
     fn iter_strides(&self) -> Self::Iter<'_>;
@@ -47,22 +46,18 @@ pub(crate) fn fill_contiguous_strides(
 }
 
 impl<const N: usize> StridesN<N> {
-    #[must_use]
     pub const fn new(values: [isize; N]) -> Self {
         Self(AxisValuesN::new(values))
     }
 
-    #[must_use]
     pub const fn as_array(&self) -> &[isize; N] {
         self.0.as_array()
     }
 
-    #[must_use]
     pub const fn as_slice(&self) -> &[isize] {
         self.0.as_slice()
     }
 
-    #[must_use]
     pub const fn into_array(self) -> [isize; N] {
         self.0.into_array()
     }
@@ -83,17 +78,14 @@ impl<const N: usize> StridesN<N> {
         self.0.permute_values(order).map(Self)
     }
 
-    #[must_use]
     pub fn row_major<S: Shape<NDim = ConstRank<N>> + ?Sized>(shape: &S) -> Option<Self> {
         Self::contiguous(shape, Order::RowMajor)
     }
 
-    #[must_use]
     pub fn col_major<S: Shape<NDim = ConstRank<N>> + ?Sized>(shape: &S) -> Option<Self> {
         Self::contiguous(shape, Order::ColMajor)
     }
 
-    #[must_use]
     pub fn contiguous<S: Shape<NDim = ConstRank<N>> + ?Sized>(
         shape: &S,
         order: Order,

@@ -89,7 +89,6 @@ where
 
 impl<'a, O: StableStorage, L: Layout> CowArray<'a, O, L> {
     #[inline]
-    #[must_use]
     pub fn from_view(view: ArrayView<'a, O::Cursor, L>) -> Self {
         let (cursor, layout) = view.into_parts();
         let parts = unsafe { RawArrayParts::new(cursor, layout) };
@@ -100,7 +99,6 @@ impl<'a, O: StableStorage, L: Layout> CowArray<'a, O, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn from_owned(array: Array<O, L>) -> Self {
         let cursor = array.cursor();
         let (owner, layout) = array.into_parts();
@@ -112,13 +110,11 @@ impl<'a, O: StableStorage, L: Layout> CowArray<'a, O, L> {
     }
 
     #[inline]
-    #[must_use]
     pub const fn is_borrowed(&self) -> bool {
         matches!(self.owner, CowOwner::Borrowed(_))
     }
 
     #[inline]
-    #[must_use]
     pub const fn is_owned(&self) -> bool {
         matches!(self.owner, CowOwner::Owned(_))
     }
@@ -136,7 +132,6 @@ impl<O: ToOwnedArray<L>, L: Layout> CowArray<'_, O, L> {
         unsafe { self.parts.set_parts(cursor, layout) };
     }
 
-    #[must_use]
     pub fn into_owned(self) -> Array<O, L> {
         match self.owner {
             CowOwner::Owned(owner) => unsafe { Array::from_raw_parts(self.parts, owner) },

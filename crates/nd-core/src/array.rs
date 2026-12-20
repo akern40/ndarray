@@ -65,19 +65,16 @@ pub struct RawArrayParts<C: Cursor, L: Layout>(ArrayPartsSized<C, L>);
 
 impl<C: Cursor, L: Layout> RawArrayParts<C, L> {
     #[inline]
-    #[must_use]
     pub const unsafe fn new(cursor: C, layout: L) -> Self {
         Self(ArrayPartsSized::new(cursor, layout))
     }
 
     #[inline]
-    #[must_use]
     pub const fn cursor(&self) -> C {
         self.0.cursor
     }
 
     #[inline]
-    #[must_use]
     pub const fn layout(&self) -> &L {
         &self.0.layout
     }
@@ -94,19 +91,16 @@ impl<C: Cursor, L: Layout> RawArrayParts<C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub const fn as_array_ref(&self) -> &ArrayRef<C, L> {
         self.0.as_array_ref()
     }
 
     #[inline]
-    #[must_use]
     pub const unsafe fn as_array_ref_mut(&mut self) -> &mut ArrayRef<C, L> {
         self.0.as_array_ref_mut()
     }
 
     #[inline]
-    #[must_use]
     pub fn into_parts(self) -> (C, L) {
         (self.0.cursor, self.0.layout)
     }
@@ -149,19 +143,16 @@ impl<C: Cursor + fmt::Debug, L: Layout + fmt::Debug> fmt::Debug for ArrayRef<C, 
 
 impl<C: Cursor, L: Layout> ArrayRef<C, L> {
     #[inline]
-    #[must_use]
     pub const fn layout(&self) -> &L {
         &self.0.layout
     }
 
     #[inline]
-    #[must_use]
     pub const fn cursor(&self) -> C {
         self.0.cursor
     }
 
     #[inline]
-    #[must_use]
     pub fn view(&self) -> ArrayView<'_, C, L>
     where
         L: Clone,
@@ -173,7 +164,6 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn get(&self, index: &L::Index) -> Option<C::Item<'_>> {
         let offset = self.0.layout.offset(index)?;
         let mut cursor = self.0.cursor;
@@ -182,13 +172,11 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn iter_ord(&self, order: Order) -> OffsetIter<'_, C, L> {
         OffsetIter::new(self, order)
     }
 
     #[inline]
-    #[must_use]
     pub fn indexed_iter(&self, order: Order) -> Indexed<OffsetIter<'_, C, L>, L::Shape>
     where
         L::Shape: Clone,
@@ -199,7 +187,6 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn iter_unord(&self) -> ArrayUnordIter<'_, C, L>
     where
         L: Clone,
@@ -207,7 +194,6 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
         ArrayUnordIter::new(self.view())
     }
 
-    #[must_use]
     pub fn collect_ord<'a, Out>(&'a self, order: Order) -> Out
     where
         C::Elem: Clone,
@@ -217,7 +203,6 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
         collect_mapped_array(self, |item| item.borrow().clone(), Some(order))
     }
 
-    #[must_use]
     pub fn collect_unord<'a, Out>(&'a self) -> Out
     where
         C::Elem: Clone,
@@ -230,7 +215,6 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
 
 impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
     #[inline]
-    #[must_use]
     pub fn view_mut(&mut self) -> ArrayViewMut<'_, C, L>
     where
         L: Clone,
@@ -242,7 +226,6 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn get_mut(&mut self, index: &L::Index) -> Option<C::ItemMut<'_>> {
         let offset = self.0.layout.offset(index)?;
         let mut cursor = self.0.cursor;
@@ -251,13 +234,11 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn iter_ord_mut(&mut self, order: Order) -> OffsetIterMut<'_, C, L> {
         OffsetIterMut::new(self, order)
     }
 
     #[inline]
-    #[must_use]
     pub fn iter_unord_mut(&mut self) -> ArrayUnordIterMut<'_, C, L>
     where
         L: Clone,
@@ -266,7 +247,6 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn indexed_iter_mut(&mut self, order: Order) -> Indexed<OffsetIterMut<'_, C, L>, L::Shape>
     where
         L::Shape: Clone,
@@ -277,14 +257,12 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn try_axis_mut(&mut self, axis: usize) -> Option<AxisViewMut<'_, C, L>> {
         AxisViewMut::new(self, axis)
     }
 
     #[inline]
     #[track_caller]
-    #[must_use]
     pub fn axis_mut(&mut self, axis: usize) -> AxisViewMut<'_, C, L> {
         let ndim = self.0.layout.shape().ndim();
         let Some(view) = self.try_axis_mut(axis) else {
@@ -296,14 +274,12 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
 
 impl<C: Cursor, L: Layout> ArrayRef<C, L> {
     #[inline]
-    #[must_use]
     pub fn try_axis(&self, axis: usize) -> Option<AxisView<'_, C, L>> {
         AxisView::new(self, axis)
     }
 
     #[inline]
     #[track_caller]
-    #[must_use]
     pub fn axis(&self, axis: usize) -> AxisView<'_, C, L> {
         let Some(view) = self.try_axis(axis) else {
             panic_axis_out_of_bounds(axis, self.0.layout.shape().ndim());
@@ -314,7 +290,6 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
 
 impl<C: Cursor, L: ExactChunks> ArrayRef<C, L> {
     #[inline]
-    #[must_use]
     pub fn try_exact_chunks(
         &self,
         chunk_shape: &L::Shape,
@@ -325,7 +300,6 @@ impl<C: Cursor, L: ExactChunks> ArrayRef<C, L> {
 
     #[inline]
     #[track_caller]
-    #[must_use]
     pub fn exact_chunks(&self, chunk_shape: &L::Shape) -> Tiles<'_, C, L::Outer, L::Chunk> {
         let Some(plan) = self.0.layout.exact_chunks_plan(chunk_shape) else {
             panic_invalid_tile_shape("exact_chunks", chunk_shape, self.0.layout.shape());
@@ -337,7 +311,6 @@ impl<C: Cursor, L: ExactChunks> ArrayRef<C, L> {
 
 impl<C: CursorMut, L: ExactChunks> ArrayRef<C, L> {
     #[inline]
-    #[must_use]
     pub fn try_exact_chunks_mut(
         &mut self,
         chunk_shape: &L::Shape,
@@ -348,7 +321,6 @@ impl<C: CursorMut, L: ExactChunks> ArrayRef<C, L> {
 
     #[inline]
     #[track_caller]
-    #[must_use]
     pub fn exact_chunks_mut(
         &mut self,
         chunk_shape: &L::Shape,
@@ -363,7 +335,6 @@ impl<C: CursorMut, L: ExactChunks> ArrayRef<C, L> {
 
 impl<C: Cursor, L: Windows> ArrayRef<C, L> {
     #[inline]
-    #[must_use]
     pub fn try_windows(
         &self,
         window_shape: &L::Shape,
@@ -374,7 +345,6 @@ impl<C: Cursor, L: Windows> ArrayRef<C, L> {
 
     #[inline]
     #[track_caller]
-    #[must_use]
     pub fn windows(&self, window_shape: &L::Shape) -> Tiles<'_, C, L::Outer, L::Window> {
         let Some(plan) = self.0.layout.windows_plan(window_shape) else {
             panic_invalid_tile_shape("windows", window_shape, self.0.layout.shape());
@@ -386,7 +356,6 @@ impl<C: Cursor, L: Windows> ArrayRef<C, L> {
 
 impl<C: CursorMut, L: Windows> ArrayRef<C, L> {
     #[inline]
-    #[must_use]
     pub fn try_windows_mut(
         &mut self,
         window_shape: &L::Shape,
@@ -397,7 +366,6 @@ impl<C: CursorMut, L: Windows> ArrayRef<C, L> {
 
     #[inline]
     #[track_caller]
-    #[must_use]
     pub fn windows_mut(
         &mut self,
         window_shape: &L::Shape,
@@ -461,7 +429,6 @@ impl<C: Cursor + fmt::Debug, L: Layout + fmt::Debug> fmt::Debug for ArrayView<'_
 }
 
 impl<'a, C: Cursor, L: Layout> ArrayView<'a, C, L> {
-    #[must_use]
     pub fn try_new<S>(storage: &'a S, layout: L, zero_position: usize) -> Option<Self>
     where
         S: CursorStorage<Cursor = C>,
@@ -475,7 +442,6 @@ impl<'a, C: Cursor, L: Layout> ArrayView<'a, C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub const unsafe fn from_raw_parts(cursor: C, layout: L) -> Self {
         Self {
             parts: ArrayPartsSized::new(cursor, layout),
@@ -484,14 +450,12 @@ impl<'a, C: Cursor, L: Layout> ArrayView<'a, C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn into_parts(self) -> (C, L) {
         (self.parts.cursor, self.parts.layout)
     }
 }
 
 impl<'a, T, L: Layout> ArrayView<'a, PtrCursor<T>, L> {
-    #[must_use]
     pub fn try_from_slice(slice: &'a [T], layout: L, zero_position: usize) -> Option<Self> {
         validate_cursor_storage_layout(&slice, &layout, zero_position)?;
         let cursor = unsafe { slice.cursor_at(zero_position) };
@@ -561,7 +525,6 @@ impl<C: CursorMut + fmt::Debug, L: Layout + fmt::Debug> fmt::Debug for ArrayView
 }
 
 impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
-    #[must_use]
     pub fn try_new<S>(storage: &'a mut S, layout: L, zero_position: usize) -> Option<Self>
     where
         S: CursorStorageMut<Cursor = C>,
@@ -578,7 +541,6 @@ impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub const unsafe fn from_raw_parts(cursor: C, layout: L) -> Self {
         Self {
             parts: ArrayPartsSized::new(cursor, layout),
@@ -587,14 +549,12 @@ impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn into_parts(self) -> (C, L) {
         (self.parts.cursor, self.parts.layout)
     }
 }
 
 impl<'a, T, L: Layout> ArrayViewMut<'a, PtrCursor<T>, L> {
-    #[must_use]
     pub fn try_from_slice(mut slice: &'a mut [T], layout: L, zero_position: usize) -> Option<Self> {
         if !layout.is_unique() {
             return None;
@@ -680,7 +640,6 @@ where
 }
 
 impl<O: StableStorage, L: Layout> Array<O, L> {
-    #[must_use]
     pub fn try_new(owner: O, layout: L, zero_position: usize) -> Option<Self> {
         if !layout.is_unique() {
             return None;
@@ -694,13 +653,11 @@ impl<O: StableStorage, L: Layout> Array<O, L> {
     }
 
     #[inline]
-    #[must_use]
     pub const fn owner(&self) -> &O {
         &self.owner
     }
 
     #[inline]
-    #[must_use]
     pub unsafe fn from_raw_parts(parts: RawArrayParts<O::Cursor, L>, owner: O) -> Self {
         Self {
             parts: parts.0,
@@ -709,7 +666,6 @@ impl<O: StableStorage, L: Layout> Array<O, L> {
     }
 
     #[inline]
-    #[must_use]
     pub fn into_parts(self) -> (O, L) {
         (self.owner, self.parts.layout)
     }
@@ -756,7 +712,6 @@ impl<O: StableStorage, L: Layout> IndexSpace for Array<O, L> {
     }
 }
 
-#[must_use]
 pub fn validate_cursor_storage_layout<S: CursorStorage, L: Layout>(
     storage: &S,
     layout: &L,

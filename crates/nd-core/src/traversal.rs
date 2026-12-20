@@ -26,12 +26,10 @@ impl<'a, T> SliceWriter<'a, T> {
         Self { buf, written: 0 }
     }
 
-    #[must_use]
     pub const fn written(&self) -> usize {
         self.written
     }
 
-    #[must_use]
     pub const fn remaining(&self) -> usize {
         self.buf.len() - self.written
     }

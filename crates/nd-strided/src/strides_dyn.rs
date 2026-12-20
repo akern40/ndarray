@@ -12,17 +12,14 @@ use crate::{Strides, StridesN};
 pub struct StridesDyn(AxisValuesDyn<isize>);
 
 impl StridesDyn {
-    #[must_use]
     pub fn new(values: &[isize]) -> Self {
         Self(AxisValuesDyn::new(values))
     }
 
-    #[must_use]
     pub fn as_slice(&self) -> &[isize] {
         self.0.as_slice()
     }
 
-    #[must_use]
     pub fn into_boxed_slice(self) -> Box<[isize]> {
         self.0.into_boxed_slice()
     }
@@ -43,17 +40,14 @@ impl StridesDyn {
         self.0.permute_values(order).map(Self)
     }
 
-    #[must_use]
     pub fn row_major<S: Shape + ?Sized>(shape: &S) -> Option<Self> {
         Self::contiguous(shape, Order::RowMajor)
     }
 
-    #[must_use]
     pub fn col_major<S: Shape + ?Sized>(shape: &S) -> Option<Self> {
         Self::contiguous(shape, Order::ColMajor)
     }
 
-    #[must_use]
     pub fn contiguous<S: Shape + ?Sized>(shape: &S, order: Order) -> Option<Self> {
         let mut lens = Vec::with_capacity(shape.ndim());
         lens.extend(shape.iter_lens());

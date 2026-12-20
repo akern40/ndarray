@@ -91,19 +91,16 @@ impl<T> fmt::Debug for PtrCursor<T> {
 
 impl<T> PtrCursor<T> {
     #[inline]
-    #[must_use]
     pub const fn from_ptr(ptr: NonNull<T>) -> Self {
         Self { ptr }
     }
 
     #[inline]
-    #[must_use]
     pub const fn as_ptr(self) -> NonNull<T> {
         self.ptr
     }
 
     #[inline]
-    #[must_use]
     pub unsafe fn as_slice<'a>(self, len: usize) -> &'a [T]
     where
         T: 'a,

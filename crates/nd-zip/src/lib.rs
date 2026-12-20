@@ -31,15 +31,12 @@ pub unsafe trait Producer: Sized {
 
     const CAN_COALESCE: bool = true;
 
-    #[must_use]
     fn shape(&self) -> &Self::Shape;
 
-    #[must_use]
     fn axis_stride(&self, _axis: usize) -> Option<isize> {
         None
     }
 
-    #[must_use]
     fn into_cursor(self) -> Self::Cursor;
 
     fn into_items(self, order: Order) -> Self::IntoItems;
@@ -67,7 +64,6 @@ pub unsafe trait Producer: Sized {
 }
 
 pub unsafe trait SplitProducer: Producer {
-    #[must_use]
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)>;
 }
 
@@ -1067,6 +1063,7 @@ fn shapes_equal<A: Shape, B: Shape>(a: &A, b: &B) -> bool {
 }
 
 #[derive(Debug)]
+#[must_use = "zippers are lazy and do nothing unless consumed"]
 pub struct Zip<P> {
     producers: P,
 }
@@ -1316,7 +1313,6 @@ pub struct ZipIntoIter<I> {
 macro_rules! impl_zip_arity {
     ($k:expr; $(($P:ident, $p:ident, $c:ident, $l:ident, $r:ident, $i:tt)),+) => {
         impl<$($P: Producer),+> Zip<($($P,)+)> {
-            #[must_use]
             pub fn shape(&self) -> &P0::Shape {
                 self.producers.0.shape()
             }
@@ -1334,7 +1330,6 @@ macro_rules! impl_zip_arity {
             }
 
             #[track_caller]
-            #[must_use]
             pub fn split_at(self, axis: usize, index: usize) -> (Self, Self)
             where
                 $($P: SplitProducer,)+
@@ -1348,7 +1343,6 @@ macro_rules! impl_zip_arity {
             }
 
             #[inline]
-            #[must_use]
             pub fn iter_ord(self, order: Order) -> ZipIter<($($P,)+)> {
                 ZipIter {
                     producers: self.producers,
@@ -1357,7 +1351,6 @@ macro_rules! impl_zip_arity {
             }
 
             #[inline]
-            #[must_use]
             pub fn iter_unord(self) -> ZipIter<($($P,)+)> {
                 ZipIter {
                     producers: self.producers,
@@ -1709,7 +1702,6 @@ macro_rules! impl_zip_and {
             }
 
             #[track_caller]
-            #[must_use]
             pub fn and<$Q: Producer>(self, next: $Q) -> Zip<($($P,)+ $Q,)> {
                 if !shapes_equal(self.producers.0.shape(), next.shape()) {
                     panic_zip_shape_mismatch(self.producers.0.shape(), next.shape());

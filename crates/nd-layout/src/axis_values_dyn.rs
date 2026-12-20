@@ -10,7 +10,6 @@ pub struct AxisValuesDyn<T> {
 }
 
 impl<T> AxisValuesDyn<T> {
-    #[must_use]
     pub fn as_slice(&self) -> &[T] {
         &self.values
     }
@@ -19,12 +18,10 @@ impl<T> AxisValuesDyn<T> {
         &mut self.values
     }
 
-    #[must_use]
     pub fn into_boxed_slice(self) -> Box<[T]> {
         self.values
     }
 
-    #[must_use]
     pub fn with_value(mut self, axis: usize, value: T) -> Option<Self> {
         let slot = self.values.get_mut(axis)?;
         *slot = value;
@@ -33,7 +30,6 @@ impl<T> AxisValuesDyn<T> {
 }
 
 impl<T: Clone> AxisValuesDyn<T> {
-    #[must_use]
     pub fn new(values: &[T]) -> Self {
         Self {
             values: values.into(),
@@ -96,7 +92,6 @@ impl<T: Clone> AxisValuesDyn<T> {
         self
     }
 
-    #[must_use]
     pub fn swap_values(mut self, first: usize, second: usize) -> Option<Self> {
         let ndim = self.values.len();
         if first >= ndim || second >= ndim {
@@ -106,7 +101,6 @@ impl<T: Clone> AxisValuesDyn<T> {
         Some(self)
     }
 
-    #[must_use]
     pub fn permute_values(self, order: &[usize]) -> Option<Self> {
         let ndim = self.values.len();
         if order.len() != ndim {
