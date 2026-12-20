@@ -1,27 +1,44 @@
 use hegel::{TestCase, generators as gs};
 use nd_layout::{
-    CoBroadcast, CoBroadcastTarget, CoBroadcastTo, ConstRank, InsertShapeAxis, Ranked,
-    RemoveShapeAxis, ReorderShape, ResizeAxis, SelectAxis, Shape, ShapeN,
+    CoBroadcast, CoBroadcastTo, ConstRank, InsertShapeAxis, Ranked, RemoveShapeAxis, ReorderShape,
+    ResizeAxis, SelectAxis, Shape, ShapeN, TryFromAxisLens,
 };
 
 #[test]
-fn broadcast_target_constructor_pads_and_checks_rank_before_calling() {
+fn shape_constructor_uses_exact_rank() {
     assert_eq!(
-        ShapeN::<4>::try_from_fn(2, |axis| Some(axis + 2)),
-        Some(ShapeN::new([1, 1, 2, 3]))
+        ShapeN::<4>::try_from_fn(4, |axis| Some(axis + 2)),
+        Some(ShapeN::new([2, 3, 4, 5]))
     );
     assert_eq!(ShapeN::<2>::try_from_fn(3, |_| unreachable!()), None);
     assert_eq!(
-        ShapeN::<2>::try_from_fn(0, |_| unreachable!()),
-        Some(ShapeN::new([1, 1]))
+        ShapeN::<0>::try_from_fn(0, |_| unreachable!()),
+        Some(ShapeN::new([]))
     );
     assert_eq!(
-        ShapeN::<4>::try_from_fn(3, |axis| match axis {
+        ShapeN::<4>::try_from_fn(4, |axis| match axis {
             0 => Some(2),
             1 => None,
             _ => unreachable!(),
         }),
         None
+    );
+}
+
+#[hegel::test]
+fn shape_constructor_round_trips_only_at_matching_rank(tc: TestCase) {
+    let shape = ShapeN::<4>::new(tc.draw(gs::arrays(gs::integers::<usize>())));
+    let ndim = tc.draw(gs::integers::<usize>().max_value(8));
+    assert_eq!(
+        ShapeN::try_from_fn(shape.ndim(), |i| shape.axis_len(i)),
+        Some(shape)
+    );
+    assert_eq!(
+        ShapeN::try_from_fn(ndim, |i| {
+            assert_eq!(ndim, shape.ndim());
+            shape.axis_len(i)
+        }),
+        (ndim == shape.ndim()).then_some(shape)
     );
 }
 

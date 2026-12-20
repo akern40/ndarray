@@ -36,8 +36,8 @@ pub use layout::{DensePlacement, Layout};
 pub use order::Order;
 pub use rank::{ConstRank, DynRank, Rank, Ranked};
 pub use shape::{
-    CoBroadcast, CoBroadcastTarget, CoBroadcastTo, InsertShapeAxis, RemoveShapeAxis, ReorderShape,
-    ResizeAxis, Shape, ShapeN,
+    CoBroadcast, CoBroadcastTo, InsertShapeAxis, RemoveShapeAxis, ReorderShape, ResizeAxis, Shape,
+    ShapeN, TryFromAxisLens,
 };
 #[cfg(feature = "alloc")]
 pub use shape_dyn::ShapeDyn;

@@ -1,6 +1,6 @@
 #[cfg(feature = "alloc")]
 use crate::ShapeDyn;
-use crate::{AxisValuesN, Ranked};
+use crate::{AxisValuesN, Rank, Ranked};
 
 pub trait Shape: Ranked + Eq {
     type Iter<'a>: Iterator<Item = usize>
@@ -60,24 +60,21 @@ pub trait CoBroadcast<Rhs: Shape>: Shape {
 }
 
 pub trait CoBroadcastTo<Rhs: Shape>: Shape {
-    fn co_broadcast_to<T: CoBroadcastTarget>(&self, other: &Rhs) -> Option<T>;
+    fn co_broadcast_to<T: TryFromAxisLens>(&self, other: &Rhs) -> Option<T>;
 }
 
-pub trait CoBroadcastTarget: Shape {
-    fn try_from_fn<F>(ndim: usize, f: F) -> Option<Self>
-    where
-        F: FnMut(usize) -> Option<usize>,
-        Self: Sized;
+pub trait TryFromAxisLens: Shape + Sized {
+    fn try_from_fn<F: FnMut(usize) -> Option<usize>>(ndim: usize, f: F) -> Option<Self>;
 }
 
 impl<Lhs: Shape, Rhs: Shape> CoBroadcastTo<Rhs> for Lhs {
     #[inline]
-    fn co_broadcast_to<T: CoBroadcastTarget>(&self, other: &Rhs) -> Option<T> {
+    fn co_broadcast_to<T: TryFromAxisLens>(&self, other: &Rhs) -> Option<T> {
         let lhs_rank = self.ndim();
         let rhs_rank = other.ndim();
-        let rank = lhs_rank.max(rhs_rank);
-        let lhs_pad = rank - lhs_rank;
-        let rhs_pad = rank - rhs_rank;
+        let rank = T::NDim::N.unwrap_or(lhs_rank.max(rhs_rank));
+        let lhs_pad = rank.checked_sub(lhs_rank)?;
+        let rhs_pad = rank.checked_sub(rhs_rank)?;
         T::try_from_fn(rank, |axis| {
             let a = match axis.checked_sub(lhs_pad) {
                 Some(axis) => self.axis_len(axis)?,
@@ -184,15 +181,14 @@ impl<const N: usize> CoBroadcast<Self> for ShapeN<N> {
     }
 }
 
-impl<const N: usize> CoBroadcastTarget for ShapeN<N> {
+impl<const N: usize> TryFromAxisLens for ShapeN<N> {
     #[inline]
-    fn try_from_fn<F>(ndim: usize, mut f: F) -> Option<Self>
-    where
-        F: FnMut(usize) -> Option<usize>,
-    {
-        let pad = N.checked_sub(ndim)?;
-        let mut out = [1; N];
-        for (axis, dst) in out.iter_mut().skip(pad).enumerate() {
+    fn try_from_fn<F: FnMut(usize) -> Option<usize>>(ndim: usize, mut f: F) -> Option<Self> {
+        if ndim != N {
+            return None;
+        }
+        let mut out = [0; N];
+        for (axis, dst) in out.iter_mut().enumerate() {
             *dst = f(axis)?;
         }
         Some(Self::new(out))

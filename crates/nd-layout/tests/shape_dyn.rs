@@ -2,12 +2,12 @@
 
 use hegel::{TestCase, generators as gs};
 use nd_layout::{
-    CoBroadcast, CoBroadcastTarget, CoBroadcastTo, DynRank, InsertShapeAxis, Rank, Ranked,
-    RemoveShapeAxis, ReorderShape, ResizeAxis, SelectAxis, Shape, ShapeDyn, ShapeN,
+    CoBroadcast, CoBroadcastTo, DynRank, InsertShapeAxis, Rank, Ranked, RemoveShapeAxis,
+    ReorderShape, ResizeAxis, SelectAxis, Shape, ShapeDyn, ShapeN, TryFromAxisLens,
 };
 
 #[test]
-fn dynamic_broadcast_target_constructor_uses_exact_rank() {
+fn dynamic_shape_constructor_uses_exact_rank() {
     assert_eq!(
         ShapeDyn::try_from_fn(2, |axis| Some(axis + 2)),
         Some(ShapeDyn::new(&[2, 3]))
@@ -22,6 +22,19 @@ fn dynamic_broadcast_target_constructor_uses_exact_rank() {
             None
         }),
         None
+    );
+}
+
+#[hegel::test]
+fn dynamic_shape_constructor_round_trips(tc: TestCase) {
+    let ndim = tc.draw(gs::integers::<usize>().max_value(12));
+    let lens: Vec<_> = (0..ndim)
+        .map(|_| tc.draw(gs::integers::<usize>()))
+        .collect();
+    let shape = ShapeDyn::from(lens);
+    assert_eq!(
+        ShapeDyn::try_from_fn(shape.ndim(), |i| shape.axis_len(i)),
+        Some(shape)
     );
 }
 

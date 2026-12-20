@@ -1,8 +1,8 @@
 use alloc::vec::Vec;
 
 use crate::{
-    AxisValuesDyn, CoBroadcast, CoBroadcastTarget, CoBroadcastTo, InsertShapeAxis, Ranked,
-    RemoveShapeAxis, ReorderShape, ResizeAxis, Shape, ShapeN,
+    AxisValuesDyn, CoBroadcast, CoBroadcastTo, InsertShapeAxis, Ranked, RemoveShapeAxis,
+    ReorderShape, ResizeAxis, Shape, ShapeN, TryFromAxisLens,
 };
 
 pub type ShapeDyn = AxisValuesDyn<usize>;
@@ -115,12 +115,9 @@ impl<const M: usize> CoBroadcast<ShapeN<M>> for ShapeDyn {
     }
 }
 
-impl CoBroadcastTarget for ShapeDyn {
+impl TryFromAxisLens for ShapeDyn {
     #[inline]
-    fn try_from_fn<F>(ndim: usize, mut f: F) -> Option<Self>
-    where
-        F: FnMut(usize) -> Option<usize>,
-    {
+    fn try_from_fn<F: FnMut(usize) -> Option<usize>>(ndim: usize, mut f: F) -> Option<Self> {
         let mut out = Vec::with_capacity(ndim);
         for axis in 0..ndim {
             out.push(f(axis)?);
