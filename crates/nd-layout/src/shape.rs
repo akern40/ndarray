@@ -1,3 +1,5 @@
+//! Axis-length geometry and structural shape transformations.
+
 #[cfg(feature = "alloc")]
 use crate::ShapeDyn;
 use crate::{AxisValuesN, Ranked};
