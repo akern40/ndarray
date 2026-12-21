@@ -85,6 +85,7 @@ pub trait ResizeAxis: Shape + Sized {
     /// );
     /// assert_eq!(shape.resize_axis(3, 5), None);
     /// ```
+    #[must_use]
     fn resize_axis(self, axis: usize, len: usize) -> Option<Self>;
 }
 
@@ -100,6 +101,7 @@ pub trait ReorderShape: Shape + Sized {
     ///
     /// assert_eq!(shape.reverse_axes(), ShapeN::new([4, 3, 2]));
     /// ```
+    #[must_use]
     fn reverse_axes(self) -> Self;
 
     /// Swap two axes; returns `None` if either provided axis is out of bounds.
@@ -113,6 +115,7 @@ pub trait ReorderShape: Shape + Sized {
     /// assert_eq!(shape.swap_axes(0, 1), Some(ShapeN::new([3, 2, 4])));
     /// assert_eq!(shape.swap_axes(3, 4), None);
     /// ```
+    #[must_use]
     fn swap_axes(self, first: usize, second: usize) -> Option<Self>;
 
     /// Permute axes: the output axis `i` will have length `self[order[i]]`.
@@ -128,6 +131,7 @@ pub trait ReorderShape: Shape + Sized {
     /// assert_eq!(shape.permute_axes(&[2, 0, 1]), Some(ShapeN::new([4, 2, 3])));
     /// assert_eq!(shape.permute_axes(&[3, 4, 5]), None);
     /// ```
+    #[must_use]
     fn permute_axes(self, order: &[usize]) -> Option<Self>;
 }
 
@@ -147,6 +151,7 @@ pub trait RemoveShapeAxis: Shape {
     /// assert_eq!(shape.remove_axis(0), Some(ShapeN::new([3, 4])));
     /// assert_eq!(shape.remove_axis(3), None);
     /// ```
+    #[must_use]
     fn remove_axis(self, axis: usize) -> Option<Self::Removed>;
 }
 
@@ -170,6 +175,7 @@ pub trait InsertShapeAxis: Shape {
     /// assert_eq!(shape.insert_axis(0, 5), Some(ShapeN::new([5, 2, 3, 4])));
     /// assert_eq!(shape.insert_axis(4, 5), None);
     /// ```
+    #[must_use]
     fn insert_axis(self, axis: usize, len: usize) -> Option<Self::Inserted>;
 }
 

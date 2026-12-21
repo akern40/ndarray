@@ -9,6 +9,7 @@ and its current design is settled; changing it needs a new design discussion.
 |---|---|---|
 | `order.rs` | done | `Order` is a plain two-variant enum: `RowMajor`, `ColMajor`. |
 | `rank.rs` | done | `Rank` is a type-level marker (`ConstRank<N>`, `DynRank`) exposing `const N: Option<usize>`; `Ranked` gives a value its `NDim: Rank` and runtime `ndim()`, with a blanket impl for `&T`. |
+| `shape.rs` | done | `Shape` is read-only axis-length geometry with `ndim`/`axis_len`/`iter_lens` consistency and checked `size` (rank 0 has size 1). Rank-preserving resize/reorder operations return `Self`; rank-changing insert/remove use associated output types and fixed-rank step impls through rank 12. Construction, destructuring, and fixed↔dynamic conversion stay concrete and explicit; there is no generic owned-shape or pattern-matching abstraction. |
 
 ## Pending notes for later files
 
