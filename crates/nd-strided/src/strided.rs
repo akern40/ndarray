@@ -423,7 +423,7 @@ unsafe impl Windows for StridedLayoutDyn {
 unsafe impl<Sh, St> AxisChunks for StridedLayout<Sh, St>
 where
     Self: Layout<Shape = Sh>,
-    Sh: ResizeAxis<Resized = Sh> + Clone,
+    Sh: ResizeAxis + Clone,
     St: Strides<NDim = Sh::NDim> + Clone,
 {
     fn axis_chunks_plan(&self, axis: usize, chunk_size: usize) -> Option<AxisChunkPlan<Self>> {
@@ -479,7 +479,7 @@ where
 unsafe impl<Sh, St> AxisWindows for StridedLayout<Sh, St>
 where
     Self: Layout<Shape = Sh>,
-    Sh: ResizeAxis<Resized = Sh> + Clone,
+    Sh: ResizeAxis + Clone,
     St: Strides<NDim = Sh::NDim> + Clone,
 {
     type Outer = LaneLayout;

@@ -178,7 +178,7 @@ impl<T: MergeAxes> AxisSelection<T> {
 }
 
 impl<T: ResizeAxis> AxisSelection<T> {
-    pub fn resize(self, len: usize) -> Option<T::Resized> {
+    pub fn resize(self, len: usize) -> Option<T> {
         self.target.resize_axis(self.axis, len)
     }
 }

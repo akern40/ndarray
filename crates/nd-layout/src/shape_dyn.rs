@@ -36,25 +36,21 @@ impl Shape for AxisValuesDyn<usize> {
 }
 
 impl ResizeAxis for ShapeDyn {
-    type Resized = Self;
-
-    fn resize_axis(self, axis: usize, len: usize) -> Option<Self::Resized> {
+    fn resize_axis(self, axis: usize, len: usize) -> Option<Self> {
         self.with_value(axis, len)
     }
 }
 
 impl ReorderShape for ShapeDyn {
-    type Reordered = Self;
-
-    fn reverse_axes(self) -> Self::Reordered {
+    fn reverse_axes(self) -> Self {
         AxisValuesDyn::reverse_values(self)
     }
 
-    fn swap_axes(self, first: usize, second: usize) -> Option<Self::Reordered> {
+    fn swap_axes(self, first: usize, second: usize) -> Option<Self> {
         AxisValuesDyn::swap_values(self, first, second)
     }
 
-    fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered> {
+    fn permute_axes(self, order: &[usize]) -> Option<Self> {
         AxisValuesDyn::permute_values(self, order)
     }
 }
