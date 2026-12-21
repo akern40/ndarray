@@ -8,10 +8,10 @@ use alloc::vec::Vec;
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
 use nd_layout::{
-    AffineAxis, AffinePlan, AffineTraversal, AxisChunkPlan, AxisChunks, AxisWindows, Broadcast,
-    ExactChunks, IndexAxis, IndexSpace, InsertAxis, InvertAxis, LaneLayout, LanePlan, Lanes,
-    Layout, MergeAxes, Order, Ranked, ReorderAxes, ReorderShape, Reshape, ResizeAxis, Shape,
-    ShapeN, SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis, TilePlan, Windows,
+    AffineAxis, AffinePlan, AffineTraversal, AxisChunkPlan, AxisChunks, AxisWindows, ExactChunks,
+    IndexAxis, IndexSpace, InsertAxis, InvertAxis, LaneLayout, LanePlan, Lanes, Layout, MergeAxes,
+    Order, Ranked, ReorderAxes, ReorderShape, Reshape, ResizeAxis, Shape, ShapeN, SliceAxis,
+    SplitAt, SplitAxis, SplitLayouts, StepAxis, TilePlan, Windows,
 };
 
 #[cfg(feature = "alloc")]
@@ -1949,38 +1949,6 @@ fn compute_merge_axis(
     Some((new_len, stride_into))
 }
 
-fn fill_broadcast_strides(
-    src_shape: &[usize],
-    src_strides: &[isize],
-    dst_shape: &[usize],
-    dst_strides: &mut [isize],
-) -> Option<bool> {
-    let pad = dst_shape.len().checked_sub(src_shape.len())?;
-    let mut dst_has_zero = false;
-
-    for (dst_len, dst_stride) in dst_shape.iter().zip(dst_strides.iter_mut()).take(pad) {
-        dst_has_zero |= *dst_len == 0;
-        *dst_stride = 0;
-    }
-
-    for ((src_len, src_stride), (dst_len, dst_stride)) in src_shape
-        .iter()
-        .zip(src_strides.iter())
-        .zip(dst_shape.iter().zip(dst_strides.iter_mut()).skip(pad))
-    {
-        dst_has_zero |= *dst_len == 0;
-        if *src_len == *dst_len {
-            *dst_stride = *src_stride;
-        } else if *src_len == 1 {
-            *dst_stride = 0;
-        } else {
-            return None;
-        }
-    }
-
-    Some(dst_has_zero)
-}
-
 fn compute_reshape_strides(
     src_shape: &[usize],
     src_strides: &[isize],
@@ -2383,109 +2351,6 @@ impl MergeAxes for StridedLayoutDyn {
             shape: ShapeDyn::from(shape),
             strides: StridesDyn::from(strides),
             offset_bounds: self.offset_bounds,
-        })
-    }
-}
-
-unsafe impl<const N: usize, const M: usize> Broadcast<ShapeN<M>> for StridedLayoutN<N> {
-    type Broadcasted = StridedLayoutN<M>;
-
-    fn broadcast_to(self, target: ShapeN<M>) -> Option<Self::Broadcasted> {
-        let mut strides = [0; M];
-        let dst_has_zero = fill_broadcast_strides(
-            self.shape.as_array(),
-            self.strides.as_array(),
-            target.as_array(),
-            &mut strides,
-        )?;
-        let offset_bounds = if dst_has_zero {
-            None
-        } else {
-            self.offset_bounds
-        };
-
-        Some(StridedLayout {
-            shape: target,
-            strides: StridesN::new(strides),
-            offset_bounds,
-        })
-    }
-}
-
-#[cfg(feature = "alloc")]
-unsafe impl<const N: usize> Broadcast<ShapeDyn> for StridedLayoutN<N> {
-    type Broadcasted = StridedLayoutDyn;
-
-    fn broadcast_to(self, target: ShapeDyn) -> Option<Self::Broadcasted> {
-        let mut strides = vec![0; target.ndim()];
-        let dst_has_zero = fill_broadcast_strides(
-            self.shape.as_array(),
-            self.strides.as_array(),
-            target.as_slice(),
-            &mut strides,
-        )?;
-        let offset_bounds = if dst_has_zero {
-            None
-        } else {
-            self.offset_bounds
-        };
-
-        Some(StridedLayout {
-            shape: target,
-            strides: StridesDyn::from(strides),
-            offset_bounds,
-        })
-    }
-}
-
-#[cfg(feature = "alloc")]
-unsafe impl<const M: usize> Broadcast<ShapeN<M>> for StridedLayoutDyn {
-    type Broadcasted = StridedLayoutN<M>;
-
-    fn broadcast_to(self, target: ShapeN<M>) -> Option<Self::Broadcasted> {
-        let mut strides = [0; M];
-        let dst_has_zero = fill_broadcast_strides(
-            self.shape.as_slice(),
-            self.strides.as_slice(),
-            target.as_array(),
-            &mut strides,
-        )?;
-        let offset_bounds = if dst_has_zero {
-            None
-        } else {
-            self.offset_bounds
-        };
-
-        Some(StridedLayout {
-            shape: target,
-            strides: StridesN::new(strides),
-            offset_bounds,
-        })
-    }
-}
-
-#[cfg(feature = "alloc")]
-unsafe impl Broadcast<ShapeDyn> for StridedLayoutDyn {
-    type Broadcasted = Self;
-
-    fn broadcast_to(self, target: ShapeDyn) -> Option<Self::Broadcasted> {
-        let mut strides = vec![0; target.ndim()];
-        let dst_has_zero = fill_broadcast_strides(
-            self.shape.as_slice(),
-            self.strides.as_slice(),
-            target.as_slice(),
-            &mut strides,
-        )?;
-        let offset_bounds = if dst_has_zero {
-            None
-        } else {
-            self.offset_bounds
-        };
-
-        Some(Self {
-            shape: target,
-            strides: StridesDyn::from(strides),
-            offset_bounds,
         })
     }
 }

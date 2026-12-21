@@ -4,9 +4,8 @@ use hegel::{TestCase, generators as gs};
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
 use nd_layout::{
-    AxisSelection, Broadcast, CoBroadcastTo, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout,
-    MergeAxes, Order, ReorderAxes, Reshape, SelectAxis, Shape, ShapeN, SliceAxis, SplitAt,
-    StepAxis,
+    AxisSelection, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout, MergeAxes, Order,
+    ReorderAxes, Reshape, SelectAxis, Shape, ShapeN, SliceAxis, SplitAt, StepAxis,
 };
 #[cfg(feature = "alloc")]
 use nd_strided::StridesDyn;
@@ -1116,95 +1115,6 @@ fn merge_axes_preserves_offsets_when_compatible(tc: TestCase) {
 }
 
 #[hegel::test]
-fn broadcast_preserves_aligned_offsets_and_bounds(tc: TestCase) {
-    let mut middle: [usize; 3] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(3)));
-    let target = ShapeN::new(middle);
-    for len in &mut middle {
-        if tc.draw(gs::booleans()) {
-            *len = 1;
-        }
-    }
-    let [_, m, n] = middle;
-    let src_lengths = [m, n].map(|len| if tc.draw(gs::booleans()) { 1 } else { len });
-    let middle = ShapeN::new(middle);
-    let src_strides: [isize; 2] = tc.draw(gs::arrays(
-        gs::integers::<isize>().min_value(-3).max_value(3),
-    ));
-
-    let Some(layout) = StridedLayout::try_new(ShapeN::new(src_lengths), StridesN::new(src_strides))
-    else {
-        unreachable!()
-    };
-    let Some(broadcasted) = layout.broadcast_to(target) else {
-        unreachable!()
-    };
-    assert_eq!(layout.broadcast_to(*layout.shape()), Some(layout));
-    assert_eq!(
-        layout
-            .broadcast_to(middle)
-            .and_then(|view| view.broadcast_to(target)),
-        Some(broadcasted),
-    );
-
-    let Some(rebuilt) = StridedLayout::try_new(*broadcasted.shape(), *broadcasted.strides()) else {
-        unreachable!()
-    };
-    assert_eq!(broadcasted.offset_bounds(), rebuilt.offset_bounds());
-
-    for idx in RowMajorIndices::new(broadcasted.shape()) {
-        let src_idx = [
-            if src_lengths[0] == 1 { 0 } else { idx[1] },
-            if src_lengths[1] == 1 { 0 } else { idx[2] },
-        ];
-        assert_eq!(broadcasted.offset(&idx), layout.offset(&src_idx));
-    }
-    if target.size().is_some_and(|size| size != 0) {
-        assert_eq!(
-            broadcasted.offsets(Order::RowMajor).collect::<HashSet<_>>(),
-            layout.offsets(Order::RowMajor).collect::<HashSet<_>>(),
-        );
-    }
-
-    #[cfg(feature = "alloc")]
-    {
-        let expected = Some(broadcasted.into_dyn());
-        assert_eq!(layout.broadcast_to(target.into_dyn()), expected);
-        assert_eq!(
-            layout
-                .into_dyn()
-                .broadcast_to(target)
-                .map(StridedLayout::into_dyn),
-            expected
-        );
-        assert_eq!(layout.into_dyn().broadcast_to(target.into_dyn()), expected);
-        let Some(view) = expected else { unreachable!() };
-        let mut actual = view.fold_unordered_runs(Vec::new(), |mut offsets, start, len, stride| {
-            offsets.extend((0..len).map(|i| start + i.cast_signed() * stride));
-            offsets
-        });
-        let mut reference = broadcasted.offsets(Order::RowMajor).collect::<Vec<_>>();
-        actual.sort_unstable();
-        reference.sort_unstable();
-        assert_eq!(actual, reference);
-    }
-}
-
-#[hegel::test]
-fn broadcast_domain_agrees_with_co_broadcast(tc: TestCase) {
-    let source: [usize; 2] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(3)));
-    let target: [usize; 3] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(3)));
-    let source = ShapeN::new(source);
-    let target = ShapeN::new(target);
-    let Some(layout) = StridedLayout::try_new(source, StridesN::new([-4, 1])) else {
-        unreachable!()
-    };
-    assert_eq!(
-        layout.broadcast_to(target).is_some(),
-        source.co_broadcast_to(&target) == Some(target),
-    );
-}
-
-#[hegel::test]
 fn reshape_preserves_offset_sequence_and_bounds(tc: TestCase) {
     let a = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
     let b = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
@@ -1276,8 +1186,6 @@ fn rank_changing_edge_cases_and_rank_12_ceiling() {
     assert_eq!(non_contig.merge_axes(0, 0), None);
     assert_eq!(non_contig.reshape(ShapeN::new([6])), None);
     assert_eq!(non_contig.reshape(ShapeN::new([3, 2])), None);
-    assert_eq!(non_contig.broadcast_to(ShapeN::new([2])), None);
-    assert_eq!(non_contig.broadcast_to(ShapeN::new([4, 3])), None);
 
     let Some(empty) = StridedLayout::try_new(ShapeN::new([2, 0]), StridesN::new([5, 1])) else {
         unreachable!()

@@ -34,9 +34,5 @@ harness = false
 name = "nd_iter"
 harness = false
 
-[[bench]]
-name = "broadcast"
-harness = false
-
 [lints]
 workspace = true

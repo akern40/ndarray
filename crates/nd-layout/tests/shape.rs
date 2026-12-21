@@ -1,7 +1,7 @@
 use hegel::{TestCase, generators as gs};
 use nd_layout::{
-    CoBroadcast, CoBroadcastTo, ConstRank, InsertShapeAxis, Ranked, RemoveShapeAxis, ReorderShape,
-    ResizeAxis, SelectAxis, Shape, ShapeN, TryFromAxisLens,
+    ConstRank, InsertShapeAxis, Ranked, RemoveShapeAxis, ReorderShape, ResizeAxis, SelectAxis,
+    Shape, ShapeN, TryFromAxisLens,
 };
 
 #[test]
@@ -222,44 +222,6 @@ fn insert_and_remove_shape_axis_round_trip(tc: TestCase) {
     );
     assert_eq!(shape.insert_axis(4, inserted_len), None);
     assert_eq!(inserted.remove_axis(4), None);
-}
-
-#[hegel::test]
-fn co_broadcast_is_commutative_and_matches_rules(tc: TestCase) {
-    let a: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(4)));
-    let b: [usize; 4] = tc.draw(gs::arrays(gs::integers::<usize>().max_value(4)));
-    let lhs = ShapeN::new(a);
-    let rhs = ShapeN::new(b);
-
-    let mut expected = [0; 4];
-    let mut compatible = true;
-    for i in 0..4 {
-        if a[i] == b[i] {
-            expected[i] = a[i];
-        } else if a[i] == 1 {
-            expected[i] = b[i];
-        } else if b[i] == 1 {
-            expected[i] = a[i];
-        } else {
-            compatible = false;
-            break;
-        }
-    }
-
-    let result = lhs.co_broadcast(&rhs);
-    assert_eq!(result, rhs.co_broadcast(&lhs));
-    assert_eq!(lhs.co_broadcast(&lhs), Some(lhs));
-    assert_eq!(lhs.co_broadcast_to::<ShapeN<4>>(&rhs), result);
-    assert_eq!(lhs.co_broadcast_to::<ShapeN<3>>(&rhs), None);
-    assert_eq!(
-        lhs.co_broadcast_to::<ShapeN<5>>(&rhs),
-        result.and_then(|s| s.insert_axis(0, 1)),
-    );
-    if compatible {
-        assert_eq!(result, Some(ShapeN::new(expected)));
-    } else {
-        assert_eq!(result, None);
-    }
 }
 
 #[test]

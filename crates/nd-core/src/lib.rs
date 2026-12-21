@@ -9,8 +9,7 @@ mod subview;
 mod traversal;
 
 pub use array::{
-    Array, ArrayRef, ArrayView, ArrayViewMut, CoBroadcastViews, CoBroadcastViewsTo, RawArrayParts,
-    validate_cursor_storage_layout,
+    Array, ArrayRef, ArrayView, ArrayViewMut, RawArrayParts, validate_cursor_storage_layout,
 };
 pub use iter::{Indexed, OffsetIter, OffsetIterMut};
 pub use nd_iter::{

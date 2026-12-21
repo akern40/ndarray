@@ -5,8 +5,7 @@ use alloc::vec::Vec;
 
 use hegel::{TestCase, generators as gs};
 use nd_bits::BitSlice;
-use nd_core::{Array, ArrayView, ArrayViewMut, CoBroadcastViews, CoBroadcastViewsTo};
-use nd_iter::IntoNdIter;
+use nd_core::{Array, ArrayView, ArrayViewMut};
 use nd_layout::{InvertAxis, Layout, Order, ShapeN};
 use nd_owned::OwnedBuf;
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
@@ -132,93 +131,6 @@ fn zip_fold_visits_in_canonical_logical_order() {
             .fold((), |(), &x| visited.push(x));
         assert_eq!(visited, vec![0, 1, 2, 10, 11, 12]);
     }
-}
-
-#[hegel::test]
-fn zip_of_broadcast_views_matches_an_outer_difference(tc: TestCase) {
-    let m = tc.draw(gs::integers::<usize>().max_value(12));
-    let n = tc.draw(gs::integers::<usize>().max_value(12));
-    let col: Vec<i16> = (0..m).map(|_| tc.draw(gs::integers())).collect();
-    let row: Vec<i16> = (0..n).map(|_| tc.draw(gs::integers())).collect();
-    let col_shape = ShapeN::new([m, 1]);
-    let row_shape = ShapeN::new([n]);
-    let col_layout = StridedLayoutN::row_major(col_shape).unwrap();
-    let row_layout = StridedLayoutN::row_major(row_shape).unwrap();
-    let col = ArrayView::try_from_slice(&col, col_layout, 0).unwrap();
-    let row = ArrayView::try_from_slice(&row, row_layout, 0).unwrap();
-    let (broadcast_col, broadcast_row) =
-        CoBroadcastViewsTo::<ShapeN<2>>::co_broadcast_to((col, row)).unwrap();
-    let actual: Vec<_> = Zip::from(broadcast_col)
-        .and(broadcast_row)
-        .into_iter_ord(Order::RowMajor)
-        .into_iter()
-        .map(|(&a, &b)| i32::from(a) - i32::from(b))
-        .collect();
-    let mut expected = Vec::new();
-    for i in 0..m {
-        for j in 0..n {
-            expected
-                .push(i32::from(*col.get(&[i, 0]).unwrap()) - i32::from(*row.get(&[j]).unwrap()));
-        }
-    }
-    assert_eq!(actual, expected);
-}
-
-#[hegel::test]
-fn zip_of_three_co_broadcast_views_matches_projected_indices(tc: TestCase) {
-    let m = tc.draw(gs::integers::<usize>().max_value(8));
-    let n = tc.draw(gs::integers::<usize>().max_value(8));
-    let p = if tc.draw(gs::booleans()) { 1 } else { m };
-    let q = if tc.draw(gs::booleans()) { 1 } else { n };
-    let col_data: Vec<i16> = (0..m).map(|_| tc.draw(gs::integers())).collect();
-    let row_data: Vec<i16> = (0..n).map(|_| tc.draw(gs::integers())).collect();
-    let bias_data: Vec<i16> = (0..p * q).map(|_| tc.draw(gs::integers())).collect();
-    let col_layout = StridedLayoutN::row_major(ShapeN::new([m, 1])).unwrap();
-    let row_layout = StridedLayoutN::row_major(ShapeN::new([1, n])).unwrap();
-    let bias_layout = StridedLayoutN::row_major(ShapeN::new([p, q])).unwrap();
-    let col = ArrayView::try_from_slice(&col_data, col_layout, 0).unwrap();
-    let row = ArrayView::try_from_slice(&row_data, row_layout, 0).unwrap();
-    let bias = ArrayView::try_from_slice(&bias_data, bias_layout, 0).unwrap();
-    let (a, b, c) = (col, row, bias).co_broadcast().unwrap();
-    let actual: Vec<_> = Zip::from(a)
-        .and(b)
-        .and(c)
-        .into_iter_ord(Order::RowMajor)
-        .into_iter()
-        .map(|(&x, &y, &z)| i32::from(x) * i32::from(y) + i32::from(z))
-        .collect();
-    let mut expected = Vec::new();
-    for i in 0..m {
-        for j in 0..n {
-            let x = col.get(&[i, 0]).unwrap();
-            let y = row.get(&[0, j]).unwrap();
-            let z = bias
-                .get(&[if p == 1 { 0 } else { i }, if q == 1 { 0 } else { j }])
-                .unwrap();
-            expected.push(i32::from(*x) * i32::from(*y) + i32::from(*z));
-        }
-    }
-    assert_eq!(actual, expected);
-}
-
-#[test]
-fn co_broadcast_views_rejects_conflict_and_axis_product_overflow() {
-    let left = StridedLayoutN::row_major(ShapeN::new([2])).unwrap();
-    let right = StridedLayoutN::row_major(ShapeN::new([3])).unwrap();
-    let left = ArrayView::try_from_slice(&[0; 2], left, 0).unwrap();
-    let right = ArrayView::try_from_slice(&[0; 3], right, 0).unwrap();
-    assert!((left, right).co_broadcast().is_none());
-
-    let wide = StridedLayoutN::try_new(
-        ShapeN::new([isize::MAX.unsigned_abs(), 0, 1]),
-        StridesN::new([0; 3]),
-    )
-    .unwrap();
-    let tall = StridedLayoutN::try_new(ShapeN::new([1, 0, 2]), StridesN::new([0; 3])).unwrap();
-    let empty: &[i32] = &[];
-    let wide = ArrayView::try_from_slice(empty, wide, 0).unwrap();
-    let tall = ArrayView::try_from_slice(empty, tall, 0).unwrap();
-    assert!((wide, tall).co_broadcast().is_none());
 }
 
 #[test]
