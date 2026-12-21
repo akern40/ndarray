@@ -5,26 +5,95 @@ use alloc::vec::Vec;
 use crate::ShapeDyn;
 use crate::{Layout, Rank, Shape, ShapeN, TryFromAxisLens};
 
+/// Trait for computing a common broadcast target shape for two shapes.
+///
+/// # See also
+///
+/// * [`Broadcast`] for broadcasting a layout to a target shape.
+/// * [`CoBroadcastTo`] for an output-generic version that works across
+///     both fixed-rank and dynamic-rank shapes.
 pub trait CoBroadcast<Rhs: Shape>: Shape {
     /// The type of the target shape.
     type Output: Shape;
 
-    /// Create an appropriate broadcast target shape for both `self` and `other`.
+    /// Create the mutual broadcast target shape for `self` and `other`.
     ///
     /// Returns `None` if the two shapes do not have a common broadcast target.
     ///
-    /// # See also
+    /// # Examples
     ///
-    /// * [`Broadcast`] for broadcasting a layout to a target shape.
-    /// * [`CoBroadcastTo`] for an output-generic version that works across both fixed-rank and dynamic-rank shapes.
+    /// ```
+    /// # use nd_layout::{CoBroadcast, ShapeN};
+    /// let row = ShapeN::new([1, 4]);
+    /// let column = ShapeN::new([3, 1]);
+    ///
+    /// assert_eq!(row.co_broadcast(&column), Some(ShapeN::new([3, 4])));
+    /// assert_eq!(column.co_broadcast(&row), Some(ShapeN::new([3, 4])));
+    ///
+    /// assert_eq!(row.co_broadcast(&ShapeN::new([5, 2])), None);
+    /// ```
     fn co_broadcast(&self, other: &Rhs) -> Option<Self::Output>;
 }
 
+/// Computes a mutual broadcast shape using a caller-selected shape representation.
+///
+/// This is the shape-generic counterpart to [`CoBroadcast`].
+/// Since `CoBroadcastTo` is driven by a caller-selected shape type,
+/// it can represent broadcasts that would not otherwise be representable,
+/// such as broadcasting rank-2 and rank-3 shapes together.
+///
+/// # See also
+///
+/// * [`Broadcast`] for broadcasting a layout to a target shape.
+/// * [`CoBroadcast`] for a more restricted version without generic output.
 pub trait CoBroadcastTo<Rhs: Shape>: Shape {
+    /// Computes the mutual broadcast shape for `self` and `other` as `T`.
+    ///
+    /// If `T` has fixed rank, that rank is used as the broadcast rank;
+    /// otherwise, the maximum of the ranks of `self` and `other` is used.
+    /// Inputs with lower rank are padded with leading-one axes.
+    ///
+    /// Returns `None` if the input shapes are incompatible or if `T` cannot
+    /// represent the required rank.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nd_layout::{CoBroadcastTo, ShapeN};
+    /// let matrix = ShapeN::new([2, 3]);
+    /// let vector = ShapeN::new([3]);
+    ///
+    /// assert_eq!(
+    ///     matrix.co_broadcast_to::<ShapeN<2>>(&vector),
+    ///     Some(ShapeN::new([2, 3]))
+    /// );
+    ///
+    /// assert_eq!(
+    ///     matrix.co_broadcast_to::<ShapeN<3>>(&vector),
+    ///     Some(ShapeN::new([1, 2, 3]))
+    /// );
+    ///
+    /// assert_eq!(matrix.co_broadcast_to::<ShapeN<1>>(&vector), None);
+    /// assert_eq!(
+    ///     ShapeN::new([2]).co_broadcast_to::<ShapeN<1>>(&ShapeN::new([3])),
+    ///     None
+    /// );
+    /// ```
     fn co_broadcast_to<T: TryFromAxisLens>(&self, other: &Rhs) -> Option<T>;
 }
 
+/// Changes a layout to an explicit broadcast target shape.
+///
+/// This is the layout-level counterpart to [`CoBroadcast`]; use that trait
+/// (or [`CoBroadcastTo`]) to compute a target shape, then use this trait
+/// to actually change a layout to that shape.
+///
+/// # Safety
+///
+/// This trait is unsafe to let broadcasted layouts be used without
+/// re-verifying that they are safe for the same storage/cursor combination
 pub unsafe trait Broadcast<S: Shape>: Layout {
+    /// The type of the broadcasted layout.
     type Broadcasted: Layout<Shape = S>;
 
     fn broadcast_to(self, target: S) -> Option<Self::Broadcasted>;
