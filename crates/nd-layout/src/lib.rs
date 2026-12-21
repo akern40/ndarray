@@ -35,9 +35,7 @@ pub use lane_layout::{LaneLayout, LaneOffsets, LanePlan};
 pub use layout::{DensePlacement, Layout};
 pub use order::Order;
 pub use rank::{ConstRank, DynRank, Rank, Ranked};
-pub use shape::{
-    InsertShapeAxis, RemoveShapeAxis, ReorderShape, ResizeAxis, Shape, ShapeN, TryFromAxisLens,
-};
+pub use shape::{InsertShapeAxis, RemoveShapeAxis, ReorderShape, ResizeAxis, Shape, ShapeN};
 #[cfg(feature = "alloc")]
 pub use shape_dyn::ShapeDyn;
 pub use subview_plan::{

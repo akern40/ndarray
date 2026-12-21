@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use crate::{
     AxisValuesDyn, InsertShapeAxis, Ranked, RemoveShapeAxis, ReorderShape, ResizeAxis, Shape,
-    ShapeN, TryFromAxisLens,
+    ShapeN,
 };
 
 pub type ShapeDyn = AxisValuesDyn<usize>;
@@ -17,17 +17,6 @@ impl ShapeDyn {
     pub fn try_into_fixed<const N: usize>(&self) -> Option<ShapeN<N>> {
         let values: [usize; N] = self.as_slice().try_into().ok()?;
         Some(ShapeN::new(values))
-    }
-}
-
-impl TryFromAxisLens for ShapeDyn {
-    #[inline]
-    fn try_from_fn<F: FnMut(usize) -> Option<usize>>(ndim: usize, mut f: F) -> Option<Self> {
-        let mut out = Vec::with_capacity(ndim);
-        for axis in 0..ndim {
-            out.push(f(axis)?);
-        }
-        Some(Self::from(out))
     }
 }
 
