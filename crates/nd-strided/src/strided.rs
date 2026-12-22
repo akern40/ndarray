@@ -1520,20 +1520,14 @@ impl<const N: usize> StridedLayoutN<N> {
 
 #[cfg(feature = "alloc")]
 impl StridedLayoutDyn {
-    fn slice_axis_bounds(self, axis: usize, start: usize, end: usize) -> Option<(Self, isize)> {
+    fn slice_axis_bounds(mut self, axis: usize, start: usize, end: usize) -> Option<(Self, isize)> {
         let axis_len = self.shape.axis_len(axis)?;
         let stride = self.strides.axis_stride(axis)?;
         let (new_len, offset_bounds, translation) =
             compute_slice_range(self.offset_bounds, axis_len, stride, start, end)?;
-        let shape = self.shape.with_value(axis, new_len)?;
-        Some((
-            Self {
-                shape,
-                strides: self.strides,
-                offset_bounds,
-            },
-            translation,
-        ))
+        *self.shape.get_mut(axis)? = new_len;
+        self.offset_bounds = offset_bounds;
+        Some((self, translation))
     }
 }
 
@@ -1669,21 +1663,15 @@ unsafe impl<const N: usize> StepAxis for StridedLayoutN<N> {
 unsafe impl StepAxis for StridedLayoutDyn {
     type Stepped = Self;
 
-    fn step_axis(self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)> {
+    fn step_axis(mut self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)> {
         let axis_len = self.shape.axis_len(axis)?;
         let old_stride = self.strides.axis_stride(axis)?;
         let (new_len, new_stride, offset_bounds, translation) =
             compute_step(self.offset_bounds, axis_len, old_stride, step)?;
-        let shape = self.shape.with_value(axis, new_len)?;
-        let strides = self.strides.with_value(axis, new_stride)?;
-        Some((
-            Self {
-                shape,
-                strides,
-                offset_bounds,
-            },
-            translation,
-        ))
+        *self.shape.get_mut(axis)? = new_len;
+        *self.strides.as_mut_slice().get_mut(axis)? = new_stride;
+        self.offset_bounds = offset_bounds;
+        Some((self, translation))
     }
 }
 
@@ -1722,8 +1710,10 @@ impl SplitAt for StridedLayoutDyn {
         let stride = self.strides.axis_stride(axis)?;
         let (left_bounds, right_bounds, right_translation) =
             compute_split_at(self.offset_bounds, axis_len, stride, index)?;
-        let left_shape = self.shape.clone().with_value(axis, index)?;
-        let right_shape = self.shape.with_value(axis, axis_len - index)?;
+        let mut left_shape = self.shape.clone();
+        *left_shape.get_mut(axis)? = index;
+        let mut right_shape = self.shape;
+        *right_shape.get_mut(axis)? = axis_len - index;
         Some(SplitLayouts::new(
             Self {
                 shape: left_shape,

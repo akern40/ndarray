@@ -189,10 +189,9 @@ fn permute_values_matches_indexed_lookup(tc: TestCase) {
         .iter()
         .map(|&idx| *values.get(idx).unwrap_or(&0))
         .collect();
-    let permuted = AxisValuesDyn::<usize, 4>::new(&values)
-        .permute_values(&order)
-        .map(|v| v.as_slice().to_vec());
-    assert_eq!(permuted, Some(expected));
+    let mut permuted = AxisValuesDyn::<usize, 4>::new(&values);
+    assert_eq!(permuted.permute_values(&order), Some(()));
+    assert_eq!(permuted.as_slice(), expected.as_slice());
 
     let custom_inline: AxisValuesDyn<usize, 2> = AxisValuesDyn::new(&values);
     assert_eq!(custom_inline.as_slice(), values.as_slice());
@@ -204,11 +203,9 @@ fn permute_values_handles_high_rank_above_usize_bits() {
     let values: Vec<usize> = (0..n).collect();
     let order: Vec<usize> = (0..n).map(|i| (i + 7) % n).collect();
 
-    let permuted = ShapeDyn::from(values).permute_values(&order);
-    assert_eq!(
-        permuted.as_ref().map(ShapeDyn::as_slice),
-        Some(order.as_slice())
-    );
+    let mut permuted = ShapeDyn::from(values);
+    assert_eq!(permuted.permute_values(&order), Some(()));
+    assert_eq!(permuted.as_slice(), order.as_slice());
 }
 
 #[hegel::test]
@@ -304,11 +301,18 @@ fn axis_values_dyn_constructors_indexing_and_custom_allocator() {
     assert_eq!(ShapeDyn::from_elem(7_usize, 5).as_slice(), &[7; 5]);
 
     let mut range_test = ShapeDyn::from([10_usize, 20, 30, 40]);
+    assert_eq!(range_test.get(1), Some(&20));
+    assert_eq!(range_test.get(1..3), Some(&[20, 30][..]));
+    assert_eq!(range_test.get(9), None);
+    *range_test.get_mut(0).unwrap() = 12;
+    assert_eq!(range_test[0], 12);
     assert_eq!(&range_test[1..3], &[20, 30]);
     range_test[1..3].copy_from_slice(&[25, 35]);
-    assert_eq!(range_test.as_slice(), &[10, 25, 35, 40]);
+    assert_eq!(range_test.as_slice(), &[12, 25, 35, 40]);
     range_test.as_mut()[0] = 15;
     assert_eq!(range_test[0], 15);
+    assert_eq!(ShapeDyn::from(&[1_usize, 2, 3]).as_slice(), &[1, 2, 3]);
+    assert_eq!(ShapeDyn::from(&vec![4_usize, 5, 6]).as_slice(), &[4, 5, 6]);
     range_test.truncate(2);
     assert_eq!(range_test.as_slice(), &[15, 25]);
     range_test.extend([35, 45]);

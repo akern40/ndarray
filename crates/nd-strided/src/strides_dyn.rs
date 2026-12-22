@@ -33,20 +33,24 @@ impl StridesDyn {
         self.0.try_remove(axis)
     }
 
-    pub(crate) fn with_value(self, axis: usize, value: isize) -> Option<Self> {
-        self.0.with_value(axis, value).map(Self)
+    pub(crate) fn with_value(mut self, axis: usize, value: isize) -> Option<Self> {
+        *self.0.get_mut(axis)? = value;
+        Some(self)
     }
 
-    pub(crate) fn reverse_axes(self) -> Self {
-        Self(self.0.reverse_values())
+    pub(crate) fn reverse_axes(mut self) -> Self {
+        self.0.reverse_values();
+        self
     }
 
-    pub(crate) fn swap_axes(self, first: usize, second: usize) -> Option<Self> {
-        self.0.swap_values(first, second).map(Self)
+    pub(crate) fn swap_axes(mut self, first: usize, second: usize) -> Option<Self> {
+        self.0.swap_values(first, second)?;
+        Some(self)
     }
 
-    pub(crate) fn permute_axes(self, order: &[usize]) -> Option<Self> {
-        self.0.permute_values(order).map(Self)
+    pub(crate) fn permute_axes(mut self, order: &[usize]) -> Option<Self> {
+        self.0.permute_values(order)?;
+        Some(self)
     }
 
     pub fn row_major<S: Shape + ?Sized>(shape: &S) -> Option<Self> {

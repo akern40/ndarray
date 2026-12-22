@@ -94,22 +94,26 @@ impl<const INLINE: usize, A: Allocator> Shape for AxisValuesDyn<usize, INLINE, A
 }
 
 impl<const INLINE: usize, A: Allocator> ResizeAxis for AxisValuesDyn<usize, INLINE, A> {
-    fn resize_axis(self, axis: usize, len: usize) -> Option<Self> {
-        self.with_value(axis, len)
+    fn resize_axis(mut self, axis: usize, len: usize) -> Option<Self> {
+        *self.get_mut(axis)? = len;
+        Some(self)
     }
 }
 
 impl<const INLINE: usize, A: Allocator> ReorderShape for AxisValuesDyn<usize, INLINE, A> {
-    fn reverse_axes(self) -> Self {
-        AxisValuesDyn::reverse_values(self)
+    fn reverse_axes(mut self) -> Self {
+        self.reverse_values();
+        self
     }
 
-    fn swap_axes(self, first: usize, second: usize) -> Option<Self> {
-        AxisValuesDyn::swap_values(self, first, second)
+    fn swap_axes(mut self, first: usize, second: usize) -> Option<Self> {
+        self.swap_values(first, second)?;
+        Some(self)
     }
 
-    fn permute_axes(self, order: &[usize]) -> Option<Self> {
-        AxisValuesDyn::permute_values(self, order)
+    fn permute_axes(mut self, order: &[usize]) -> Option<Self> {
+        self.permute_values(order)?;
+        Some(self)
     }
 }
 
