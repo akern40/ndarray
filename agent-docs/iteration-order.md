@@ -90,7 +90,7 @@ The decisions above were revised twice. First (see `api-strata.md`): within the 
 
 Implementation notes:
 - `Layout::offsets(order)`, `into_offsets(order)`, `fold_ordered_runs(order, ...)`,
-  `AffinePlan::normalize_ordered(order, ...)`, `AffineTraversal::ordered_plan(order)`.
+  `AffinePlan::normalize_ordered(order, ...)`, `Traverse::ordered_plan(order)`.
 - `IndicesIter` carries an `Order` and scans its odometer in the matching direction;
   `indexed_iter(order)` pairs order-matched indices (a mismatch bug was caught here during
   implementation: elements in one order, indices in another).

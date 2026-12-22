@@ -13,7 +13,7 @@ axis-local structural transformations.
 | `IndexSpace` | canonical logical indices, validity, logical enumeration | memory order, offsets, storage |
 | `Layout` | total map from valid logical indices to signed element offsets | memory, elements, storage, allocation |
 | offset | signed displacement in element units from layout offset zero | byte displacement, physical address |
-| `AxisOps` | grouped structural transformations preserving storage identity | pointer manipulation, copying |
+| axis traits | grouped structural transformations preserving storage identity | pointer manipulation, copying |
 
 `DynRank` means rank unknown at compile time. It is not a second runtime source of truth; runtime rank
 comes from shape metadata.
@@ -43,25 +43,11 @@ The current layout surface is intentionally small:
 
 - `offset(&index) -> Option<isize>` is the checked correctness oracle;
 - `offset_unchecked(&index) -> isize` is a safe arithmetic fast path for indices already known valid;
-- `offset_bounds() -> Option<(isize, isize)>` reports inclusive reachable offset bounds, with `None` for
-  empty layouts;
-- `is_unique()` conservatively reports whether distinct valid indices always map to distinct offsets;
-- `forward_contiguous_len()` conservatively reports exact forward contiguity;
-- `offsets()` enumerates logical offsets.
+- `extent() -> Option<Extent>` reports inclusive reachable offsets, with `None` for empty layouts;
+- `is_unique()` conservatively reports whether distinct valid indices always map to distinct offsets.
 
-`offset_unchecked` is not an unsafe memory-access authority. It only skips logical-index validation in
-layout arithmetic. Any future memory-access use that trusts layout correctness will need a deliberately
-designed trusted contract.
-
-### `forward_contiguous_len`
-
-`Some(len)` means logical iteration produces exactly offsets `0..len` in order. The default is `None`.
-Unit-length axes must not block contiguity because their strides are inert: coordinate zero is the only
-valid coordinate. Empty layouts can report length zero and rank-zero layouts length one.
-
-This query exists because contiguous backing memory is an important fast path, but it is not a complete
-traversal capability model. It does not describe inner contiguous runs, page-sized runs, or negative-order
-memory traversal.
+`Layout` is an `unsafe trait`; `layout-safety.md` says what unsafe code relies on. Traversal lives on the
+safe `Traverse` trait, which returns an `AffinePlan`. Contiguity, runs and offsets are queries on the plan.
 
 ## Current layout implementations
 
@@ -101,25 +87,20 @@ Current restrictions and consequences:
 - complete-block geometry makes exact offset bounds easy;
 - reversal and inversion are representation-closed for this restricted form;
 - offset iteration is still generic logical-index-based and is not a performance design;
-- `forward_contiguous_len` remains conservative even though some blocked layouts contain contiguous tiles.
 
 This is evidence that a non-strided layout can implement the same layout and axis-operation traits without
 storage changes. It is not evidence that the final blocked representation is closed under slicing,
 windowing, or the broader structural algebra. Partial blocks will require richer metadata.
 
-## Structural transformations and `AxisOps`
+## Structural transformations
 
 A structural transformation preserves backing-storage identity, inspects no elements, copies or allocates
 no storage, and changes only index-space/layout/placement metadata. If a concrete layout cannot represent
 the result, the operation should report that fact or require explicit materialization; it must not hide a
 copy behind a nominally zero-copy operation.
 
-Current `AxisOps` is a grouped, closed trait with per-operation associated output types:
-
-- `reverse_axes(self) -> Self::Reversed` is infallible for current implementations;
-- `invert_axis(self, axis) -> Option<(Self::Inverted, isize)>` is fallible because signed arithmetic or a
-  concrete representation may be unable to represent the result;
-- `axis(index)` is the validated fluent selector boundary.
+Each transformation is its own safe trait with an associated output type. It takes and returns
+`InBounds`, and reports a result it cannot represent as `None`.
 
 The semantic equation is:
 

@@ -40,11 +40,11 @@ Specialized kernel / integration crates (future: nd-bits, nd-blas, nd-rayon, nd-
 
 - **`nd-layout`** (`#![no_std]`, optional `alloc`): `Rank`, `ConstRank<N>`, `DynRank`, `Ranked`,
   `AxisValuesN` / `AxisValuesDyn`, `Shape`, `ShapeN` / `ShapeDyn`, `IndexSpace`, `Order`, `Layout`,
-  rank-preserving and rank-changing layout/shape transforms, and `AffineTraversal` (`AffinePlan`,
+  rank-preserving and rank-changing layout/shape transforms, and `Traverse` (`AffinePlan`,
   `AffineAxis`, `AffinePlanOffsets`).
 - **`nd-strided`** (`#![no_std]`, optional `alloc` forwarding `nd-layout/alloc`): `Strides`,
   `StridesN` / `StridesDyn`, `Strided`, `StridedLayout<Sh, St>` (`StridedLayoutN`, `StridedLayoutDyn`),
-  and `AffineTraversal` implemented for `StridedLayout`.
+  and `Traverse` implemented for `StridedLayout`.
 - **`nd-storage`** (`#![no_std]`): `Storage`, `RefAccess`, `MutAccess`, `IntoElements`,
   `ContiguousMemory` (`&[T]`, `&mut [T]`, `Vec<T>`), and later `RawCursor` / `RunCursor`,
   `OwnedStorage<T>`, and `BitStorage` / `BitCursor`.
@@ -72,7 +72,7 @@ See `feature-flags.md` for full rationale. Summary of active rules:
 ## Cursors and traversal
 
 - **Capability-based layout evidence**: layouts expose normalized innermost-first `(len, stride)` loop
-  nests via `AffineTraversal` (`ordered_plan` preserves logical order; `unordered_plan` flips negative
+  nests via `Traverse` (`ordered_plan` preserves logical order; `unordered_plan` flips negative
   strides, sorts by `|stride|`, and coalesces for memory locality).
 - **High-level traversal semantics**: methods on `ArrayBase` choose defaults by semantics rather than
   exposing `iter_with(plan)` tokens — `for_each` and `reduce` default to memory order (unordered), while
@@ -108,7 +108,7 @@ See `feature-flags.md` for full rationale. Summary of active rules:
   bounds directly against `slice.len()` on each call.
 - **Minimal `unsafe trait`s**: extract `unsafe trait`s (`RawCursor` / `RunCursor`, and later the layout
   trust boundary) only after concrete implementations establish the exact minimal invariants actually
-  needed (e.g. `offset_bounds` / `AffineTraversal` for reads; `is_unique` for `&mut` traversal).
+  needed (e.g. `extent` / `Traverse` for reads; `is_unique` for `&mut` traversal).
 - **Verification**: every `unsafe` soundness boundary gets Kani proof harnesses (`#[kani::proof]`),
   paired with Hegel property tests (`#[hegel::test]`) and divan/CodSpeed benchmarks.
 
@@ -128,7 +128,7 @@ See `feature-flags.md` for full rationale. Summary of active rules:
 ## Active open questions
 
 1. **Inherent traversal bounds vs. generality**: inherent `fold` / `reduce` / `for_each` / `map` /
-   `collect` on `impl<S: ContiguousMemory, L: AffineTraversal>` cannot have a second inherent impl for
+   `collect` on `impl<S: ContiguousMemory, L: Traverse>` cannot have a second inherent impl for
    non-contiguous storages or non-affine layouts; should they generalize to a single cursor/traversal
    capability trait or rely on `iter()` + extension traits for other `(S, L)` pairs?
 2. **Public collection surface**: whether `SliceWriter` should stay private while `FromArray` and `Map`
