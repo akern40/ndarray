@@ -2,8 +2,6 @@
 
 use core::alloc::Allocator;
 
-use alloc::alloc::Global;
-
 use crate::{
     AxisValuesDyn, InsertShapeAxis, RemoveShapeAxis, ReorderShape, ResizeAxis, Shape, ShapeN,
 };
@@ -30,7 +28,7 @@ use crate::{
 /// * [`ShapeN`]: A shape with a compile-time known rank.
 pub type ShapeDyn = AxisValuesDyn<usize>;
 
-impl<const INLINE: usize> AxisValuesDyn<usize, INLINE, Global> {
+impl<const INLINE: usize, A: Allocator + Default> AxisValuesDyn<usize, INLINE, A> {
     /// Create a dynamic shape from another existing shape.
     ///
     /// This function is mostly useful for converting a shape into a dynamic-rank representation.
@@ -55,6 +53,12 @@ impl<const INLINE: usize> AxisValuesDyn<usize, INLINE, Global> {
 }
 
 impl<const INLINE: usize, A: Allocator> AxisValuesDyn<usize, INLINE, A> {
+    /// Create a dynamic shape from another existing shape using the provided allocator.
+    pub fn from_shape_in<S: Shape + ?Sized>(shape: &S, alloc: A) -> Self {
+        let mut out = Self::with_capacity_in(shape.ndim(), alloc);
+        out.extend(shape.iter_lens());
+        out
+    }
     /// Try to convert this dynamic shape into a fixed-rank shape with requested rank `N`.
     ///
     /// Returns `None` if `N` does not match the dynamic shape's rank.

@@ -96,37 +96,35 @@ impl<T: Hash, const INLINE: usize, A: Allocator> Hash for AxisValuesDyn<T, INLIN
     }
 }
 
-impl<T, const INLINE: usize> Default for AxisValuesDyn<T, INLINE, Global> {
+impl<T, const INLINE: usize, A: Allocator + Default> Default for AxisValuesDyn<T, INLINE, A> {
     fn default() -> Self {
         Self::empty()
     }
 }
 
-impl<T, const INLINE: usize> AxisValuesDyn<T, INLINE, Global> {
+impl<T, const INLINE: usize, A: Allocator + Default> AxisValuesDyn<T, INLINE, A> {
     /// Creates an empty `AxisValuesDyn` with rank 0.
     #[must_use]
-    pub const fn empty() -> Self {
-        Self::empty_in(Global)
+    pub fn empty() -> Self {
+        Self::empty_in(A::default())
     }
 
     /// Creates an empty `AxisValuesDyn` with at least the specified capacity.
     #[must_use]
     pub fn with_capacity(capacity: usize) -> Self {
-        Self::with_capacity_in(capacity, Global)
+        Self::with_capacity_in(capacity, A::default())
     }
 }
 
-impl<T: Clone, const INLINE: usize> AxisValuesDyn<T, INLINE, Global> {
+impl<T: Clone, const INLINE: usize, A: Allocator + Default> AxisValuesDyn<T, INLINE, A> {
     pub fn new(values: &[T]) -> Self {
-        Self {
-            values: SmallVec::from(values),
-        }
+        Self::new_in(values, A::default())
     }
 
     /// Creates an `AxisValuesDyn` of length `len` filled with clones of `value`.
     #[must_use]
     pub fn from_elem(value: T, len: usize) -> Self {
-        Self::from_elem_in(value, len, Global)
+        Self::from_elem_in(value, len, A::default())
     }
 }
 
@@ -363,41 +361,49 @@ impl<T, const INLINE: usize, A: Allocator> AxisValuesDyn<T, INLINE, A> {
     }
 }
 
-impl<T: Clone, const INLINE: usize> From<&[T]> for AxisValuesDyn<T, INLINE, Global> {
+impl<T: Clone, const INLINE: usize, A: Allocator + Default> From<&[T]>
+    for AxisValuesDyn<T, INLINE, A>
+{
     fn from(values: &[T]) -> Self {
         Self::new(values)
     }
 }
 
-impl<T, const N: usize, const INLINE: usize> From<[T; N]> for AxisValuesDyn<T, INLINE, Global> {
+impl<T, const N: usize, const INLINE: usize, A: Allocator + Default> From<[T; N]>
+    for AxisValuesDyn<T, INLINE, A>
+{
     fn from(values: [T; N]) -> Self {
-        Self {
-            values: SmallVec::from(values),
-        }
+        let mut out = Self::with_capacity(N);
+        out.values.extend(values);
+        out
     }
 }
 
-impl<T: Clone, const N: usize, const INLINE: usize> From<AxisValuesN<T, N>>
-    for AxisValuesDyn<T, INLINE, Global>
+impl<T: Clone, const N: usize, const INLINE: usize, A: Allocator + Default> From<AxisValuesN<T, N>>
+    for AxisValuesDyn<T, INLINE, A>
 {
     fn from(values: AxisValuesN<T, N>) -> Self {
         Self::new(values.as_slice())
     }
 }
 
-impl<T, const INLINE: usize> From<Box<[T]>> for AxisValuesDyn<T, INLINE, Global> {
-    fn from(values: Box<[T]>) -> Self {
-        Self {
-            values: SmallVec::from(values),
-        }
+impl<T, const INLINE: usize, A: Allocator + Default, B: Allocator> From<Box<[T], B>>
+    for AxisValuesDyn<T, INLINE, A>
+{
+    fn from(values: Box<[T], B>) -> Self {
+        let mut out = Self::with_capacity(values.len());
+        out.values.extend(values.into_vec());
+        out
     }
 }
 
-impl<T, const INLINE: usize> From<Vec<T>> for AxisValuesDyn<T, INLINE, Global> {
-    fn from(values: Vec<T>) -> Self {
-        Self {
-            values: SmallVec::from(values),
-        }
+impl<T, const INLINE: usize, A: Allocator + Default, B: Allocator> From<Vec<T, B>>
+    for AxisValuesDyn<T, INLINE, A>
+{
+    fn from(values: Vec<T, B>) -> Self {
+        let mut out = Self::with_capacity(values.len());
+        out.values.extend(values);
+        out
     }
 }
 
@@ -425,11 +431,15 @@ impl<T, const N: usize, const INLINE: usize, A: Allocator> TryFrom<AxisValuesDyn
     }
 }
 
-impl<T, const INLINE: usize> FromIterator<T> for AxisValuesDyn<T, INLINE, Global> {
+impl<T, const INLINE: usize, A: Allocator + Default> FromIterator<T>
+    for AxisValuesDyn<T, INLINE, A>
+{
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
-        Self {
-            values: iter.into_iter().collect(),
-        }
+        let iter = iter.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut out = Self::with_capacity(lower);
+        out.values.extend(iter);
+        out
     }
 }
 

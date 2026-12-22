@@ -283,7 +283,7 @@ fn axis_values_dyn_constructors_indexing_and_custom_allocator() {
     use core::alloc::{AllocError, Allocator, Layout};
     use core::ptr::NonNull;
 
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, Default)]
     struct PassthroughAlloc;
 
     unsafe impl Allocator for PassthroughAlloc {
@@ -295,6 +295,8 @@ fn axis_values_dyn_constructors_indexing_and_custom_allocator() {
             unsafe { Global.deallocate(ptr, layout) };
         }
     }
+
+    type CustomShape = AxisValuesDyn<usize, 2, PassthroughAlloc>;
 
     assert_eq!(ShapeDyn::default().ndim(), 0);
     assert_eq!(ShapeDyn::empty().ndim(), 0);
@@ -323,9 +325,25 @@ fn axis_values_dyn_constructors_indexing_and_custom_allocator() {
     custom.push(5);
     assert_eq!(custom.as_slice(), &[1, 2, 3, 4, 5]);
 
-    let empty_custom = AxisValuesDyn::<usize, 2, PassthroughAlloc>::empty_in(PassthroughAlloc);
+    let empty_custom = CustomShape::empty_in(PassthroughAlloc);
     assert_eq!(empty_custom.ndim(), 0);
-    let filled_custom =
-        AxisValuesDyn::<usize, 2, PassthroughAlloc>::from_elem_in(9, 3, PassthroughAlloc);
+    let filled_custom = CustomShape::from_elem_in(9, 3, PassthroughAlloc);
     assert_eq!(filled_custom.as_slice(), &[9, 9, 9]);
+    let from_shape_in_custom =
+        CustomShape::from_shape_in(&ShapeN::new([2, 3, 4]), PassthroughAlloc);
+    assert_eq!(from_shape_in_custom.as_slice(), &[2, 3, 4]);
+
+    // Default-based constructors on a custom-allocator type alias require no `_in`.
+    assert_eq!(CustomShape::default().ndim(), 0);
+    assert_eq!(CustomShape::empty().ndim(), 0);
+    assert_eq!(CustomShape::with_capacity(4).ndim(), 0);
+    assert_eq!(CustomShape::new(&[2, 3, 4]).as_slice(), &[2, 3, 4]);
+    assert_eq!(CustomShape::from_elem(8, 3).as_slice(), &[8, 8, 8]);
+    assert_eq!(CustomShape::from([1, 2, 3]).as_slice(), &[1, 2, 3]);
+    assert_eq!(
+        CustomShape::from_shape(&ShapeN::new([4, 5, 6])).as_slice(),
+        &[4, 5, 6]
+    );
+    let collected: CustomShape = [7, 8, 9].into_iter().collect();
+    assert_eq!(collected.as_slice(), &[7, 8, 9]);
 }
