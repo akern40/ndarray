@@ -2,8 +2,8 @@ use divan::Bencher;
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
 use nd_layout::{
-    AffineAxis, AffinePlan, InsertShapeAxis, Order, RemoveShapeAxis, ReorderShape, ResizeAxis,
-    ShapeN,
+    AffineAxis, AffinePlan, ConstRank, InsertShapeAxis, Order, RemoveShapeAxis, ReorderShape,
+    ResizeAxis, ShapeN,
 };
 
 const SHAPE_4D: [usize; 4] = [8, 16, 32, 64];
@@ -98,7 +98,11 @@ fn affine_plan_normalize_unordered_4d(bencher: Bencher<'_, '_>) {
         AffineAxis::new(32, 1024),
     ];
 
-    bench_with(bencher, || axes, AffinePlan::normalize_unordered);
+    bench_with(
+        bencher,
+        || axes,
+        AffinePlan::<ConstRank<4>>::normalize_unordered,
+    );
 }
 
 #[divan::bench]
@@ -113,6 +117,6 @@ fn affine_plan_normalize_ordered_4d(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || axes,
-        |axes| AffinePlan::normalize_ordered(Order::RowMajor, axes),
+        |axes| AffinePlan::<ConstRank<4>>::normalize_ordered(Order::RowMajor, axes),
     );
 }

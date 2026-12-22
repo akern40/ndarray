@@ -9,8 +9,8 @@ use nd_iter::{
     SplitNdIter, TrustedNdIter,
 };
 use nd_layout::{
-    AffineAxis, AffinePlan, ConstRank, Extent, IndexOwned, IndexSpace, Indices, IndicesIter,
-    IterInOrder, Layout, Order, Ranked, Run, Shape, SplitAt,
+    AffineAxis, AffinePlan, AxisBacking, AxisBuffer, ConstRank, Extent, IndexOwned, IndexSpace,
+    Indices, IndicesIter, IterInOrder, Layout, Order, Ranked, Run, Shape, SplitAt,
 };
 use nd_storage::{Cursor, CursorMut, CursorStorageMut, PtrCursor, StableStorage};
 
@@ -1568,46 +1568,36 @@ where
 
 // --- Plan-once-for-tiles: amortizes inner layout planning across all tiles ---
 
-fn build_unord_affine_plan<L: Layout>(layout: &L) -> Option<AffinePlan> {
+fn build_unord_affine_plan<L: Layout>(layout: &L) -> Option<AffinePlan<L::NDim>> {
     let shape = layout.shape();
-    let rank = shape.ndim();
-    let mut axes = [AffineAxis::new(0, 0); 12];
-    if rank <= axes.len() {
-        for (axis, slot) in axes.iter_mut().enumerate().take(rank) {
-            let len = shape.axis_len(axis)?;
-            let stride = layout.axis_stride(axis)?;
-            *slot = AffineAxis::new(len, stride);
-        }
-        return AffinePlan::normalize_unordered(axes.into_iter().take(rank));
-    }
-    let mut heap = alloc::vec::Vec::with_capacity(rank);
-    for axis in 0..rank {
+    let mut axes = <L::NDim as AxisBacking>::Buffer::empty_for(shape.ndim());
+    for axis in 0..shape.ndim() {
         let len = shape.axis_len(axis)?;
         let stride = layout.axis_stride(axis)?;
-        heap.push(AffineAxis::new(len, stride));
+        axes.try_push(AffineAxis::new(len, stride))?;
     }
-    AffinePlan::normalize_unordered(heap)
+    AffinePlan::normalize_unordered(axes.as_ref().iter().copied())
 }
 
 /// A borrowed layout paired with a precomputed unordered [`AffinePlan`] so
 /// repeated traversals across many tiles sharing the same `InnerL` pay
 /// planning cost once and never clone `InnerL` per tile.
 #[derive(Debug)]
-pub struct PlannedLayout<'p, L> {
+pub struct PlannedLayout<'p, L: IndexSpace> {
     layout: &'p L,
-    unord_plan: Option<&'p AffinePlan>,
+    unord_plan: Option<&'p AffinePlan<L::NDim>>,
 }
 
-impl<L> Copy for PlannedLayout<'_, L> {}
+impl<L: IndexSpace> Copy for PlannedLayout<'_, L> {}
 
-impl<L> Clone for PlannedLayout<'_, L> {
+impl<L: IndexSpace> Clone for PlannedLayout<'_, L> {
     #[inline]
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<L: Ranked> Ranked for PlannedLayout<'_, L> {
+impl<L: IndexSpace> Ranked for PlannedLayout<'_, L> {
     type NDim = L::NDim;
 
     #[inline]
@@ -1712,7 +1702,7 @@ pub struct PlannedTiles<'a, C: Cursor, OuterL: Layout, InnerL: Layout> {
     cursor: C,
     outer: OuterL,
     inner: InnerL,
-    unord_plan: Option<AffinePlan>,
+    unord_plan: Option<AffinePlan<InnerL::NDim>>,
     _marker: PhantomData<&'a C>,
 }
 
@@ -2076,7 +2066,7 @@ pub struct PlannedTilesMut<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> {
     cursor: C,
     outer: OuterL,
     inner: InnerL,
-    unord_plan: Option<AffinePlan>,
+    unord_plan: Option<AffinePlan<InnerL::NDim>>,
     _marker: PhantomData<&'a mut C>,
 }
 

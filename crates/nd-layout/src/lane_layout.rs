@@ -1,8 +1,8 @@
 use core::iter::FusedIterator;
 
 use crate::{
-    AffineAxis, AffinePlan, AffineTraversal, AxisWindows, ConstRank, Extent, IndexSpace, Lanes,
-    Layout, Order, Ranked, Run, ShapeN, StepAxis, TilePlan,
+    AffineAxis, AffinePlan, AffineTraversal, AxisBacking, AxisWindows, ConstRank, Extent,
+    IndexSpace, Lanes, Layout, Order, Ranked, Run, ShapeN, StepAxis, TilePlan,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -208,17 +208,17 @@ unsafe impl Layout for LaneLayout {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LanePlan {
-    outer: AffinePlan,
+pub struct LanePlan<R: AxisBacking> {
+    outer: AffinePlan<R>,
     lane: LaneLayout,
 }
 
-impl LanePlan {
-    pub const fn new(outer: AffinePlan, lane: LaneLayout) -> Self {
+impl<R: AxisBacking> LanePlan<R> {
+    pub const fn new(outer: AffinePlan<R>, lane: LaneLayout) -> Self {
         Self { outer, lane }
     }
 
-    pub const fn outer(&self) -> &AffinePlan {
+    pub const fn outer(&self) -> &AffinePlan<R> {
         &self.outer
     }
 
@@ -226,7 +226,7 @@ impl LanePlan {
         self.lane
     }
 
-    pub fn into_parts(self) -> (AffinePlan, LaneLayout) {
+    pub fn into_parts(self) -> (AffinePlan<R>, LaneLayout) {
         (self.outer, self.lane)
     }
 
@@ -234,7 +234,7 @@ impl LanePlan {
         self.outer.len()
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.outer.is_empty()
     }
 }
@@ -308,15 +308,15 @@ unsafe impl AxisWindows for LaneLayout {
 }
 
 unsafe impl AffineTraversal for LaneLayout {
-    fn unordered_plan(&self) -> Option<AffinePlan> {
+    fn unordered_plan(&self) -> Option<AffinePlan<Self::NDim>> {
         AffinePlan::normalize_unordered([AffineAxis::new(self.len(), self.stride)])
     }
 
-    fn ordered_plan(&self, _order: Order) -> Option<AffinePlan> {
+    fn ordered_plan(&self, _order: Order) -> Option<AffinePlan<Self::NDim>> {
         AffinePlan::normalize_ordered(Order::RowMajor, [AffineAxis::new(self.len(), self.stride)])
     }
 
-    fn lane_plan(&self, axis: usize) -> Option<LanePlan> {
+    fn lane_plan(&self, axis: usize) -> Option<LanePlan<Self::NDim>> {
         if axis != 0 {
             return None;
         }

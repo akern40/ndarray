@@ -63,10 +63,7 @@ fn lane_layout_handles_empty_unit_negative_and_overflow() {
     };
     assert_eq!(plan.len(), Some(1));
     assert_eq!(plan.lane(), neg);
-    assert_eq!(
-        plan.outer().clone().into_offsets().collect::<Vec<_>>(),
-        vec![0]
-    );
+    assert_eq!(plan.outer().offsets().collect::<Vec<_>>(), vec![0]);
     assert_eq!(neg.lane_plan(1), None);
 }
 
