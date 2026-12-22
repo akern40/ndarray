@@ -47,6 +47,28 @@ impl<C: Cursor, L: Layout> ArrayPartsSized<C, L> {
         Self::from_placed(unsafe { InBounds::new_unchecked(Placed::new(cursor), layout) })
     }
 
+    fn try_root<S>(storage: &S, layout: L, zero_position: usize) -> Option<Self>
+    where
+        S: CursorStorage<Cursor = C>,
+    {
+        validate_cursor_storage_layout(storage, &layout, zero_position)?;
+        let cursor = unsafe { storage.cursor_at(zero_position) };
+        Some(unsafe { Self::new(cursor, layout) })
+    }
+
+    fn try_root_mut<S>(storage: &mut S, layout: L, zero_position: usize) -> Option<Self>
+    where
+        S: CursorStorageMut<Cursor = C>,
+        C: CursorMut,
+    {
+        if !layout.is_unique() {
+            return None;
+        }
+        validate_cursor_storage_layout(storage, &layout, zero_position)?;
+        let cursor = unsafe { storage.cursor_at_mut(zero_position) };
+        Some(unsafe { Self::new(cursor, layout) })
+    }
+
     #[inline]
     const fn from_placed(placed: CursorBounds<C, L>) -> Self {
         Self { placed, _dst: [] }
@@ -91,6 +113,23 @@ impl<C: Cursor, L: Layout> RawArrayParts<C, L> {
         Self(unsafe { ArrayPartsSized::new(cursor, layout) })
     }
 
+    pub unsafe fn from_storage<S>(storage: &S, layout: L, zero_position: usize) -> Option<Self>
+    where
+        S: CursorStorage<Cursor = C>,
+    {
+        ArrayPartsSized::try_root(storage, layout, zero_position).map(Self)
+    }
+
+    pub unsafe fn move_to_storage<S>(&mut self, storage: &S, zero_position: usize) -> Option<()>
+    where
+        S: CursorStorage<Cursor = C>,
+    {
+        validate_cursor_storage_layout(storage, self.layout(), zero_position)?;
+        let cursor = unsafe { storage.cursor_at(zero_position) };
+        unsafe { self.0.placed.set_origin(Placed::new(cursor)) };
+        Some(())
+    }
+
     #[inline]
     pub const fn cursor(&self) -> C {
         self.0.cursor()
@@ -99,11 +138,6 @@ impl<C: Cursor, L: Layout> RawArrayParts<C, L> {
     #[inline]
     pub const fn layout(&self) -> &L {
         self.0.layout()
-    }
-
-    #[inline]
-    pub const unsafe fn set_cursor(&mut self, cursor: C) {
-        unsafe { self.0.placed.set_origin(Placed::new(cursor)) };
     }
 
     #[inline]
@@ -496,10 +530,8 @@ impl<'a, C: Cursor, L: Layout> ArrayView<'a, C, L> {
     where
         S: CursorStorage<Cursor = C>,
     {
-        validate_cursor_storage_layout(storage, &layout, zero_position)?;
-        let cursor = unsafe { storage.cursor_at(zero_position) };
         Some(Self {
-            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
+            parts: ArrayPartsSized::try_root(storage, layout, zero_position)?,
             _marker: PhantomData,
         })
     }
@@ -544,10 +576,8 @@ impl<'a, C: Cursor, L: Layout> From<Shared<'a, C, L>> for ArrayView<'a, C, L> {
 
 impl<'a, T, L: Layout> ArrayView<'a, PtrCursor<T>, L> {
     pub fn try_from_slice(slice: &'a [T], layout: L, zero_position: usize) -> Option<Self> {
-        validate_cursor_storage_layout(&slice, &layout, zero_position)?;
-        let cursor = unsafe { slice.cursor_at(zero_position) };
         Some(Self {
-            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
+            parts: ArrayPartsSized::try_root(&slice, layout, zero_position)?,
             _marker: PhantomData,
         })
     }
@@ -616,13 +646,8 @@ impl<'a, C: CursorMut, L: Layout> ArrayViewMut<'a, C, L> {
     where
         S: CursorStorageMut<Cursor = C>,
     {
-        if !layout.is_unique() {
-            return None;
-        }
-        validate_cursor_storage_layout(storage, &layout, zero_position)?;
-        let cursor = unsafe { storage.cursor_at_mut(zero_position) };
         Some(Self {
-            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
+            parts: ArrayPartsSized::try_root_mut(storage, layout, zero_position)?,
             _marker: PhantomData,
         })
     }
@@ -668,13 +693,8 @@ impl<'a, C: CursorMut, L: Layout> From<Exclusive<'a, C, L>> for ArrayViewMut<'a,
 
 impl<'a, T, L: Layout> ArrayViewMut<'a, PtrCursor<T>, L> {
     pub fn try_from_slice(mut slice: &'a mut [T], layout: L, zero_position: usize) -> Option<Self> {
-        if !layout.is_unique() {
-            return None;
-        }
-        validate_cursor_storage_layout(&slice, &layout, zero_position)?;
-        let cursor = unsafe { slice.cursor_at_mut(zero_position) };
         Some(Self {
-            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
+            parts: ArrayPartsSized::try_root_mut(&mut slice, layout, zero_position)?,
             _marker: PhantomData,
         })
     }
@@ -756,10 +776,8 @@ impl<O: StableStorage, L: Layout> Array<O, L> {
         if !layout.is_unique() {
             return None;
         }
-        validate_cursor_storage_layout(&owner, &layout, zero_position)?;
-        let cursor = unsafe { owner.cursor_at(zero_position) };
         Some(Self {
-            parts: unsafe { ArrayPartsSized::new(cursor, layout) },
+            parts: ArrayPartsSized::try_root(&owner, layout, zero_position)?,
             owner,
         })
     }
