@@ -15,8 +15,6 @@ mod layout;
 mod order;
 mod rank;
 mod shape;
-#[cfg(feature = "alloc")]
-mod shape_dyn;
 mod subview_plan;
 
 pub use affine_plan::{
@@ -35,9 +33,9 @@ pub use lane_layout::{LaneLayout, LaneOffsets, LanePlan};
 pub use layout::{DensePlacement, Layout};
 pub use order::Order;
 pub use rank::{ConstRank, DynRank, Rank, Ranked};
-pub use shape::{InsertShapeAxis, RemoveShapeAxis, ReorderShape, ResizeAxis, Shape, ShapeN};
 #[cfg(feature = "alloc")]
-pub use shape_dyn::ShapeDyn;
+pub use shape::ShapeDyn;
+pub use shape::{InsertShapeAxis, RemoveShapeAxis, ReorderShape, ResizeAxis, Shape, ShapeN};
 pub use subview_plan::{
     AxisChunkPlan, AxisChunks, AxisWindows, ExactChunks, Lanes, TilePlan, Windows,
 };
