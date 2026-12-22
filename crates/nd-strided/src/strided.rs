@@ -8,10 +8,10 @@ use alloc::vec::Vec;
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
 use nd_layout::{
-    AffineAxis, AffinePlan, AxisChunkPlan, AxisChunks, AxisStrides, AxisWindows, ExactChunks,
-    Extent, IndexAxis, IndexOwned, IndexSpace, InsertAxis, InvertAxis, LaneLayout, LanePlan, Lanes,
-    Layout, MergeAxes, Order, Ranked, ReorderAxes, ReorderShape, Reshape, ResizeAxis, Shape,
-    ShapeN, SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis, TilePlan, Traverse, Windows,
+    AffineAxis, AxisChunkPlan, AxisChunks, AxisStrides, AxisWindows, ExactChunks, Extent,
+    IndexAxis, IndexOwned, IndexSpace, InsertAxis, InvertAxis, LaneLayout, Lanes, Layout,
+    MergeAxes, Order, Ranked, ReorderAxes, ReorderShape, Reshape, ResizeAxis, Shape, ShapeN,
+    SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis, TilePlan, Traverse, Windows,
 };
 
 #[cfg(feature = "alloc")]
@@ -43,40 +43,6 @@ where
     Sh: Shape,
     St: Strides<NDim = Sh::NDim>,
 {
-    fn unordered_plan(&self) -> Option<AffinePlan<Self::NDim>> {
-        AffinePlan::normalize_unordered(
-            self.shape
-                .iter_lens()
-                .zip(self.strides.iter_strides())
-                .map(|(len, stride)| AffineAxis::new(len, stride)),
-        )
-    }
-
-    fn ordered_plan(&self, order: Order) -> Option<AffinePlan<Self::NDim>> {
-        AffinePlan::normalize_ordered(
-            order,
-            self.shape
-                .iter_lens()
-                .zip(self.strides.iter_strides())
-                .map(|(len, stride)| AffineAxis::new(len, stride)),
-        )
-    }
-
-    fn lane_plan(&self, axis: usize) -> Option<LanePlan<Self::NDim>> {
-        let len = self.shape.axis_len(axis)?;
-        let stride = self.strides.axis_stride(axis)?;
-        let lane = LaneLayout::try_new(len, stride)?;
-        let outer = AffinePlan::normalize_ordered(
-            Order::RowMajor,
-            self.shape
-                .iter_lens()
-                .zip(self.strides.iter_strides())
-                .enumerate()
-                .filter(|&(index, _)| index != axis)
-                .map(|(_, (axis_len, axis_stride))| AffineAxis::new(axis_len, axis_stride)),
-        )?;
-        Some(LanePlan::new(outer, lane))
-    }
 }
 
 unsafe impl<const N: usize> ExactChunks for StridedLayoutN<N> {

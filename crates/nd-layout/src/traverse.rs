@@ -2,8 +2,8 @@ use core::fmt;
 use core::iter::FusedIterator;
 
 use crate::{
-    AffineAxis, AffinePlan, AffinePlanOffsets, AxisBacking, AxisBuffer, Extent, IndexOwned,
-    IndexSpace, LaneLayout, LanePlan, Layout, Order, Ranked, Run, Shape,
+    AffineAxis, AffinePlan, AffinePlanOffsets, Extent, IndexOwned, IndexSpace, LaneLayout,
+    LanePlan, Layout, Order, Ranked, Run, Shape,
 };
 
 pub trait AxisStrides: Layout {
@@ -13,52 +13,48 @@ pub trait AxisStrides: Layout {
 }
 
 pub trait Traverse: AxisStrides {
+    #[inline]
     fn unordered_plan(&self) -> Option<AffinePlan<Self::NDim>> {
-        let axes = stride_axes(self)?;
-        AffinePlan::normalize_unordered(axes.as_ref().iter().copied())
+        AffinePlan::try_normalize_unordered(stride_axes(self).rev())
     }
 
+    #[inline]
     fn ordered_plan(&self, order: Order) -> Option<AffinePlan<Self::NDim>> {
-        let axes = stride_axes(self)?;
-        AffinePlan::normalize_ordered(order, axes.as_ref().iter().copied())
+        AffinePlan::try_normalize_ordered(order, stride_axes(self))
     }
 
+    #[inline]
     fn lane_plan(&self, axis: usize) -> Option<LanePlan<Self::NDim>> {
-        let axes = stride_axes(self)?;
-        let lane = axes.as_ref().get(axis)?;
+        let lane = stride_axis(self, axis)?;
         let inner = LaneLayout::try_new(lane.len(), lane.stride())?;
-        let outer = AffinePlan::normalize_ordered(
+        let outer = AffinePlan::try_normalize_ordered(
             Order::RowMajor,
-            axes.as_ref()
-                .iter()
-                .enumerate()
-                .filter(|&(index, _)| index != axis)
-                .map(|(_, &other)| other),
+            (0..self.shape().ndim())
+                .filter(|&other| other != axis)
+                .map(|other| stride_axis(self, other)),
         )?;
         Some(LanePlan::new(outer, inner))
     }
 }
 
-fn stride_axes<L>(layout: &L) -> Option<<L::NDim as AxisBacking>::Buffer<AffineAxis>>
-where
-    L: AxisStrides + ?Sized,
-{
-    let shape = layout.shape();
-    let ndim = shape.ndim();
-    let mut axes = <L::NDim as AxisBacking>::Buffer::empty_for(ndim);
-    for axis in 0..ndim {
-        axes.try_push(AffineAxis::new(
-            shape.axis_len(axis)?,
-            layout.axis_stride(axis)?,
-        ))?;
-    }
-    Some(axes)
+#[inline]
+fn stride_axis<L: AxisStrides + ?Sized>(layout: &L, axis: usize) -> Option<AffineAxis> {
+    Some(AffineAxis::new(
+        layout.shape().axis_len(axis)?,
+        layout.axis_stride(axis)?,
+    ))
+}
+
+#[inline]
+fn stride_axes<L: AxisStrides + ?Sized>(
+    layout: &L,
+) -> impl DoubleEndedIterator<Item = Option<AffineAxis>> {
+    (0..layout.shape().ndim()).map(|axis| stride_axis(layout, axis))
 }
 
 #[inline]
 pub fn has_disjoint_strides<L: AxisStrides>(layout: &L) -> bool {
-    stride_axes(layout)
-        .and_then(|axes| AffinePlan::<L::NDim>::normalize_unordered(axes.as_ref().iter().copied()))
+    AffinePlan::<L::NDim>::try_normalize_unordered(stride_axes(layout).rev())
         .is_some_and(|plan| plan.is_unique())
 }
 
