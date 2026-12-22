@@ -2,8 +2,8 @@
 
 use hegel::{TestCase, generators as gs};
 use nd_layout::{
-    DynRank, InsertShapeAxis, Rank, Ranked, RemoveShapeAxis, ReorderShape, ResizeAxis, SelectAxis,
-    Shape, ShapeDyn, ShapeN,
+    AxisValuesDyn, DynRank, InsertShapeAxis, Rank, Ranked, RemoveShapeAxis, ReorderShape,
+    ResizeAxis, SelectAxis, Shape, ShapeDyn, ShapeN,
 };
 
 #[test]
@@ -181,4 +181,36 @@ fn dyn_shape_ref_implements_dyn_shape(tc: TestCase) {
     assert_eq!(dyn_ref.axis_len(vec_shape.len()), None);
     assert_eq!(dyn_ref.iter_lens().collect::<Vec<_>>(), vec_shape);
     assert_eq!(ShapeDyn::from_shape(&dyn_ref), dyn_shape);
+}
+
+#[hegel::test]
+fn permute_values_matches_indexed_lookup(tc: TestCase) {
+    let values = tc.draw(gs::vecs(gs::integers::<usize>()).max_size(12));
+    let n = values.len();
+    let order = tc.draw(gs::permutations((0..n).collect::<Vec<_>>()));
+
+    let expected: Vec<usize> = order
+        .iter()
+        .map(|&idx| *values.get(idx).unwrap_or(&0))
+        .collect();
+    let permuted = AxisValuesDyn::<usize, 4>::new(&values)
+        .permute_values(&order)
+        .map(|v| v.as_slice().to_vec());
+    assert_eq!(permuted, Some(expected));
+
+    let custom_inline: AxisValuesDyn<usize, 2> = AxisValuesDyn::new(&values);
+    assert_eq!(custom_inline.as_slice(), values.as_slice());
+}
+
+#[test]
+fn permute_values_handles_high_rank_above_usize_bits() {
+    let n = usize::BITS as usize + 6;
+    let values: Vec<usize> = (0..n).collect();
+    let order: Vec<usize> = (0..n).map(|i| (i + 7) % n).collect();
+
+    let permuted = ShapeDyn::from(values).permute_values(&order);
+    assert_eq!(
+        permuted.as_ref().map(ShapeDyn::as_slice),
+        Some(order.as_slice())
+    );
 }
