@@ -25,7 +25,6 @@ pub struct AxisValuesDyn<T, const INLINE: usize = 4, A: Allocator = Global> {
     values: SmallVec<T, INLINE, A>,
 }
 
-/// Owning iterator over the elements of an [`AxisValuesDyn`].
 pub struct AxisValuesDynIntoIter<T, const INLINE: usize = 4, A: Allocator = Global> {
     inner: smallvec::IntoIter<T, INLINE, A>,
 }
@@ -103,13 +102,11 @@ impl<T, const INLINE: usize, A: Allocator + Default> Default for AxisValuesDyn<T
 }
 
 impl<T, const INLINE: usize, A: Allocator + Default> AxisValuesDyn<T, INLINE, A> {
-    /// Creates an empty `AxisValuesDyn` with rank 0.
     #[must_use]
     pub fn empty() -> Self {
         Self::empty_in(A::default())
     }
 
-    /// Creates an empty `AxisValuesDyn` with at least the specified capacity.
     #[must_use]
     pub fn with_capacity(capacity: usize) -> Self {
         Self::with_capacity_in(capacity, A::default())
@@ -121,7 +118,6 @@ impl<T: Clone, const INLINE: usize, A: Allocator + Default> AxisValuesDyn<T, INL
         Self::new_in(values, A::default())
     }
 
-    /// Creates an `AxisValuesDyn` of length `len` filled with clones of `value`.
     #[must_use]
     pub fn from_elem(value: T, len: usize) -> Self {
         Self::from_elem_in(value, len, A::default())
@@ -129,7 +125,6 @@ impl<T: Clone, const INLINE: usize, A: Allocator + Default> AxisValuesDyn<T, INL
 }
 
 impl<T: Clone, const INLINE: usize, A: Allocator> AxisValuesDyn<T, INLINE, A> {
-    /// Creates an `AxisValuesDyn` from a slice using the provided allocator.
     #[must_use]
     pub fn new_in(values: &[T], alloc: A) -> Self {
         let mut out = Self::with_capacity_in(values.len(), alloc);
@@ -137,8 +132,6 @@ impl<T: Clone, const INLINE: usize, A: Allocator> AxisValuesDyn<T, INLINE, A> {
         out
     }
 
-    /// Creates an `AxisValuesDyn` of length `len` filled with clones of `value`
-    /// using the provided allocator.
     #[must_use]
     pub fn from_elem_in(value: T, len: usize, alloc: A) -> Self {
         let mut out = Self::with_capacity_in(len, alloc);
@@ -148,7 +141,6 @@ impl<T: Clone, const INLINE: usize, A: Allocator> AxisValuesDyn<T, INLINE, A> {
 }
 
 impl<T, const INLINE: usize, A: Allocator> AxisValuesDyn<T, INLINE, A> {
-    /// Creates an empty `AxisValuesDyn` using the provided allocator.
     #[must_use]
     pub const fn empty_in(alloc: A) -> Self {
         Self {
@@ -156,8 +148,6 @@ impl<T, const INLINE: usize, A: Allocator> AxisValuesDyn<T, INLINE, A> {
         }
     }
 
-    /// Creates an empty `AxisValuesDyn` with at least the specified capacity
-    /// using the provided allocator.
     #[must_use]
     pub fn with_capacity_in(capacity: usize, alloc: A) -> Self {
         Self {
@@ -179,43 +169,34 @@ impl<T, const INLINE: usize, A: Allocator> AxisValuesDyn<T, INLINE, A> {
         self.values.as_ref()
     }
 
-    /// Returns the axis values as a mutable slice.
     pub fn as_mut_slice(&mut self) -> &mut [T] {
         self.values.as_mut()
     }
 
-    /// Returns an iterator over the axis values.
     pub fn iter(&self) -> core::slice::Iter<'_, T> {
         self.as_slice().iter()
     }
 
-    /// Returns a mutable iterator over the axis values.
     pub fn iter_mut(&mut self) -> core::slice::IterMut<'_, T> {
         self.as_mut_slice().iter_mut()
     }
 
-    /// Appends a value to the end.
     pub fn push(&mut self, value: T) {
         self.values.push(value);
     }
 
-    /// Removes and returns the last value, or `None` if empty.
     pub fn pop(&mut self) -> Option<T> {
         self.values.pop()
     }
 
-    /// Inserts `value` before `axis`.
-    ///
-    /// Returns `Err(value)` if `axis > self.ndim()`.
-    pub fn try_insert(&mut self, axis: usize, value: T) -> Result<(), T> {
+    pub fn try_insert(&mut self, axis: usize, value: T) -> Option<()> {
         if axis > self.values.len() {
-            return Err(value);
+            return None;
         }
         self.values.insert(axis, value);
-        Ok(())
+        Some(())
     }
 
-    /// Removes and returns the value at `axis`, or `None` if out of bounds.
     pub fn try_remove(&mut self, axis: usize) -> Option<T> {
         if axis >= self.values.len() {
             return None;
@@ -223,12 +204,10 @@ impl<T, const INLINE: usize, A: Allocator> AxisValuesDyn<T, INLINE, A> {
         Some(self.values.remove(axis))
     }
 
-    /// Shortens the values, keeping the first `len` elements.
     pub fn truncate(&mut self, len: usize) {
         self.values.truncate(len);
     }
 
-    /// Removes all values.
     pub fn clear(&mut self) {
         self.values.clear();
     }

@@ -227,10 +227,10 @@ fn axis_values_dyn_mutation_iteration_and_conversions(tc: TestCase) {
 
     let insert_idx = tc.draw(gs::integers::<usize>().max_value(reference.len() + 2));
     if insert_idx <= reference.len() {
-        assert_eq!(dyn_vals.try_insert(insert_idx, extra), Ok(()));
+        assert_eq!(dyn_vals.try_insert(insert_idx, extra), Some(()));
         reference.insert(insert_idx, extra);
     } else {
-        assert_eq!(dyn_vals.try_insert(insert_idx, extra), Err(extra));
+        assert_eq!(dyn_vals.try_insert(insert_idx, extra), None);
     }
     assert_eq!(dyn_vals.as_slice(), reference.as_slice());
 

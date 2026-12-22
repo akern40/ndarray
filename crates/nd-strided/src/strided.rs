@@ -2299,8 +2299,8 @@ impl InsertAxis for StridedLayoutDyn {
     type Inserted = Self;
 
     fn insert_axis(mut self, axis: usize) -> Option<Self::Inserted> {
-        self.shape.try_insert(axis, 1).ok()?;
-        self.strides.try_insert(axis, 0).ok()?;
+        self.shape.try_insert(axis, 1)?;
+        self.strides.try_insert(axis, 0)?;
 
         Some(self)
     }

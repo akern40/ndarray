@@ -53,7 +53,6 @@ impl<const INLINE: usize, A: Allocator + Default> AxisValuesDyn<usize, INLINE, A
 }
 
 impl<const INLINE: usize, A: Allocator> AxisValuesDyn<usize, INLINE, A> {
-    /// Create a dynamic shape from another existing shape using the provided allocator.
     pub fn from_shape_in<S: Shape + ?Sized>(shape: &S, alloc: A) -> Self {
         let mut out = Self::with_capacity_in(shape.ndim(), alloc);
         out.extend(shape.iter_lens());
@@ -127,7 +126,7 @@ impl<const INLINE: usize, A: Allocator> InsertShapeAxis for AxisValuesDyn<usize,
     type Inserted = Self;
 
     fn insert_axis(mut self, axis: usize, len: usize) -> Option<Self::Inserted> {
-        self.try_insert(axis, len).ok()?;
+        self.try_insert(axis, len)?;
         Some(self)
     }
 }

@@ -25,7 +25,7 @@ impl StridesDyn {
         self.0.as_mut_slice()
     }
 
-    pub(crate) fn try_insert(&mut self, axis: usize, value: isize) -> Result<(), isize> {
+    pub(crate) fn try_insert(&mut self, axis: usize, value: isize) -> Option<()> {
         self.0.try_insert(axis, value)
     }
 
