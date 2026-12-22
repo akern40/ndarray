@@ -204,13 +204,17 @@ impl<'a, C: CursorMut, O: Bounded, I> Exclusive<'a, C, TilePlan<O, I>> {
 
 impl<'a, C: CursorMut, I> Exclusive<'a, C, TilePlan<Option<Extent>, I>> {
     #[inline]
-    pub(crate) fn with_outer<O: Bounded>(self, outer: O) -> Option<Exclusive<'a, C, TilePlan<O, I>>>
+    pub(crate) unsafe fn with_outer<O: Bounded>(
+        self,
+        outer: O,
+    ) -> Option<Exclusive<'a, C, TilePlan<O, I>>>
     where
         I: Bounded,
     {
-        self.narrow(|plan| {
-            plan.try_map(|plan| Some((TilePlan::new(outer, plan.into_parts().1), 0)))
-        })
+        let placed = self
+            .placed
+            .try_map(|plan| Some((TilePlan::new(outer, plan.into_parts().1), 0)))?;
+        Some(unsafe { Exclusive::new(placed) })
     }
 }
 

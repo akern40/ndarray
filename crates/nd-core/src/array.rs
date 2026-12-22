@@ -109,8 +109,8 @@ pub struct RawArrayParts<C: Cursor, L: Layout>(ArrayPartsSized<C, L>);
 
 impl<C: Cursor, L: Layout> RawArrayParts<C, L> {
     #[inline]
-    pub const unsafe fn new(cursor: C, layout: L) -> Self {
-        Self(unsafe { ArrayPartsSized::new(cursor, layout) })
+    pub unsafe fn from_view(view: ArrayView<'_, C, L>) -> Self {
+        Self(view.parts)
     }
 
     pub unsafe fn from_storage<S>(storage: &S, layout: L, zero_position: usize) -> Option<Self>
@@ -138,11 +138,6 @@ impl<C: Cursor, L: Layout> RawArrayParts<C, L> {
     #[inline]
     pub const fn layout(&self) -> &L {
         self.0.layout()
-    }
-
-    #[inline]
-    pub unsafe fn set_parts(&mut self, cursor: C, layout: L) {
-        self.0.placed = unsafe { InBounds::new_unchecked(Placed::new(cursor), layout) };
     }
 
     #[inline]
@@ -793,6 +788,11 @@ impl<O: StableStorage, L: Layout> Array<O, L> {
             parts: parts.0,
             owner,
         }
+    }
+
+    #[inline]
+    pub unsafe fn into_raw_parts(self) -> (O, RawArrayParts<O::Cursor, L>) {
+        (self.owner, RawArrayParts(self.parts))
     }
 
     #[inline]

@@ -997,7 +997,7 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
         let TileState::Fresh(outer) = self.outer else {
             return None;
         };
-        self.tiles.with_outer(outer)
+        unsafe { self.tiles.with_outer(outer) }
     }
 
     #[inline]
