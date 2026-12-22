@@ -6,6 +6,7 @@ extern crate alloc;
 mod affine_plan;
 mod axis;
 mod axis_buffer;
+mod axis_range;
 mod axis_values;
 #[cfg(feature = "alloc")]
 mod axis_values_dyn;
@@ -22,11 +23,14 @@ mod subview_plan;
 mod traverse;
 
 pub use affine_plan::{AffineAxis, AffinePlan, AffinePlanOffsets};
+#[cfg(feature = "alloc")]
+pub use axis::ReshapeDyn;
 pub use axis::{
     AxisSelection, IndexAxis, InsertAxis, InvertAxis, MergeAxes, ReorderAxes, Reshape, SelectAxis,
     SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis,
 };
 pub use axis_buffer::{AxisBacking, AxisBuffer, AxisBufferN};
+pub use axis_range::{AxisPosition, AxisRange};
 pub use axis_values::AxisValuesN;
 #[cfg(feature = "alloc")]
 pub use axis_values_dyn::{AxisValuesDyn, AxisValuesDynIntoIter};

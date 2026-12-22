@@ -1,10 +1,10 @@
 use divan::Bencher;
-#[cfg(feature = "alloc")]
-use nd_layout::ShapeDyn;
 use nd_layout::{
-    IndexAxis, InsertAxis, InvertAxis, Layout, MergeAxes, Offsets, Order, ReorderAxes, Reshape,
-    ShapeN, SliceAxis, SplitAt, StepAxis, Traverse,
+    AxisRange, IndexAxis, InsertAxis, InvertAxis, Layout, MergeAxes, Offsets, Order, ReorderAxes,
+    Reshape, ShapeN, SliceAxis, SplitAt, StepAxis, Traverse,
 };
+#[cfg(feature = "alloc")]
+use nd_layout::{ReshapeDyn, ShapeDyn};
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
 #[cfg(feature = "alloc")]
 use nd_strided::{StridedLayoutDyn, StridesDyn};
@@ -135,7 +135,7 @@ fn fixed_4d_slice_axis_range(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout, 2_usize, 4_usize..28),
-        |(layout, axis, range)| layout.slice_axis(axis, range),
+        |(layout, axis, range)| layout.slice_axis(axis, AxisRange::from(range)),
     );
 }
 
@@ -145,7 +145,7 @@ fn fixed_4d_slice_axis_signed(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout, 2_usize, -28_isize..-4),
-        |(layout, axis, range)| layout.slice_axis(axis, range),
+        |(layout, axis, range)| layout.slice_axis(axis, AxisRange::from(range)),
     );
 }
 
@@ -254,7 +254,7 @@ fn dyn_4d_slice_axis(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout.clone(), 2_usize, -28_isize..-4),
-        |(layout, axis, range)| layout.slice_axis(axis, range),
+        |(layout, axis, range)| layout.slice_axis(axis, AxisRange::from(range)),
     );
 }
 
@@ -356,7 +356,7 @@ fn dyn_4d_to_2d_reshape(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout.clone(), target.clone()),
-        |(layout, target)| layout.reshape(target),
+        |(layout, target)| layout.reshape_dyn(target),
     );
 }
 

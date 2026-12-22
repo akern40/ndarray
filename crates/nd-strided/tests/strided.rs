@@ -1,13 +1,13 @@
 use std::collections::HashSet;
 
 use hegel::{TestCase, generators as gs};
-#[cfg(feature = "alloc")]
-use nd_layout::ShapeDyn;
 use nd_layout::{
-    AxisSelection, Extent, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout, MergeAxes,
-    Offsets, Order, ReorderAxes, Reshape, Run, SelectAxis, Shape, ShapeN, SliceAxis, SplitAt,
-    StepAxis, Traverse, fold_disjoint_runs, fold_runs,
+    AxisRange, AxisSelection, Extent, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout,
+    MergeAxes, Offsets, Order, ReorderAxes, Reshape, Run, SelectAxis, Shape, ShapeN, SliceAxis,
+    SplitAt, StepAxis, Traverse, fold_disjoint_runs, fold_runs,
 };
+#[cfg(feature = "alloc")]
+use nd_layout::{ReshapeDyn, ShapeDyn};
 #[cfg(feature = "alloc")]
 use nd_strided::StridesDyn;
 use nd_strided::{Strided, StridedLayout, Strides, StridesN};
@@ -758,43 +758,46 @@ fn signed_range_slice_matches_unsigned_slice(tc: TestCase) {
 
     if start < axis_len && end < axis_len {
         assert_eq!(
-            layout.slice_axis(axis, neg_start..neg_end),
-            layout.slice_axis(axis, start..end)
+            layout.slice_axis(axis, AxisRange::from(neg_start..neg_end)),
+            layout.slice_axis(axis, AxisRange::from(start..end))
         );
     }
     if start < axis_len {
         assert_eq!(
-            layout.slice_axis(axis, neg_start..),
-            layout.slice_axis(axis, start..)
+            layout.slice_axis(axis, AxisRange::from(neg_start..)),
+            layout.slice_axis(axis, AxisRange::from(start..))
         );
     }
     if end < axis_len {
         assert_eq!(
-            layout.slice_axis(axis, ..neg_end),
-            layout.slice_axis(axis, ..end)
+            layout.slice_axis(axis, AxisRange::from(..neg_end)),
+            layout.slice_axis(axis, AxisRange::from(..end))
         );
     }
-    assert_eq!(layout.slice_axis(axis, ..), Some((layout, 0)));
+    assert_eq!(
+        layout.slice_axis(axis, AxisRange::from(..)),
+        Some((layout, 0))
+    );
     if end > start {
         assert_eq!(
-            layout.slice_axis(axis, start..=(end - 1)),
-            layout.slice_axis(axis, start..end)
+            layout.slice_axis(axis, AxisRange::from(start..=(end - 1))),
+            layout.slice_axis(axis, AxisRange::from(start..end))
         );
         if start < axis_len {
             assert_eq!(
-                layout.slice_axis(axis, neg_start..=(neg_end - 1)),
-                layout.slice_axis(axis, start..end)
+                layout.slice_axis(axis, AxisRange::from(neg_start..=(neg_end - 1))),
+                layout.slice_axis(axis, AxisRange::from(start..end))
             );
         }
     }
     if end > 0 {
         assert_eq!(
-            layout.slice_axis(axis, ..=(end - 1)),
-            layout.slice_axis(axis, ..end)
+            layout.slice_axis(axis, AxisRange::from(..=(end - 1))),
+            layout.slice_axis(axis, AxisRange::from(..end))
         );
         assert_eq!(
-            layout.slice_axis(axis, ..=(neg_end - 1)),
-            layout.slice_axis(axis, ..end)
+            layout.slice_axis(axis, AxisRange::from(..=(neg_end - 1))),
+            layout.slice_axis(axis, AxisRange::from(..end))
         );
     }
 }
@@ -1016,12 +1019,15 @@ fn slice_step_and_split_reject_invalid_inputs() {
         end: 2_usize,
     };
     let reversed_inclusive = core::ops::RangeInclusive::new(2_usize, 1_usize);
-    assert_eq!(layout.slice_axis(1, 0_usize..4), None);
-    assert_eq!(layout.slice_axis(1, reversed_range), None);
-    assert_eq!(layout.slice_axis(1, reversed_inclusive), None);
-    assert_eq!(layout.slice_axis(1, ..=-4_isize), None);
-    assert_eq!(layout.slice_axis(1, -4_isize..), None);
-    assert_eq!(layout.slice_axis(2, ..), None);
+    assert_eq!(layout.slice_axis(1, AxisRange::from(0_usize..4)), None);
+    assert_eq!(layout.slice_axis(1, AxisRange::from(reversed_range)), None);
+    assert_eq!(
+        layout.slice_axis(1, AxisRange::from(reversed_inclusive)),
+        None
+    );
+    assert_eq!(layout.slice_axis(1, AxisRange::from(..=-4_isize)), None);
+    assert_eq!(layout.slice_axis(1, AxisRange::from(-4_isize..)), None);
+    assert_eq!(layout.slice_axis(2, AxisRange::from(..)), None);
     assert_eq!(layout.step_axis(1, 0), None);
     assert_eq!(layout.step_axis(2, 1), None);
     assert_eq!(layout.split_at(1, 4), None);
@@ -1197,7 +1203,10 @@ fn reshape_preserves_offset_sequence_and_bounds(tc: TestCase) {
 
     #[cfg(feature = "alloc")]
     {
-        let Some(dyn_reshaped) = layout.into_dyn().reshape(ShapeDyn::new(target.as_array())) else {
+        let Some(dyn_reshaped) = layout
+            .into_dyn()
+            .reshape_dyn(ShapeDyn::new(target.as_array()))
+        else {
             unreachable!()
         };
         assert_eq!(dyn_reshaped.try_into_fixed::<3>(), Some(reshaped));
