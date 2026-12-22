@@ -119,21 +119,8 @@ zero_position: S::Position
 `zero_position` is the position corresponding to layout offset zero. Logical zero is not generally the
 first storage position, especially with negative strides.
 
-Composition is established by `try_compose`, currently requiring `S: RefAccess` even though the resulting
-array may later support mutation. Validation is intentionally strong:
-
-1. the product of nonzero axis lengths must fit the supported logical-size cap;
-2. element-distance span must fit `isize`;
-3. byte span must fit `isize` for the element type;
-4. for every valid logical index, layout offset calculation, position displacement, and positional shared
-   access must all succeed.
-
-This means holes outside the layout image are acceptable, while holes inside it reject composition. The
-scan is linear in logical size and therefore not a scalable final construction strategy, but it is the
-correctness oracle against which cheaper validation should be compared.
-
-Empty layouts have no positions in the layout image. Current validation still requires displacement by zero
-to succeed, so `zero_position` must be a representable boundary position.
+Construction compares the layout's extent, placed at the zero position, with the storage's `0..len`. Every
+position in that range can be read, so there is no per-element scan. See `layout-safety.md`.
 
 ## Mutability and uniqueness
 
@@ -155,7 +142,7 @@ explicit trusted-layout contract rather than remaining merely a safe conservativ
 
 `invert_axis` transforms layout metadata, applies the returned signed translation to `zero_position` using
 storage displacement, and preserves storage. It does not currently rescan every logical index. This relies
-on correct `AxisOps` implementations preserving the accessible-position image up to translation. Because
+on correct transformation implementations (see `layout-safety.md`) preserving the accessible-position image up to translation. Because
 access is still checked, incorrect implementations can cause logical failure but not memory unsafety. If
 future unchecked access relies on preservation, transformation correctness must become part of a trusted
 contract.
