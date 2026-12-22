@@ -29,5 +29,9 @@ harness = false
 name = "nd_iter"
 harness = false
 
+[[bench]]
+name = "small"
+harness = false
+
 [lints]
 workspace = true
