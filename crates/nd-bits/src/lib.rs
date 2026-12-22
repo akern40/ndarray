@@ -129,11 +129,6 @@ impl<W: BitWord> Storage for BitSlice<'_, W> {
     fn displace(&self, position: usize, offset: isize) -> Option<usize> {
         displace_index(position, offset, self.bit_len)
     }
-
-    #[inline]
-    fn contains_position(&self, position: usize) -> bool {
-        position < self.bit_len
-    }
 }
 
 unsafe impl<W: BitWord> CursorStorage for BitSlice<'_, W> {
@@ -142,11 +137,6 @@ unsafe impl<W: BitWord> CursorStorage for BitSlice<'_, W> {
     #[inline]
     fn cursor_len(&self) -> usize {
         self.bit_len
-    }
-
-    #[inline]
-    fn is_dense(&self) -> bool {
-        true
     }
 
     #[inline]

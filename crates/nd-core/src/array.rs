@@ -727,29 +727,15 @@ pub fn validate_cursor_storage_layout<S: CursorStorage, L: Layout>(
     if let Some(Extent { min, max }) = layout.extent() {
         let element_span = element_span(min, max)?;
         validate_byte_span::<S::Elem>(element_span)?;
-        let min_pos = storage.displace(zero_position, min)?;
-        let max_pos = storage.displace(zero_position, max)?;
+        let min_pos = zero_position.checked_add_signed(min)?;
+        let max_pos = zero_position.checked_add_signed(max)?;
         if min_pos >= cursor_len || max_pos >= cursor_len {
             return None;
         }
-        if storage.is_dense() {
-            return Some(());
-        }
-    }
-
-    if layout.shape().iter_lens().any(|len| len == 0) {
-        storage.displace(zero_position, 0)?;
         return Some(());
     }
 
-    for offset in layout.offsets(Order::RowMajor) {
-        let position = storage.displace(zero_position, offset)?;
-        if position >= cursor_len || !storage.contains_position(position) {
-            return None;
-        }
-    }
-
-    Some(())
+    layout.shape().iter_lens().any(|len| len == 0).then_some(())
 }
 
 fn validate_nonzero_axis_product<S: Shape + ?Sized>(shape: &S) -> Option<()> {

@@ -8,8 +8,6 @@ pub trait Storage {
     type Elem;
 
     fn displace(&self, position: usize, offset: isize) -> Option<usize>;
-
-    fn contains_position(&self, position: usize) -> bool;
 }
 
 pub trait IntoElements: Storage + Sized {
@@ -36,10 +34,6 @@ impl<T> Storage for &[T] {
     fn displace(&self, position: usize, offset: isize) -> Option<usize> {
         displace_index(position, offset, self.len())
     }
-
-    fn contains_position(&self, position: usize) -> bool {
-        position < self.len()
-    }
 }
 
 impl<T> Storage for &mut [T] {
@@ -47,9 +41,5 @@ impl<T> Storage for &mut [T] {
 
     fn displace(&self, position: usize, offset: isize) -> Option<usize> {
         displace_index(position, offset, self.len())
-    }
-
-    fn contains_position(&self, position: usize) -> bool {
-        position < self.len()
     }
 }

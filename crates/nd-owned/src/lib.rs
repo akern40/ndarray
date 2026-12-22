@@ -139,11 +139,6 @@ impl<T> Storage for OwnedBuf<T> {
     fn displace(&self, position: usize, offset: isize) -> Option<usize> {
         displace_index(position, offset, self.len)
     }
-
-    #[inline]
-    fn contains_position(&self, position: usize) -> bool {
-        position < self.len
-    }
 }
 
 unsafe impl<T> CursorStorage for OwnedBuf<T> {
@@ -152,11 +147,6 @@ unsafe impl<T> CursorStorage for OwnedBuf<T> {
     #[inline]
     fn cursor_len(&self) -> usize {
         self.len
-    }
-
-    #[inline]
-    fn is_dense(&self) -> bool {
-        true
     }
 
     #[inline]
