@@ -27,8 +27,8 @@ pub use affine_plan::{AffineAxis, AffinePlan, AffinePlanOffsets};
 #[cfg(feature = "alloc")]
 pub use axis::ReshapeDyn;
 pub use axis::{
-    AxisSelection, IndexAxis, InsertAxis, InvertAxis, MergeAxes, ReorderAxes, Reshape, SelectAxis,
-    SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis,
+    AxisSelection, InBoundsPair, IndexAxis, InsertAxis, InvertAxis, MergeAxes, ReorderAxes,
+    Reshape, SelectAxis, SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis,
 };
 pub use axis_buffer::{AxisBacking, AxisBuffer, AxisBufferN};
 pub use axis_range::{AxisPosition, AxisRange};
@@ -37,7 +37,7 @@ pub use axis_values::AxisValuesN;
 pub use axis_values_dyn::{AxisValuesDyn, AxisValuesDynIntoIter};
 pub use bounded::Bounded;
 pub use extent::{Extent, Run};
-pub use in_bounds::{InBounds, Translate};
+pub use in_bounds::{InBounds, InBoundsTiles, Translate};
 pub use index_space::{IndexOwned, IndexSpace};
 pub use indices::{Indices, IndicesIter, IterInOrder};
 pub use lane_layout::{LaneLayout, LanePlan};

@@ -193,13 +193,7 @@ where
     L: Traverse + SplitAt<Part = L>,
 {
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (cursor, layout) = self.into_parts();
-        let (left_layout, right_layout, delta) = layout.split_at(axis, index)?.into_parts();
-        let mut right_cursor = cursor;
-        unsafe { right_cursor.advance(delta) };
-        let left = unsafe { ArrayView::from_raw_parts(cursor, left_layout) };
-        let right = unsafe { ArrayView::from_raw_parts(right_cursor, right_layout) };
-        Some((left, right))
+        self.try_split_at(axis, index)
     }
 }
 
@@ -263,13 +257,7 @@ where
     L: Traverse + SplitAt<Part = L>,
 {
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (cursor, layout) = self.into_parts();
-        let (left_layout, right_layout, delta) = layout.split_at(axis, index)?.into_parts();
-        let mut right_cursor = cursor;
-        unsafe { right_cursor.advance(delta) };
-        let left = unsafe { ArrayViewMut::from_raw_parts(cursor, left_layout) };
-        let right = unsafe { ArrayViewMut::from_raw_parts(right_cursor, right_layout) };
-        Some((left, right))
+        self.try_split_at(axis, index)
     }
 }
 
@@ -330,13 +318,7 @@ where
     InnerL: Layout + Clone,
 {
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (cursor, outer, inner) = self.into_raw_parts();
-        let (left_outer, right_outer, delta) = outer.split_at(axis, index)?.into_parts();
-        let mut right_cursor = cursor;
-        unsafe { right_cursor.advance(delta) };
-        let left = unsafe { Self::from_raw_parts(cursor, left_outer, inner.clone()) };
-        let right = unsafe { Self::from_raw_parts(right_cursor, right_outer, inner) };
-        Some((left, right))
+        self.try_split_at(axis, index)
     }
 }
 
@@ -398,13 +380,7 @@ where
     InnerL: Layout + Clone,
 {
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (cursor, outer, inner) = self.into_raw_parts();
-        let (left_outer, right_outer, delta) = outer.split_at(axis, index)?.into_parts();
-        let mut right_cursor = cursor;
-        unsafe { right_cursor.advance(delta) };
-        let left = unsafe { Self::from_raw_parts(cursor, left_outer, inner.clone()) };
-        let right = unsafe { Self::from_raw_parts(right_cursor, right_outer, inner) };
-        Some((left, right))
+        self.try_split_at(axis, index)
     }
 }
 

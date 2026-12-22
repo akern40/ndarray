@@ -3,7 +3,7 @@ extern crate alloc;
 use alloc::collections::BTreeSet;
 
 use hegel::{TestCase, generators as gs};
-use nd_layout::{AxisChunks, ExactChunks, Layout, Offsets, Order, ShapeN, Windows};
+use nd_layout::{InBounds, Layout, Offsets, Order, ShapeN};
 use nd_strided::{StridedLayout, StridesN};
 
 #[test]
@@ -12,31 +12,63 @@ fn exact_chunks_windows_and_axis_chunks_edge_cases() {
         unreachable!();
     };
 
-    assert_eq!(layout.exact_chunks_plan(&ShapeN::new([0, 2])), None);
-    assert_eq!(layout.windows_plan(&ShapeN::new([2, 0])), None);
-    assert_eq!(layout.axis_chunks_plan(0, 0), None);
-    assert_eq!(layout.axis_chunks_plan(2, 2), None);
+    assert_eq!(
+        InBounds::unplaced(layout)
+            .exact_chunks_plan(&ShapeN::new([0, 2]))
+            .map(InBounds::into_inner),
+        None
+    );
+    assert_eq!(
+        InBounds::unplaced(layout)
+            .windows_plan(&ShapeN::new([2, 0]))
+            .map(InBounds::into_inner),
+        None
+    );
+    assert_eq!(
+        InBounds::unplaced(layout)
+            .axis_chunks_plan(0, 0)
+            .map(InBounds::into_inner),
+        None
+    );
+    assert_eq!(
+        InBounds::unplaced(layout)
+            .axis_chunks_plan(2, 2)
+            .map(InBounds::into_inner),
+        None
+    );
 
-    let Some(empty_chunks) = layout.exact_chunks_plan(&ShapeN::new([5, 2])) else {
+    let Some(empty_chunks) = InBounds::unplaced(layout)
+        .exact_chunks_plan(&ShapeN::new([5, 2]))
+        .map(InBounds::into_inner)
+    else {
         unreachable!();
     };
     assert!(empty_chunks.is_empty());
     assert_eq!(empty_chunks.len(), Some(0));
 
-    let Some(empty_windows) = layout.windows_plan(&ShapeN::new([2, 6])) else {
+    let Some(empty_windows) = InBounds::unplaced(layout)
+        .windows_plan(&ShapeN::new([2, 6]))
+        .map(InBounds::into_inner)
+    else {
         unreachable!();
     };
     assert!(empty_windows.is_empty());
     assert_eq!(empty_windows.len(), Some(0));
 
-    let Some(chunks) = layout.exact_chunks_plan(&ShapeN::new([2, 2])) else {
+    let Some(chunks) = InBounds::unplaced(layout)
+        .exact_chunks_plan(&ShapeN::new([2, 2]))
+        .map(InBounds::into_inner)
+    else {
         unreachable!();
     };
     assert_eq!(chunks.len(), Some(4));
     let chunk_starts: Vec<_> = Offsets::new(chunks.outer(), Order::RowMajor).collect();
     assert_eq!(chunk_starts, vec![0, 2, 10, 12]);
 
-    let Some(axis_chunks) = layout.axis_chunks_plan(1, 2) else {
+    let Some(axis_chunks) = InBounds::unplaced(layout)
+        .axis_chunks_plan(1, 2)
+        .map(InBounds::into_inner)
+    else {
         unreachable!();
     };
     assert_eq!(axis_chunks.len(), 3);
@@ -50,7 +82,10 @@ fn exact_chunks_windows_and_axis_chunks_edge_cases() {
     else {
         unreachable!();
     };
-    let Some(empty_axis_chunks) = empty_layout.axis_chunks_plan(0, 2) else {
+    let Some(empty_axis_chunks) = InBounds::unplaced(empty_layout)
+        .axis_chunks_plan(0, 2)
+        .map(InBounds::into_inner)
+    else {
         unreachable!();
     };
     assert!(empty_axis_chunks.is_empty());
@@ -70,7 +105,10 @@ fn exact_chunks_are_disjoint_and_within_layout_offsets(tc: TestCase) {
     else {
         unreachable!();
     };
-    let Some(plan) = layout.exact_chunks_plan(&ShapeN::new([c0, c1])) else {
+    let Some(plan) = InBounds::unplaced(layout)
+        .exact_chunks_plan(&ShapeN::new([c0, c1]))
+        .map(InBounds::into_inner)
+    else {
         unreachable!();
     };
 
@@ -107,7 +145,10 @@ fn windows_cover_valid_offsets_and_preserve_uniqueness(tc: TestCase) {
     else {
         unreachable!();
     };
-    let Some(plan) = layout.windows_plan(&ShapeN::new([w0, w1])) else {
+    let Some(plan) = InBounds::unplaced(layout)
+        .windows_plan(&ShapeN::new([w0, w1]))
+        .map(InBounds::into_inner)
+    else {
         unreachable!();
     };
 
@@ -143,7 +184,10 @@ fn axis_chunks_partition_all_layout_offsets(tc: TestCase) {
     else {
         unreachable!();
     };
-    let Some(plan) = layout.axis_chunks_plan(axis, chunk_size) else {
+    let Some(plan) = InBounds::unplaced(layout)
+        .axis_chunks_plan(axis, chunk_size)
+        .map(InBounds::into_inner)
+    else {
         unreachable!();
     };
 

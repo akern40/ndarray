@@ -10,11 +10,12 @@ use nd_iter::{
 };
 use nd_layout::{
     AffinePlan, AxisStrides, ConstRank, Extent, IndexOwned, IndexSpace, Indices, IndicesIter,
-    IterInOrder, LanePlan, Layout, Offsets, Order, Ranked, SplitAt, Traverse, fold_disjoint_runs,
-    fold_runs, has_disjoint_strides,
+    IterInOrder, LanePlan, Layout, Offsets, Order, Ranked, SplitAt, TilePlan, Traverse,
+    fold_disjoint_runs, fold_runs, has_disjoint_strides,
 };
 use nd_storage::{Cursor, CursorMut, CursorStorageMut, PtrCursor, StableStorage};
 
+use crate::placed::{CursorBounds, Exclusive, Shared};
 use crate::{
     Array, ArrayRef, ArrayView, ArrayViewMut, OffsetIter, OffsetIterMut, TileIter, TileIterMut,
     Tiles, TilesMut,
@@ -326,15 +327,7 @@ where
 {
     #[inline]
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (cursor, layout) = self.view.into_parts();
-        let (left_layout, right_layout, delta) = layout.split_at(axis, index)?.into_parts();
-        let mut right_cursor = cursor;
-        // SAFETY: `delta` is the valid origin displacement returned by `SplitAt`.
-        unsafe { right_cursor.advance(delta) };
-        // SAFETY: `left_layout` is a valid sub-layout of the original view.
-        let left = unsafe { ArrayView::from_raw_parts(cursor, left_layout) };
-        // SAFETY: `right_layout` at `right_cursor` is a valid sub-layout of the original view.
-        let right = unsafe { ArrayView::from_raw_parts(right_cursor, right_layout) };
+        let (left, right) = self.view.try_split_at(axis, index)?;
         Some((
             Self {
                 view: left,
@@ -470,15 +463,7 @@ where
 {
     #[inline]
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (cursor, layout) = self.view.into_parts();
-        let (left_layout, right_layout, delta) = layout.split_at(axis, index)?.into_parts();
-        let mut right_cursor = cursor;
-        // SAFETY: `delta` is the valid origin displacement returned by `SplitAt`.
-        unsafe { right_cursor.advance(delta) };
-        // SAFETY: `left_layout` is a valid sub-layout of the original view.
-        let left = unsafe { ArrayView::from_raw_parts(cursor, left_layout) };
-        // SAFETY: `right_layout` at `right_cursor` is a valid sub-layout of the original view.
-        let right = unsafe { ArrayView::from_raw_parts(right_cursor, right_layout) };
+        let (left, right) = self.view.try_split_at(axis, index)?;
         Some((Self { view: left }, Self { view: right }))
     }
 }
@@ -674,15 +659,7 @@ where
 {
     #[inline]
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (cursor, layout) = self.view.into_parts();
-        let (left_layout, right_layout, delta) = layout.split_at(axis, index)?.into_parts();
-        let mut right_cursor = cursor;
-        // SAFETY: `delta` is the valid origin displacement returned by `SplitAt`.
-        unsafe { right_cursor.advance(delta) };
-        // SAFETY: `SplitAt` partitions a unique layout into two disjoint sub-layouts.
-        let left = unsafe { ArrayViewMut::from_raw_parts(cursor, left_layout) };
-        // SAFETY: `right_layout` at `right_cursor` is disjoint from `left`.
-        let right = unsafe { ArrayViewMut::from_raw_parts(right_cursor, right_layout) };
+        let (left, right) = self.view.try_split_at(axis, index)?;
         Some((
             Self {
                 view: left,
@@ -835,15 +812,7 @@ where
 {
     #[inline]
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (cursor, layout) = self.view.into_parts();
-        let (left_layout, right_layout, delta) = layout.split_at(axis, index)?.into_parts();
-        let mut right_cursor = cursor;
-        // SAFETY: `delta` is the valid origin displacement returned by `SplitAt`.
-        unsafe { right_cursor.advance(delta) };
-        // SAFETY: `SplitAt` partitions a unique layout into two disjoint sub-layouts.
-        let left = unsafe { ArrayViewMut::from_raw_parts(cursor, left_layout) };
-        // SAFETY: `right_layout` at `right_cursor` is disjoint from `left`.
-        let right = unsafe { ArrayViewMut::from_raw_parts(right_cursor, right_layout) };
+        let (left, right) = self.view.try_split_at(axis, index)?;
         Some((Self { view: left }, Self { view: right }))
     }
 }
@@ -1122,16 +1091,13 @@ where
     where
         F: FnMut(B, Self::Item) -> B,
     {
-        let (base, outer, inner) = self.tiles.into_raw_parts();
+        let (tiles, outer) = self.tiles.into_plan().into_spanned();
         fold_runs(&outer, Some(self.order), init, |mut acc, run| {
-            for step in 0..run.len {
-                let mut cursor = base;
-                let tile_offset = run.offset_at(step);
-                // SAFETY: `tile_offset` is a valid tile origin from `outer`.
-                unsafe { cursor.advance(tile_offset) };
-                // SAFETY: `(cursor, inner)` is a valid subview within the parent array.
-                let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
-                acc = f(acc, view);
+            for offset in run.offsets() {
+                let Some(tile) = tiles.tile_at(offset) else {
+                    break;
+                };
+                acc = f(acc, ArrayView::from(tile));
             }
             acc
         })
@@ -1142,19 +1108,17 @@ where
     where
         F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
     {
-        let (base, outer, inner) = self.tiles.into_raw_parts();
+        let (tiles, outer) = self.tiles.into_plan().into_spanned();
         try_fold_layout_indexed(
             Access::Shared,
             &outer,
             Some(self.order),
             init,
             |acc, idx, offset| {
-                let mut cursor = base;
-                // SAFETY: `offset` is a valid tile origin from `outer`.
-                unsafe { cursor.advance(offset) };
-                // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
-                let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
-                f(acc, idx, view)
+                let Some(tile) = tiles.tile_at(offset) else {
+                    return ControlFlow::Continue(acc);
+                };
+                f(acc, idx, ArrayView::from(tile))
             },
         )
     }
@@ -1187,15 +1151,7 @@ where
 {
     #[inline]
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (cursor, outer, inner) = self.tiles.into_raw_parts();
-        let (left_outer, right_outer, delta) = outer.split_at(axis, index)?.into_parts();
-        let mut right_cursor = cursor;
-        // SAFETY: `delta` is the valid origin displacement returned by `SplitAt`.
-        unsafe { right_cursor.advance(delta) };
-        // SAFETY: `left_outer` is a valid sub-layout of `outer`.
-        let left = unsafe { Tiles::from_raw_parts(cursor, left_outer, inner.clone()) };
-        // SAFETY: `right_outer` at `right_cursor` is a valid sub-layout of `outer`.
-        let right = unsafe { Tiles::from_raw_parts(right_cursor, right_outer, inner) };
+        let (left, right) = self.tiles.try_split_at(axis, index)?;
         Some((
             Self {
                 tiles: left,
@@ -1262,16 +1218,13 @@ where
     where
         F: FnMut(B, Self::Item) -> B,
     {
-        let (base, outer, inner) = self.tiles.into_raw_parts();
+        let (tiles, outer) = self.tiles.into_plan().into_spanned();
         fold_runs(&outer, None, init, |mut acc, run| {
-            for step in 0..run.len {
-                let mut cursor = base;
-                let tile_offset = run.offset_at(step);
-                // SAFETY: `tile_offset` is a valid tile origin from `outer`.
-                unsafe { cursor.advance(tile_offset) };
-                // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
-                let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
-                acc = f(acc, view);
+            for offset in run.offsets() {
+                let Some(tile) = tiles.tile_at(offset) else {
+                    break;
+                };
+                acc = f(acc, ArrayView::from(tile));
             }
             acc
         })
@@ -1282,14 +1235,12 @@ where
     where
         F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
     {
-        let (base, outer, inner) = self.tiles.into_raw_parts();
+        let (tiles, outer) = self.tiles.into_plan().into_spanned();
         try_fold_layout_indexed(Access::Shared, &outer, None, init, |acc, idx, offset| {
-            let mut cursor = base;
-            // SAFETY: `offset` is a valid tile origin from `outer`.
-            unsafe { cursor.advance(offset) };
-            // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
-            let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
-            f(acc, idx, view)
+            let Some(tile) = tiles.tile_at(offset) else {
+                return ControlFlow::Continue(acc);
+            };
+            f(acc, idx, ArrayView::from(tile))
         })
     }
 }
@@ -1321,15 +1272,7 @@ where
 {
     #[inline]
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (cursor, outer, inner) = self.tiles.into_raw_parts();
-        let (left_outer, right_outer, delta) = outer.split_at(axis, index)?.into_parts();
-        let mut right_cursor = cursor;
-        // SAFETY: `delta` is the valid origin displacement returned by `SplitAt`.
-        unsafe { right_cursor.advance(delta) };
-        // SAFETY: `left_outer` is a valid sub-layout of `outer`.
-        let left = unsafe { Tiles::from_raw_parts(cursor, left_outer, inner.clone()) };
-        // SAFETY: `right_outer` at `right_cursor` is a valid sub-layout of `outer`.
-        let right = unsafe { Tiles::from_raw_parts(right_cursor, right_outer, inner) };
+        let (left, right) = self.tiles.try_split_at(axis, index)?;
         Some((Self { tiles: left }, Self { tiles: right }))
     }
 }
@@ -1412,16 +1355,13 @@ where
     where
         F: FnMut(B, Self::Item) -> B,
     {
-        let (base, outer, inner) = self.tiles.into_raw_parts();
+        let (tiles, outer) = self.tiles.into_plan().into_spanned();
         fold_disjoint_runs(&outer, Some(self.order), init, |mut acc, run| {
-            for step in 0..run.len {
-                let mut cursor = base;
-                let tile_offset = run.offset_at(step);
-                // SAFETY: `tile_offset` is a valid disjoint tile origin from `TilesMut`.
-                unsafe { cursor.advance(tile_offset) };
-                // SAFETY: `TilesMut` guarantees disjoint mutable tiles within `'a`.
-                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
-                acc = f(acc, view);
+            for offset in run.offsets() {
+                let Some(tile) = (unsafe { tiles.tile_unchecked(offset) }) else {
+                    break;
+                };
+                acc = f(acc, ArrayViewMut::from(tile));
             }
             acc
         })
@@ -1432,19 +1372,17 @@ where
     where
         F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
     {
-        let (base, outer, inner) = self.tiles.into_raw_parts();
+        let (tiles, outer) = self.tiles.into_plan().into_spanned();
         try_fold_layout_indexed(
             Access::Exclusive,
             &outer,
             Some(self.order),
             init,
             |acc, idx, offset| {
-                let mut cursor = base;
-                // SAFETY: `offset` is a valid disjoint tile origin from `outer`.
-                unsafe { cursor.advance(offset) };
-                // SAFETY: `TilesMut` guarantees disjoint mutable tiles within `'a`.
-                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
-                f(acc, idx, view)
+                let Some(tile) = (unsafe { tiles.tile_unchecked(offset) }) else {
+                    return ControlFlow::Continue(acc);
+                };
+                f(acc, idx, ArrayViewMut::from(tile))
             },
         )
     }
@@ -1477,15 +1415,7 @@ where
 {
     #[inline]
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (cursor, outer, inner) = self.tiles.into_raw_parts();
-        let (left_outer, right_outer, delta) = outer.split_at(axis, index)?.into_parts();
-        let mut right_cursor = cursor;
-        // SAFETY: `delta` is the valid origin displacement returned by `SplitAt`.
-        unsafe { right_cursor.advance(delta) };
-        // SAFETY: `SplitAt` partitions disjoint mutable tiles into two disjoint halves.
-        let left = unsafe { TilesMut::from_raw_parts(cursor, left_outer, inner.clone()) };
-        // SAFETY: `right_outer` at `right_cursor` is disjoint from `left`.
-        let right = unsafe { TilesMut::from_raw_parts(right_cursor, right_outer, inner) };
+        let (left, right) = self.tiles.try_split_at(axis, index)?;
         Some((
             Self {
                 tiles: left,
@@ -1552,16 +1482,13 @@ where
     where
         F: FnMut(B, Self::Item) -> B,
     {
-        let (base, outer, inner) = self.tiles.into_raw_parts();
+        let (tiles, outer) = self.tiles.into_plan().into_spanned();
         fold_disjoint_runs(&outer, None, init, |mut acc, run| {
-            for step in 0..run.len {
-                let mut cursor = base;
-                let tile_offset = run.offset_at(step);
-                // SAFETY: `tile_offset` is a valid disjoint tile origin from `TilesMut`.
-                unsafe { cursor.advance(tile_offset) };
-                // SAFETY: `TilesMut` guarantees disjoint mutable tiles within `'a`.
-                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
-                acc = f(acc, view);
+            for offset in run.offsets() {
+                let Some(tile) = (unsafe { tiles.tile_unchecked(offset) }) else {
+                    break;
+                };
+                acc = f(acc, ArrayViewMut::from(tile));
             }
             acc
         })
@@ -1572,14 +1499,12 @@ where
     where
         F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
     {
-        let (base, outer, inner) = self.tiles.into_raw_parts();
+        let (tiles, outer) = self.tiles.into_plan().into_spanned();
         try_fold_layout_indexed(Access::Exclusive, &outer, None, init, |acc, idx, offset| {
-            let mut cursor = base;
-            // SAFETY: `offset` is a valid disjoint tile origin from `outer`.
-            unsafe { cursor.advance(offset) };
-            // SAFETY: `TilesMut` guarantees disjoint mutable tiles within `'a`.
-            let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
-            f(acc, idx, view)
+            let Some(tile) = (unsafe { tiles.tile_unchecked(offset) }) else {
+                return ControlFlow::Continue(acc);
+            };
+            f(acc, idx, ArrayViewMut::from(tile))
         })
     }
 }
@@ -1611,15 +1536,7 @@ where
 {
     #[inline]
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
-        let (cursor, outer, inner) = self.tiles.into_raw_parts();
-        let (left_outer, right_outer, delta) = outer.split_at(axis, index)?.into_parts();
-        let mut right_cursor = cursor;
-        // SAFETY: `delta` is the valid origin displacement returned by `SplitAt`.
-        unsafe { right_cursor.advance(delta) };
-        // SAFETY: `SplitAt` partitions disjoint mutable tiles into two disjoint halves.
-        let left = unsafe { TilesMut::from_raw_parts(cursor, left_outer, inner.clone()) };
-        // SAFETY: `right_outer` at `right_cursor` is disjoint from `left`.
-        let right = unsafe { TilesMut::from_raw_parts(right_cursor, right_outer, inner) };
+        let (left, right) = self.tiles.try_split_at(axis, index)?;
         Some((Self { tiles: left }, Self { tiles: right }))
     }
 }
@@ -1754,6 +1671,27 @@ impl<L: Traverse> Traverse for PlannedLayout<'_, L> {
     }
 }
 
+type PlannedSpan<'p, InnerL> = TilePlan<Option<Extent>, PlannedLayout<'p, InnerL>>;
+
+type PlannedParts<'p, Placement, OuterL> = (Placement, &'p OuterL);
+
+type PlannedOffsets<'p, Placement, OuterL> = (Placement, Offsets<&'p OuterL>);
+
+#[inline]
+fn plan_inner<'p, C, OuterL, InnerL>(
+    tiles: &'p CursorBounds<C, TilePlan<OuterL, InnerL>>,
+    unord_plan: Option<&'p AffinePlan<InnerL::NDim>>,
+) -> Option<CursorBounds<C, PlannedSpan<'p, InnerL>>>
+where
+    C: Cursor,
+    OuterL: Layout,
+    InnerL: Layout,
+{
+    let layout = tiles.inner().inner();
+    let inner = PlannedLayout { layout, unord_plan };
+    tiles.try_derive(|plan| Some((TilePlan::new(plan.outer().extent(), inner), 0)))
+}
+
 /// A [`Tiles`] handle with its inner tile layout planned once up front.
 ///
 /// Works uniformly across all tiling forms (`exact_chunks`, `windows`, `lanes`,
@@ -1762,11 +1700,8 @@ impl<L: Traverse> Traverse for PlannedLayout<'_, L> {
 /// and zero per-tile `InnerL::clone()`.
 #[derive(Debug)]
 pub struct PlannedTiles<'a, C: Cursor, OuterL: Layout, InnerL: Layout> {
-    cursor: C,
-    outer: OuterL,
-    inner: InnerL,
+    tiles: Shared<'a, C, TilePlan<OuterL, InnerL>>,
     unord_plan: Option<AffinePlan<InnerL::NDim>>,
-    _marker: PhantomData<&'a C>,
 }
 
 impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL> {
@@ -1777,29 +1712,30 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
     where
         InnerL: Traverse,
     {
-        let (cursor, outer, inner) = self.into_raw_parts();
-        let unord_plan = inner.unordered_plan();
-        PlannedTiles {
-            cursor,
-            outer,
-            inner,
-            unord_plan,
-            _marker: PhantomData,
-        }
+        let tiles = self.into_plan();
+        let unord_plan = tiles.inner().inner().unordered_plan();
+        PlannedTiles { tiles, unord_plan }
     }
 }
 
-impl<C: Cursor, OuterL: Layout, InnerL: Layout> PlannedTiles<'_, C, OuterL, InnerL> {
+impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> PlannedTiles<'a, C, OuterL, InnerL> {
     #[inline]
     pub fn shape(&self) -> &OuterL::Shape {
-        self.outer.shape()
+        self.tiles.inner().outer().shape()
+    }
+
+    #[inline]
+    fn parts<'p>(
+        &'p self,
+    ) -> Option<PlannedParts<'p, Shared<'a, C, PlannedSpan<'p, InnerL>>, OuterL>> {
+        let unord_plan = self.unord_plan.as_ref();
+        let tiles = self.tiles.derive(|tiles| plan_inner(tiles, unord_plan))?;
+        Some((tiles, self.tiles.inner().outer()))
     }
 }
 
 pub struct PlannedTilesIntoIter<'p, 'a, C: Cursor, OuterL: Layout, InnerL: Layout> {
-    cursor: C,
-    offsets: Offsets<&'p OuterL>,
-    inner: PlannedLayout<'p, InnerL>,
+    source: Option<PlannedOffsets<'p, Shared<'a, C, PlannedSpan<'p, InnerL>>, OuterL>>,
     _marker: PhantomData<&'a C>,
 }
 
@@ -1819,17 +1755,17 @@ impl<'p, 'a, C: Cursor + 'a, OuterL: Layout + 'p, InnerL: Layout> Iterator
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let offset = self.offsets.next()?;
-        let mut cursor = self.cursor;
-        // SAFETY: `offset` came from `OuterL::offsets` on a validated `Tiles`.
-        unsafe { cursor.advance(offset) };
-        // SAFETY: `(cursor, self.inner)` is a valid subview within `'a`.
-        Some(unsafe { ArrayView::from_raw_parts(cursor, self.inner) })
+        let (tiles, offsets) = self.source.as_mut()?;
+        let offset = offsets.next()?;
+        let tile = tiles.tile_at(offset)?;
+        Some(ArrayView::from(tile))
     }
 
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.offsets.size_hint()
+        self.source
+            .as_ref()
+            .map_or((0, Some(0)), |(_, offsets)| offsets.size_hint())
     }
 }
 
@@ -1855,14 +1791,12 @@ where
 
     #[inline]
     fn into_iter(self) -> Self::IntoIter {
-        let inner = PlannedLayout {
-            layout: &self.tiles.inner,
-            unord_plan: self.tiles.unord_plan.as_ref(),
-        };
+        let source = self
+            .tiles
+            .parts()
+            .map(|(tiles, outer)| (tiles, Offsets::new(outer, self.order)));
         PlannedTilesIntoIter {
-            cursor: self.tiles.cursor,
-            offsets: Offsets::new(&self.tiles.outer, self.order),
-            inner,
+            source,
             _marker: PhantomData,
         }
     }
@@ -1884,7 +1818,7 @@ where
 
     #[inline]
     fn shape(&self) -> &Self::Shape {
-        self.tiles.outer.shape()
+        self.tiles.shape()
     }
 
     #[inline]
@@ -1892,20 +1826,15 @@ where
     where
         F: FnMut(B, Self::Item) -> B,
     {
-        let base = self.tiles.cursor;
-        let inner = PlannedLayout {
-            layout: &self.tiles.inner,
-            unord_plan: self.tiles.unord_plan.as_ref(),
+        let Some((tiles, outer)) = self.tiles.parts() else {
+            return init;
         };
-        fold_runs(&self.tiles.outer, Some(self.order), init, |mut acc, run| {
-            for step in 0..run.len {
-                let mut cursor = base;
-                let tile_offset = run.offset_at(step);
-                // SAFETY: `tile_offset` is a valid tile origin from `outer`.
-                unsafe { cursor.advance(tile_offset) };
-                // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
-                let view = unsafe { ArrayView::from_raw_parts(cursor, inner) };
-                acc = f(acc, view);
+        fold_runs(outer, Some(self.order), init, |mut acc, run| {
+            for offset in run.offsets() {
+                let Some(tile) = tiles.tile_at(offset) else {
+                    break;
+                };
+                acc = f(acc, ArrayView::from(tile));
             }
             acc
         })
@@ -1916,23 +1845,19 @@ where
     where
         F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> B,
     {
-        let base = self.tiles.cursor;
-        let inner = PlannedLayout {
-            layout: &self.tiles.inner,
-            unord_plan: self.tiles.unord_plan.as_ref(),
+        let Some((tiles, outer)) = self.tiles.parts() else {
+            return init;
         };
         fold_layout_indexed(
             Access::Shared,
-            &self.tiles.outer,
+            outer,
             Some(self.order),
             init,
             |acc, idx, offset| {
-                let mut cursor = base;
-                // SAFETY: `offset` is a valid tile origin from `outer`.
-                unsafe { cursor.advance(offset) };
-                // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
-                let view = unsafe { ArrayView::from_raw_parts(cursor, inner) };
-                f(acc, idx, view)
+                let Some(tile) = tiles.tile_at(offset) else {
+                    return acc;
+                };
+                f(acc, idx, ArrayView::from(tile))
             },
         )
     }
@@ -1942,23 +1867,19 @@ where
     where
         F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
     {
-        let base = self.tiles.cursor;
-        let inner = PlannedLayout {
-            layout: &self.tiles.inner,
-            unord_plan: self.tiles.unord_plan.as_ref(),
+        let Some((tiles, outer)) = self.tiles.parts() else {
+            return ControlFlow::Continue(init);
         };
         try_fold_layout_indexed(
             Access::Shared,
-            &self.tiles.outer,
+            outer,
             Some(self.order),
             init,
             |acc, idx, offset| {
-                let mut cursor = base;
-                // SAFETY: `offset` is a valid tile origin from `outer`.
-                unsafe { cursor.advance(offset) };
-                // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
-                let view = unsafe { ArrayView::from_raw_parts(cursor, inner) };
-                f(acc, idx, view)
+                let Some(tile) = tiles.tile_at(offset) else {
+                    return ControlFlow::Continue(acc);
+                };
+                f(acc, idx, ArrayView::from(tile))
             },
         )
     }
@@ -2011,7 +1932,7 @@ where
 
     #[inline]
     fn shape(&self) -> &Self::Shape {
-        self.tiles.outer.shape()
+        self.tiles.shape()
     }
 
     #[inline]
@@ -2019,20 +1940,15 @@ where
     where
         F: FnMut(B, Self::Item) -> B,
     {
-        let base = self.tiles.cursor;
-        let inner = PlannedLayout {
-            layout: &self.tiles.inner,
-            unord_plan: self.tiles.unord_plan.as_ref(),
+        let Some((tiles, outer)) = self.tiles.parts() else {
+            return init;
         };
-        fold_runs(&self.tiles.outer, None, init, |mut acc, run| {
-            for step in 0..run.len {
-                let mut cursor = base;
-                let tile_offset = run.offset_at(step);
-                // SAFETY: `tile_offset` is a valid tile origin from `outer`.
-                unsafe { cursor.advance(tile_offset) };
-                // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
-                let view = unsafe { ArrayView::from_raw_parts(cursor, inner) };
-                acc = f(acc, view);
+        fold_runs(outer, None, init, |mut acc, run| {
+            for offset in run.offsets() {
+                let Some(tile) = tiles.tile_at(offset) else {
+                    break;
+                };
+                acc = f(acc, ArrayView::from(tile));
             }
             acc
         })
@@ -2043,25 +1959,15 @@ where
     where
         F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> B,
     {
-        let base = self.tiles.cursor;
-        let inner = PlannedLayout {
-            layout: &self.tiles.inner,
-            unord_plan: self.tiles.unord_plan.as_ref(),
+        let Some((tiles, outer)) = self.tiles.parts() else {
+            return init;
         };
-        fold_layout_indexed(
-            Access::Shared,
-            &self.tiles.outer,
-            None,
-            init,
-            |acc, idx, offset| {
-                let mut cursor = base;
-                // SAFETY: `offset` is a valid tile origin from `outer`.
-                unsafe { cursor.advance(offset) };
-                // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
-                let view = unsafe { ArrayView::from_raw_parts(cursor, inner) };
-                f(acc, idx, view)
-            },
-        )
+        fold_layout_indexed(Access::Shared, outer, None, init, |acc, idx, offset| {
+            let Some(tile) = tiles.tile_at(offset) else {
+                return acc;
+            };
+            f(acc, idx, ArrayView::from(tile))
+        })
     }
 
     #[inline]
@@ -2069,25 +1975,15 @@ where
     where
         F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
     {
-        let base = self.tiles.cursor;
-        let inner = PlannedLayout {
-            layout: &self.tiles.inner,
-            unord_plan: self.tiles.unord_plan.as_ref(),
+        let Some((tiles, outer)) = self.tiles.parts() else {
+            return ControlFlow::Continue(init);
         };
-        try_fold_layout_indexed(
-            Access::Shared,
-            &self.tiles.outer,
-            None,
-            init,
-            |acc, idx, offset| {
-                let mut cursor = base;
-                // SAFETY: `offset` is a valid tile origin from `outer`.
-                unsafe { cursor.advance(offset) };
-                // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
-                let view = unsafe { ArrayView::from_raw_parts(cursor, inner) };
-                f(acc, idx, view)
-            },
-        )
+        try_fold_layout_indexed(Access::Shared, outer, None, init, |acc, idx, offset| {
+            let Some(tile) = tiles.tile_at(offset) else {
+                return ControlFlow::Continue(acc);
+            };
+            f(acc, idx, ArrayView::from(tile))
+        })
     }
 }
 
@@ -2141,11 +2037,8 @@ where
 /// planning and zero per-tile `InnerL::clone()`.
 #[derive(Debug)]
 pub struct PlannedTilesMut<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> {
-    cursor: C,
-    outer: OuterL,
-    inner: InnerL,
+    tiles: Exclusive<'a, C, TilePlan<OuterL, InnerL>>,
     unord_plan: Option<AffinePlan<InnerL::NDim>>,
-    _marker: PhantomData<&'a mut C>,
 }
 
 impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, InnerL> {
@@ -2156,29 +2049,34 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
     where
         InnerL: Traverse,
     {
-        let (cursor, outer, inner) = self.into_raw_parts();
-        let unord_plan = inner.unordered_plan();
-        PlannedTilesMut {
-            cursor,
-            outer,
-            inner,
-            unord_plan,
-            _marker: PhantomData,
-        }
+        let tiles = self.into_plan();
+        let unord_plan = tiles.inner().inner().unordered_plan();
+        PlannedTilesMut { tiles, unord_plan }
     }
 }
 
 impl<C: CursorMut, OuterL: Layout, InnerL: Layout> PlannedTilesMut<'_, C, OuterL, InnerL> {
     #[inline]
     pub fn shape(&self) -> &OuterL::Shape {
-        self.outer.shape()
+        self.tiles.inner().outer().shape()
+    }
+
+    #[inline]
+    fn parts(
+        &mut self,
+    ) -> Option<PlannedParts<'_, Exclusive<'_, C, PlannedSpan<'_, InnerL>>, OuterL>> {
+        let unord_plan = self.unord_plan.as_ref();
+        let mut outer = None;
+        let tiles = self.tiles.reborrow(|tiles| {
+            outer = Some(tiles.inner().outer());
+            plan_inner(tiles, unord_plan)
+        })?;
+        Some((tiles, outer?))
     }
 }
 
 pub struct PlannedTilesIntoIterMut<'p, 'a, C: CursorMut, OuterL: Layout, InnerL: Layout> {
-    cursor: C,
-    offsets: Offsets<&'p OuterL>,
-    inner: PlannedLayout<'p, InnerL>,
+    source: Option<PlannedOffsets<'p, Exclusive<'p, C, PlannedSpan<'p, InnerL>>, OuterL>>,
     _marker: PhantomData<&'a mut C>,
 }
 
@@ -2198,17 +2096,17 @@ impl<'p, C: CursorMut + 'p, OuterL: Layout + 'p, InnerL: Layout> Iterator
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let offset = self.offsets.next()?;
-        let mut cursor = self.cursor;
-        // SAFETY: `offset` is a disjoint tile origin from `outer`.
-        unsafe { cursor.advance(offset) };
-        // SAFETY: tiles in `TilesMut` are pairwise disjoint within `'a` (and `'a: 'p`).
-        Some(unsafe { ArrayViewMut::from_raw_parts(cursor, self.inner) })
+        let (tiles, offsets) = self.source.as_mut()?;
+        let offset = offsets.next()?;
+        let tile = unsafe { tiles.tile_unchecked(offset) }?;
+        Some(ArrayViewMut::from(tile))
     }
 
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.offsets.size_hint()
+        self.source
+            .as_ref()
+            .map_or((0, Some(0)), |(_, offsets)| offsets.size_hint())
     }
 }
 
@@ -2234,14 +2132,12 @@ where
 
     #[inline]
     fn into_iter(self) -> Self::IntoIter {
-        let inner = PlannedLayout {
-            layout: &self.tiles.inner,
-            unord_plan: self.tiles.unord_plan.as_ref(),
-        };
+        let source = self
+            .tiles
+            .parts()
+            .map(|(tiles, outer)| (tiles, Offsets::disjoint(outer, self.order)));
         PlannedTilesIntoIterMut {
-            cursor: self.tiles.cursor,
-            offsets: Offsets::disjoint(&self.tiles.outer, self.order),
-            inner,
+            source,
             _marker: PhantomData,
         }
     }
@@ -2263,7 +2159,7 @@ where
 
     #[inline]
     fn shape(&self) -> &Self::Shape {
-        self.tiles.outer.shape()
+        self.tiles.shape()
     }
 
     #[inline]
@@ -2271,20 +2167,15 @@ where
     where
         F: FnMut(B, Self::Item) -> B,
     {
-        let base = self.tiles.cursor;
-        let inner = PlannedLayout {
-            layout: &self.tiles.inner,
-            unord_plan: self.tiles.unord_plan.as_ref(),
+        let Some((tiles, outer)) = self.tiles.parts() else {
+            return init;
         };
-        fold_disjoint_runs(&self.tiles.outer, Some(self.order), init, |mut acc, run| {
-            for step in 0..run.len {
-                let mut cursor = base;
-                let tile_offset = run.offset_at(step);
-                // SAFETY: `tile_offset` is a disjoint tile origin from `outer`.
-                unsafe { cursor.advance(tile_offset) };
-                // SAFETY: tiles in `TilesMut` are pairwise disjoint.
-                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner) };
-                acc = f(acc, view);
+        fold_disjoint_runs(outer, Some(self.order), init, |mut acc, run| {
+            for offset in run.offsets() {
+                let Some(tile) = (unsafe { tiles.tile_unchecked(offset) }) else {
+                    break;
+                };
+                acc = f(acc, ArrayViewMut::from(tile));
             }
             acc
         })
@@ -2295,23 +2186,19 @@ where
     where
         F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> B,
     {
-        let base = self.tiles.cursor;
-        let inner = PlannedLayout {
-            layout: &self.tiles.inner,
-            unord_plan: self.tiles.unord_plan.as_ref(),
+        let Some((tiles, outer)) = self.tiles.parts() else {
+            return init;
         };
         fold_layout_indexed(
             Access::Exclusive,
-            &self.tiles.outer,
+            outer,
             Some(self.order),
             init,
             |acc, idx, offset| {
-                let mut cursor = base;
-                // SAFETY: `offset` is a disjoint tile origin from `outer`.
-                unsafe { cursor.advance(offset) };
-                // SAFETY: tiles in `TilesMut` are pairwise disjoint.
-                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner) };
-                f(acc, idx, view)
+                let Some(tile) = (unsafe { tiles.tile_unchecked(offset) }) else {
+                    return acc;
+                };
+                f(acc, idx, ArrayViewMut::from(tile))
             },
         )
     }
@@ -2321,23 +2208,19 @@ where
     where
         F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
     {
-        let base = self.tiles.cursor;
-        let inner = PlannedLayout {
-            layout: &self.tiles.inner,
-            unord_plan: self.tiles.unord_plan.as_ref(),
+        let Some((tiles, outer)) = self.tiles.parts() else {
+            return ControlFlow::Continue(init);
         };
         try_fold_layout_indexed(
             Access::Exclusive,
-            &self.tiles.outer,
+            outer,
             Some(self.order),
             init,
             |acc, idx, offset| {
-                let mut cursor = base;
-                // SAFETY: `offset` is a disjoint tile origin from `outer`.
-                unsafe { cursor.advance(offset) };
-                // SAFETY: tiles in `TilesMut` are pairwise disjoint.
-                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner) };
-                f(acc, idx, view)
+                let Some(tile) = (unsafe { tiles.tile_unchecked(offset) }) else {
+                    return ControlFlow::Continue(acc);
+                };
+                f(acc, idx, ArrayViewMut::from(tile))
             },
         )
     }
@@ -2391,7 +2274,7 @@ where
 
     #[inline]
     fn shape(&self) -> &Self::Shape {
-        self.tiles.outer.shape()
+        self.tiles.shape()
     }
 
     #[inline]
@@ -2399,20 +2282,15 @@ where
     where
         F: FnMut(B, Self::Item) -> B,
     {
-        let base = self.tiles.cursor;
-        let inner = PlannedLayout {
-            layout: &self.tiles.inner,
-            unord_plan: self.tiles.unord_plan.as_ref(),
+        let Some((tiles, outer)) = self.tiles.parts() else {
+            return init;
         };
-        fold_disjoint_runs(&self.tiles.outer, None, init, |mut acc, run| {
-            for step in 0..run.len {
-                let mut cursor = base;
-                let tile_offset = run.offset_at(step);
-                // SAFETY: `tile_offset` is a disjoint tile origin from `outer`.
-                unsafe { cursor.advance(tile_offset) };
-                // SAFETY: tiles in `TilesMut` are pairwise disjoint.
-                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner) };
-                acc = f(acc, view);
+        fold_disjoint_runs(outer, None, init, |mut acc, run| {
+            for offset in run.offsets() {
+                let Some(tile) = (unsafe { tiles.tile_unchecked(offset) }) else {
+                    break;
+                };
+                acc = f(acc, ArrayViewMut::from(tile));
             }
             acc
         })
@@ -2423,25 +2301,15 @@ where
     where
         F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> B,
     {
-        let base = self.tiles.cursor;
-        let inner = PlannedLayout {
-            layout: &self.tiles.inner,
-            unord_plan: self.tiles.unord_plan.as_ref(),
+        let Some((tiles, outer)) = self.tiles.parts() else {
+            return init;
         };
-        fold_layout_indexed(
-            Access::Exclusive,
-            &self.tiles.outer,
-            None,
-            init,
-            |acc, idx, offset| {
-                let mut cursor = base;
-                // SAFETY: `offset` is a disjoint tile origin from `outer`.
-                unsafe { cursor.advance(offset) };
-                // SAFETY: tiles in `TilesMut` are pairwise disjoint.
-                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner) };
-                f(acc, idx, view)
-            },
-        )
+        fold_layout_indexed(Access::Exclusive, outer, None, init, |acc, idx, offset| {
+            let Some(tile) = (unsafe { tiles.tile_unchecked(offset) }) else {
+                return acc;
+            };
+            f(acc, idx, ArrayViewMut::from(tile))
+        })
     }
 
     #[inline]
@@ -2449,25 +2317,15 @@ where
     where
         F: FnMut(B, &<Self::Shape as IndexSpace>::Index, Self::Item) -> ControlFlow<B, B>,
     {
-        let base = self.tiles.cursor;
-        let inner = PlannedLayout {
-            layout: &self.tiles.inner,
-            unord_plan: self.tiles.unord_plan.as_ref(),
+        let Some((tiles, outer)) = self.tiles.parts() else {
+            return ControlFlow::Continue(init);
         };
-        try_fold_layout_indexed(
-            Access::Exclusive,
-            &self.tiles.outer,
-            None,
-            init,
-            |acc, idx, offset| {
-                let mut cursor = base;
-                // SAFETY: `offset` is a disjoint tile origin from `outer`.
-                unsafe { cursor.advance(offset) };
-                // SAFETY: tiles in `TilesMut` are pairwise disjoint.
-                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner) };
-                f(acc, idx, view)
-            },
-        )
+        try_fold_layout_indexed(Access::Exclusive, outer, None, init, |acc, idx, offset| {
+            let Some(tile) = (unsafe { tiles.tile_unchecked(offset) }) else {
+                return ControlFlow::Continue(acc);
+            };
+            f(acc, idx, ArrayViewMut::from(tile))
+        })
     }
 }
 

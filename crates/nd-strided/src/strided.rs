@@ -7,9 +7,10 @@ use alloc::vec::Vec;
 
 use nd_layout::{
     AffineAxis, AxisChunkPlan, AxisChunks, AxisRange, AxisStrides, AxisWindows, ExactChunks,
-    Extent, IndexAxis, IndexOwned, IndexSpace, InsertAxis, InvertAxis, LaneLayout, Lanes, Layout,
-    MergeAxes, Order, Ranked, ReorderAxes, ReorderShape, Reshape, ResizeAxis, Shape, ShapeN,
-    SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis, TilePlan, Traverse, Windows,
+    Extent, InBounds, InBoundsPair, InBoundsTiles, IndexAxis, IndexOwned, IndexSpace, InsertAxis,
+    InvertAxis, LaneLayout, Lanes, Layout, MergeAxes, Order, Ranked, ReorderAxes, ReorderShape,
+    Reshape, ResizeAxis, Shape, ShapeN, SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis,
+    TilePlan, Translate, Traverse, Windows,
 };
 #[cfg(feature = "alloc")]
 use nd_layout::{ReshapeDyn, ShapeDyn};
@@ -45,228 +46,253 @@ where
 {
 }
 
-unsafe impl<const N: usize> ExactChunks for StridedLayoutN<N> {
+impl<const N: usize> ExactChunks for StridedLayoutN<N> {
     type Outer = Self;
     type Chunk = Self;
 
     #[inline]
-    fn exact_chunks_plan(&self, chunk_shape: &Self::Shape) -> Option<TilePlan<Self, Self>> {
-        let mut outer_shape = [0_usize; N];
-        let mut outer_strides = [0_isize; N];
-        let mut any_empty = false;
-        for ((((&dim, &chunk_dim), &stride), out_dim), out_stride) in self
-            .shape
-            .as_array()
-            .iter()
-            .zip(chunk_shape.as_array().iter())
-            .zip(self.strides.as_array().iter())
-            .zip(outer_shape.iter_mut())
-            .zip(outer_strides.iter_mut())
-        {
-            if chunk_dim == 0 {
-                return None;
+    fn exact_chunks_plan<P: Translate>(
+        this: &InBounds<P, Self>,
+        chunk_shape: &Self::Shape,
+    ) -> Option<InBoundsTiles<P, Self, Self>> {
+        this.try_derive(|layout| {
+            let mut outer_shape = [0_usize; N];
+            let mut outer_strides = [0_isize; N];
+            let mut any_empty = false;
+            for ((((&dim, &chunk_dim), &stride), out_dim), out_stride) in layout
+                .shape
+                .as_array()
+                .iter()
+                .zip(chunk_shape.as_array().iter())
+                .zip(layout.strides.as_array().iter())
+                .zip(outer_shape.iter_mut())
+                .zip(outer_strides.iter_mut())
+            {
+                if chunk_dim == 0 {
+                    return None;
+                }
+                let count = dim / chunk_dim;
+                if count == 0 {
+                    any_empty = true;
+                }
+                *out_dim = count;
+                if count > 1 {
+                    let chunk_step = isize::try_from(chunk_dim).ok()?;
+                    *out_stride = chunk_step.checked_mul(stride)?;
+                }
             }
-            let count = dim / chunk_dim;
-            if count == 0 {
-                any_empty = true;
-            }
-            *out_dim = count;
-            if count > 1 {
-                let chunk_step = isize::try_from(chunk_dim).ok()?;
-                *out_stride = chunk_step.checked_mul(stride)?;
-            }
-        }
-        let outer = Self::try_new(ShapeN::new(outer_shape), StridesN::new(outer_strides))?;
-        let inner_strides = if any_empty {
-            StridesN::new([0_isize; N])
-        } else {
-            self.strides
-        };
-        let inner = Self::try_new(*chunk_shape, inner_strides)?;
-        Some(TilePlan::new(outer, inner))
+            let outer = Self::try_new(ShapeN::new(outer_shape), StridesN::new(outer_strides))?;
+            let inner_strides = if any_empty {
+                StridesN::new([0_isize; N])
+            } else {
+                layout.strides
+            };
+            let inner = Self::try_new(*chunk_shape, inner_strides)?;
+            Some((TilePlan::new(outer, inner), 0))
+        })
     }
 }
 
 #[cfg(feature = "alloc")]
-unsafe impl ExactChunks for StridedLayoutDyn {
+impl ExactChunks for StridedLayoutDyn {
     type Outer = Self;
     type Chunk = Self;
 
-    fn exact_chunks_plan(&self, chunk_shape: &Self::Shape) -> Option<TilePlan<Self, Self>> {
-        if self.shape.ndim() != chunk_shape.ndim() {
-            return None;
-        }
-        let mut outer_shape = Vec::with_capacity(self.shape.ndim());
-        let mut outer_strides = Vec::with_capacity(self.shape.ndim());
-        let mut any_empty = false;
-        for ((dim, chunk_dim), stride) in self
-            .shape
-            .iter_lens()
-            .zip(chunk_shape.iter_lens())
-            .zip(self.strides.iter_strides())
-        {
-            if chunk_dim == 0 {
+    fn exact_chunks_plan<P: Translate>(
+        this: &InBounds<P, Self>,
+        chunk_shape: &Self::Shape,
+    ) -> Option<InBoundsTiles<P, Self, Self>> {
+        this.try_derive(|layout| {
+            if layout.shape.ndim() != chunk_shape.ndim() {
                 return None;
             }
-            let count = dim / chunk_dim;
-            if count == 0 {
-                any_empty = true;
+            let mut outer_shape = Vec::with_capacity(layout.shape.ndim());
+            let mut outer_strides = Vec::with_capacity(layout.shape.ndim());
+            let mut any_empty = false;
+            for ((dim, chunk_dim), stride) in layout
+                .shape
+                .iter_lens()
+                .zip(chunk_shape.iter_lens())
+                .zip(layout.strides.iter_strides())
+            {
+                if chunk_dim == 0 {
+                    return None;
+                }
+                let count = dim / chunk_dim;
+                if count == 0 {
+                    any_empty = true;
+                }
+                outer_shape.push(count);
+                if count > 1 {
+                    let chunk_step = isize::try_from(chunk_dim).ok()?;
+                    outer_strides.push(chunk_step.checked_mul(stride)?);
+                } else {
+                    outer_strides.push(0);
+                }
             }
-            outer_shape.push(count);
-            if count > 1 {
-                let chunk_step = isize::try_from(chunk_dim).ok()?;
-                outer_strides.push(chunk_step.checked_mul(stride)?);
+            let outer =
+                Self::try_new(ShapeDyn::from(outer_shape), StridesDyn::from(outer_strides))?;
+            let inner = if any_empty {
+                layout.clone()
             } else {
-                outer_strides.push(0);
-            }
-        }
-        let outer = Self::try_new(ShapeDyn::from(outer_shape), StridesDyn::from(outer_strides))?;
-        let inner = if any_empty {
-            self.clone()
-        } else {
-            Self::try_new(chunk_shape.clone(), self.strides.clone())?
-        };
-        Some(TilePlan::new(outer, inner))
+                Self::try_new(chunk_shape.clone(), layout.strides.clone())?
+            };
+            Some((TilePlan::new(outer, inner), 0))
+        })
     }
 }
 
-unsafe impl<const N: usize> Windows for StridedLayoutN<N> {
+impl<const N: usize> Windows for StridedLayoutN<N> {
     type Outer = Self;
     type Window = Self;
 
     #[inline]
-    fn windows_plan(&self, window_shape: &Self::Shape) -> Option<TilePlan<Self, Self>> {
-        let mut outer_shape = [0_usize; N];
-        let mut any_empty = false;
-        for ((&dim, &win_dim), out_dim) in self
-            .shape
-            .as_array()
-            .iter()
-            .zip(window_shape.as_array().iter())
-            .zip(outer_shape.iter_mut())
-        {
-            if win_dim == 0 {
-                return None;
+    fn windows_plan<P: Translate>(
+        this: &InBounds<P, Self>,
+        window_shape: &Self::Shape,
+    ) -> Option<InBoundsTiles<P, Self, Self>> {
+        this.try_derive(|layout| {
+            let mut outer_shape = [0_usize; N];
+            let mut any_empty = false;
+            for ((&dim, &win_dim), out_dim) in layout
+                .shape
+                .as_array()
+                .iter()
+                .zip(window_shape.as_array().iter())
+                .zip(outer_shape.iter_mut())
+            {
+                if win_dim == 0 {
+                    return None;
+                }
+                if win_dim > dim {
+                    any_empty = true;
+                    *out_dim = 0;
+                } else {
+                    *out_dim = dim - win_dim + 1;
+                }
             }
-            if win_dim > dim {
-                any_empty = true;
-                *out_dim = 0;
+            let (outer_extent, inner_extent, inner_strides) = if any_empty {
+                (None, Some(Extent::ORIGIN), StridesN::new([0_isize; N]))
             } else {
-                *out_dim = dim - win_dim + 1;
-            }
-        }
-        let (outer_extent, inner_extent, inner_strides) = if any_empty {
-            (None, Some(Extent::ORIGIN), StridesN::new([0_isize; N]))
-        } else {
-            (
-                Some(axes_extent(&ShapeN::new(outer_shape), &self.strides)?),
-                Some(axes_extent(window_shape, &self.strides)?),
-                self.strides,
-            )
-        };
-        let outer = Self {
-            shape: ShapeN::new(outer_shape),
-            strides: self.strides,
-            extent: outer_extent,
-        };
-        let inner = Self {
-            shape: *window_shape,
-            strides: inner_strides,
-            extent: inner_extent,
-        };
-        Some(TilePlan::new(outer, inner))
+                (
+                    Some(axes_extent(&ShapeN::new(outer_shape), &layout.strides)?),
+                    Some(axes_extent(window_shape, &layout.strides)?),
+                    layout.strides,
+                )
+            };
+            let outer = Self {
+                shape: ShapeN::new(outer_shape),
+                strides: layout.strides,
+                extent: outer_extent,
+            };
+            let inner = Self {
+                shape: *window_shape,
+                strides: inner_strides,
+                extent: inner_extent,
+            };
+            Some((TilePlan::new(outer, inner), 0))
+        })
     }
 }
 
 #[cfg(feature = "alloc")]
-unsafe impl Windows for StridedLayoutDyn {
+impl Windows for StridedLayoutDyn {
     type Outer = Self;
     type Window = Self;
 
-    fn windows_plan(&self, window_shape: &Self::Shape) -> Option<TilePlan<Self, Self>> {
-        if self.shape.ndim() != window_shape.ndim() {
-            return None;
-        }
-        let mut outer_shape = Vec::with_capacity(self.shape.ndim());
-        let mut any_empty = false;
-        for (dim, win_dim) in self.shape.iter_lens().zip(window_shape.iter_lens()) {
-            if win_dim == 0 {
+    fn windows_plan<P: Translate>(
+        this: &InBounds<P, Self>,
+        window_shape: &Self::Shape,
+    ) -> Option<InBoundsTiles<P, Self, Self>> {
+        this.try_derive(|layout| {
+            if layout.shape.ndim() != window_shape.ndim() {
                 return None;
             }
-            if win_dim > dim {
-                any_empty = true;
-                outer_shape.push(0);
-            } else {
-                outer_shape.push(dim - win_dim + 1);
+            let mut outer_shape = Vec::with_capacity(layout.shape.ndim());
+            let mut any_empty = false;
+            for (dim, win_dim) in layout.shape.iter_lens().zip(window_shape.iter_lens()) {
+                if win_dim == 0 {
+                    return None;
+                }
+                if win_dim > dim {
+                    any_empty = true;
+                    outer_shape.push(0);
+                } else {
+                    outer_shape.push(dim - win_dim + 1);
+                }
             }
-        }
-        let outer = Self::try_new(ShapeDyn::from(outer_shape), self.strides.clone())?;
-        let inner = if any_empty {
-            self.clone()
-        } else {
-            Self::try_new(window_shape.clone(), self.strides.clone())?
-        };
-        Some(TilePlan::new(outer, inner))
+            let outer = Self::try_new(ShapeDyn::from(outer_shape), layout.strides.clone())?;
+            let inner = if any_empty {
+                layout.clone()
+            } else {
+                Self::try_new(window_shape.clone(), layout.strides.clone())?
+            };
+            Some((TilePlan::new(outer, inner), 0))
+        })
     }
 }
 
-unsafe impl<Sh, St> AxisChunks for StridedLayout<Sh, St>
+impl<Sh, St> AxisChunks for StridedLayout<Sh, St>
 where
     Self: Layout<Shape = Sh>,
     Sh: ResizeAxis + Clone,
     St: Strides<NDim = Sh::NDim> + Clone,
 {
-    fn axis_chunks_plan(&self, axis: usize, chunk_size: usize) -> Option<AxisChunkPlan<Self>> {
-        if chunk_size == 0 {
-            return None;
-        }
-        let axis_len = self.shape.axis_len(axis)?;
-        let axis_stride = self.strides.axis_stride(axis)?;
-        if axis_len == 0 {
-            return Some(AxisChunkPlan::new(0, self.clone(), 0, None));
-        }
+    fn axis_chunks_plan<P: Translate>(
+        this: &InBounds<P, Self>,
+        axis: usize,
+        chunk_size: usize,
+    ) -> Option<InBounds<P, AxisChunkPlan<Self>>> {
+        this.try_derive(|layout| {
+            if chunk_size == 0 {
+                return None;
+            }
+            let axis_len = layout.shape.axis_len(axis)?;
+            let axis_stride = layout.strides.axis_stride(axis)?;
+            if axis_len == 0 {
+                return Some((AxisChunkPlan::new(0, layout.clone(), 0, None), 0));
+            }
 
-        let full_count = axis_len / chunk_size;
-        let rem_len = axis_len % chunk_size;
+            let full_count = axis_len / chunk_size;
+            let rem_len = axis_len % chunk_size;
 
-        let full_chunk = if full_count > 0 {
-            let full_shape = self.shape.clone().resize_axis(axis, chunk_size)?;
-            Self::try_new(full_shape, self.strides.clone())?
-        } else {
-            self.clone()
-        };
-
-        let chunk_stride = if full_count > 1 || (full_count == 1 && rem_len > 0) {
-            isize::try_from(chunk_size).ok()?.checked_mul(axis_stride)?
-        } else {
-            0
-        };
-
-        let remainder = if rem_len > 0 {
-            let rem_shape = self.shape.clone().resize_axis(axis, rem_len)?;
-            let rem_layout = Self::try_new(rem_shape, self.strides.clone())?;
-            let rem_offset = if full_count == 0 {
-                0
+            let full_chunk = if full_count > 0 {
+                let full_shape = layout.shape.clone().resize_axis(axis, chunk_size)?;
+                Self::try_new(full_shape, layout.strides.clone())?
             } else {
-                isize::try_from(full_count)
-                    .ok()?
-                    .checked_mul(chunk_stride)?
+                layout.clone()
             };
-            Some((rem_layout, rem_offset))
-        } else {
-            None
-        };
 
-        Some(AxisChunkPlan::new(
-            full_count,
-            full_chunk,
-            chunk_stride,
-            remainder,
-        ))
+            let chunk_stride = if full_count > 1 || (full_count == 1 && rem_len > 0) {
+                isize::try_from(chunk_size).ok()?.checked_mul(axis_stride)?
+            } else {
+                0
+            };
+
+            let remainder = if rem_len > 0 {
+                let rem_shape = layout.shape.clone().resize_axis(axis, rem_len)?;
+                let rem_layout = Self::try_new(rem_shape, layout.strides.clone())?;
+                let rem_offset = if full_count == 0 {
+                    0
+                } else {
+                    isize::try_from(full_count)
+                        .ok()?
+                        .checked_mul(chunk_stride)?
+                };
+                Some((rem_layout, rem_offset))
+            } else {
+                None
+            };
+
+            Some((
+                AxisChunkPlan::new(full_count, full_chunk, chunk_stride, remainder),
+                0,
+            ))
+        })
     }
 }
 
-unsafe impl<Sh, St> AxisWindows for StridedLayout<Sh, St>
+impl<Sh, St> AxisWindows for StridedLayout<Sh, St>
 where
     Self: Layout<Shape = Sh>,
     Sh: ResizeAxis + Clone,
@@ -276,25 +302,27 @@ where
     type Window = Self;
 
     #[inline]
-    fn axis_windows_plan(
-        &self,
+    fn axis_windows_plan<P: Translate>(
+        this: &InBounds<P, Self>,
         axis: usize,
         window_size: usize,
-    ) -> Option<TilePlan<Self::Outer, Self::Window>> {
-        if window_size == 0 {
-            return None;
-        }
-        let axis_len = self.shape.axis_len(axis)?;
-        let axis_stride = self.strides.axis_stride(axis)?;
-        if window_size > axis_len {
-            let outer = LaneLayout::try_new(0, 0)?;
-            return Some(TilePlan::new(outer, self.clone()));
-        }
-        let count = axis_len - window_size + 1;
-        let outer = LaneLayout::try_new(count, axis_stride)?;
-        let inner_shape = self.shape.clone().resize_axis(axis, window_size)?;
-        let inner = Self::try_new(inner_shape, self.strides.clone())?;
-        Some(TilePlan::new(outer, inner))
+    ) -> Option<InBoundsTiles<P, Self::Outer, Self::Window>> {
+        this.try_derive(|layout| {
+            if window_size == 0 {
+                return None;
+            }
+            let axis_len = layout.shape.axis_len(axis)?;
+            let axis_stride = layout.strides.axis_stride(axis)?;
+            if window_size > axis_len {
+                let outer = LaneLayout::try_new(0, 0)?;
+                return Some((TilePlan::new(outer, layout.clone()), 0));
+            }
+            let count = axis_len - window_size + 1;
+            let outer = LaneLayout::try_new(count, axis_stride)?;
+            let inner_shape = layout.shape.clone().resize_axis(axis, window_size)?;
+            let inner = Self::try_new(inner_shape, layout.strides.clone())?;
+            Some((TilePlan::new(outer, inner), 0))
+        })
     }
 }
 
@@ -361,6 +389,34 @@ impl<const N: usize> StridedLayoutN<N> {
 
 #[cfg(feature = "alloc")]
 impl StridedLayoutDyn {
+    fn index_axis_into(self, axis: usize, index: usize) -> Option<(Self, isize)> {
+        let len = *self.shape.as_slice().get(axis)?;
+        if index >= len {
+            return None;
+        }
+        let stride = *self.strides.as_slice().get(axis)?;
+        let translation = checked_signed_mul(index, stride)?;
+
+        let new_extent = match self.extent {
+            None => None,
+            Some(extent) => Some(extent.without_axis(AffineAxis::new(len, stride))?),
+        };
+
+        let mut shape = self.shape;
+        let mut strides = self.strides;
+        shape.try_remove(axis)?;
+        strides.try_remove(axis)?;
+
+        Some((
+            Self {
+                shape,
+                strides,
+                extent: new_extent,
+            },
+            translation,
+        ))
+    }
+
     pub fn row_major<S: Into<ShapeDyn>>(shape: S) -> Option<Self> {
         Self::contiguous(shape, Order::RowMajor)
     }
@@ -771,31 +827,53 @@ impl StridedLayoutDyn {
 impl<const N: usize> ReorderAxes for StridedLayoutN<N> {
     type Reordered = Self;
 
-    fn reverse_axes(self) -> Self::Reordered {
-        Self {
-            shape: self.shape.reverse_axes(),
-            strides: self.strides.reverse_axes(),
-            extent: self.extent,
-        }
-    }
-
-    fn swap_axes(self, first: usize, second: usize) -> Option<Self::Reordered> {
-        let shape = self.shape.swap_axes(first, second)?;
-        let strides = self.strides.swap_axes(first, second)?;
-        Some(Self {
-            shape,
-            strides,
-            extent: self.extent,
+    fn reverse_axes<P: Translate>(this: InBounds<P, Self>) -> Option<InBounds<P, Self::Reordered>> {
+        this.try_map(|layout| {
+            Some((
+                Self {
+                    shape: layout.shape.reverse_axes(),
+                    strides: layout.strides.reverse_axes(),
+                    extent: layout.extent,
+                },
+                0,
+            ))
         })
     }
 
-    fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered> {
-        let shape = self.shape.permute_axes(order)?;
-        let strides = self.strides.permute_axes(order)?;
-        Some(Self {
-            shape,
-            strides,
-            extent: self.extent,
+    fn swap_axes<P: Translate>(
+        this: InBounds<P, Self>,
+        first: usize,
+        second: usize,
+    ) -> Option<InBounds<P, Self::Reordered>> {
+        this.try_map(|layout| {
+            let shape = layout.shape.swap_axes(first, second)?;
+            let strides = layout.strides.swap_axes(first, second)?;
+            Some((
+                Self {
+                    shape,
+                    strides,
+                    extent: layout.extent,
+                },
+                0,
+            ))
+        })
+    }
+
+    fn permute_axes<P: Translate>(
+        this: InBounds<P, Self>,
+        order: &[usize],
+    ) -> Option<InBounds<P, Self::Reordered>> {
+        this.try_map(|layout| {
+            let shape = layout.shape.permute_axes(order)?;
+            let strides = layout.strides.permute_axes(order)?;
+            Some((
+                Self {
+                    shape,
+                    strides,
+                    extent: layout.extent,
+                },
+                0,
+            ))
         })
     }
 }
@@ -804,31 +882,53 @@ impl<const N: usize> ReorderAxes for StridedLayoutN<N> {
 impl ReorderAxes for StridedLayoutDyn {
     type Reordered = Self;
 
-    fn reverse_axes(self) -> Self::Reordered {
-        Self {
-            shape: self.shape.reverse_axes(),
-            strides: self.strides.reverse_axes(),
-            extent: self.extent,
-        }
-    }
-
-    fn swap_axes(self, first: usize, second: usize) -> Option<Self::Reordered> {
-        let shape = self.shape.swap_axes(first, second)?;
-        let strides = self.strides.swap_axes(first, second)?;
-        Some(Self {
-            shape,
-            strides,
-            extent: self.extent,
+    fn reverse_axes<P: Translate>(this: InBounds<P, Self>) -> Option<InBounds<P, Self::Reordered>> {
+        this.try_map(|layout| {
+            Some((
+                Self {
+                    shape: layout.shape.reverse_axes(),
+                    strides: layout.strides.reverse_axes(),
+                    extent: layout.extent,
+                },
+                0,
+            ))
         })
     }
 
-    fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered> {
-        let shape = self.shape.permute_axes(order)?;
-        let strides = self.strides.permute_axes(order)?;
-        Some(Self {
-            shape,
-            strides,
-            extent: self.extent,
+    fn swap_axes<P: Translate>(
+        this: InBounds<P, Self>,
+        first: usize,
+        second: usize,
+    ) -> Option<InBounds<P, Self::Reordered>> {
+        this.try_map(|layout| {
+            let shape = layout.shape.swap_axes(first, second)?;
+            let strides = layout.strides.swap_axes(first, second)?;
+            Some((
+                Self {
+                    shape,
+                    strides,
+                    extent: layout.extent,
+                },
+                0,
+            ))
+        })
+    }
+
+    fn permute_axes<P: Translate>(
+        this: InBounds<P, Self>,
+        order: &[usize],
+    ) -> Option<InBounds<P, Self::Reordered>> {
+        this.try_map(|layout| {
+            let shape = layout.shape.permute_axes(order)?;
+            let strides = layout.strides.permute_axes(order)?;
+            Some((
+                Self {
+                    shape,
+                    strides,
+                    extent: layout.extent,
+                },
+                0,
+            ))
         })
     }
 }
@@ -836,19 +936,24 @@ impl ReorderAxes for StridedLayoutDyn {
 impl<const N: usize> InvertAxis for StridedLayoutN<N> {
     type Inverted = Self;
 
-    fn invert_axis(self, axis: usize) -> Option<(Self::Inverted, isize)> {
-        let len = self.shape.axis_len(axis)?;
-        let stride = self.strides.axis_stride(axis)?;
-        let (next_stride, extent, translation) = compute_invert(self.extent, len, stride)?;
-        let strides = self.strides.with_value(axis, next_stride)?;
-        Some((
-            Self {
-                shape: self.shape,
-                strides,
-                extent,
-            },
-            translation,
-        ))
+    fn invert_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+    ) -> Option<InBounds<P, Self::Inverted>> {
+        this.try_map(|layout| {
+            let len = layout.shape.axis_len(axis)?;
+            let stride = layout.strides.axis_stride(axis)?;
+            let (next_stride, extent, translation) = compute_invert(layout.extent, len, stride)?;
+            let strides = layout.strides.with_value(axis, next_stride)?;
+            Some((
+                Self {
+                    shape: layout.shape,
+                    strides,
+                    extent,
+                },
+                translation,
+            ))
+        })
     }
 }
 
@@ -856,83 +961,106 @@ impl<const N: usize> InvertAxis for StridedLayoutN<N> {
 impl InvertAxis for StridedLayoutDyn {
     type Inverted = Self;
 
-    fn invert_axis(self, axis: usize) -> Option<(Self::Inverted, isize)> {
-        let len = self.shape.axis_len(axis)?;
-        let stride = self.strides.axis_stride(axis)?;
-        let (next_stride, extent, translation) = compute_invert(self.extent, len, stride)?;
-        let strides = self.strides.with_value(axis, next_stride)?;
-        Some((
-            Self {
-                shape: self.shape,
-                strides,
-                extent,
-            },
-            translation,
-        ))
+    fn invert_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+    ) -> Option<InBounds<P, Self::Inverted>> {
+        this.try_map(|layout| {
+            let len = layout.shape.axis_len(axis)?;
+            let stride = layout.strides.axis_stride(axis)?;
+            let (next_stride, extent, translation) = compute_invert(layout.extent, len, stride)?;
+            let strides = layout.strides.with_value(axis, next_stride)?;
+            Some((
+                Self {
+                    shape: layout.shape,
+                    strides,
+                    extent,
+                },
+                translation,
+            ))
+        })
     }
 }
 
-unsafe impl<const N: usize> StepAxis for StridedLayoutN<N> {
+impl<const N: usize> StepAxis for StridedLayoutN<N> {
     type Stepped = Self;
 
     #[inline]
-    fn step_axis(self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)> {
-        let axis_len = self.shape.axis_len(axis)?;
-        let old_stride = self.strides.axis_stride(axis)?;
-        let (new_len, new_stride, extent, translation) =
-            compute_step(self.extent, axis_len, old_stride, step)?;
-        let shape = self.shape.with_value(axis, new_len)?;
-        let strides = self.strides.with_value(axis, new_stride)?;
-        Some((
-            Self {
-                shape,
-                strides,
-                extent,
-            },
-            translation,
-        ))
+    fn step_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+        step: isize,
+    ) -> Option<InBounds<P, Self::Stepped>> {
+        this.try_map(|layout| {
+            let axis_len = layout.shape.axis_len(axis)?;
+            let old_stride = layout.strides.axis_stride(axis)?;
+            let (new_len, new_stride, extent, translation) =
+                compute_step(layout.extent, axis_len, old_stride, step)?;
+            let shape = layout.shape.with_value(axis, new_len)?;
+            let strides = layout.strides.with_value(axis, new_stride)?;
+            Some((
+                Self {
+                    shape,
+                    strides,
+                    extent,
+                },
+                translation,
+            ))
+        })
     }
 }
 
 #[cfg(feature = "alloc")]
-unsafe impl StepAxis for StridedLayoutDyn {
+impl StepAxis for StridedLayoutDyn {
     type Stepped = Self;
 
-    fn step_axis(mut self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)> {
-        let axis_len = self.shape.axis_len(axis)?;
-        let old_stride = self.strides.axis_stride(axis)?;
-        let (new_len, new_stride, extent, translation) =
-            compute_step(self.extent, axis_len, old_stride, step)?;
-        *self.shape.get_mut(axis)? = new_len;
-        *self.strides.as_mut_slice().get_mut(axis)? = new_stride;
-        self.extent = extent;
-        Some((self, translation))
+    fn step_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+        step: isize,
+    ) -> Option<InBounds<P, Self::Stepped>> {
+        this.try_map(|mut layout| {
+            let axis_len = layout.shape.axis_len(axis)?;
+            let old_stride = layout.strides.axis_stride(axis)?;
+            let (new_len, new_stride, extent, translation) =
+                compute_step(layout.extent, axis_len, old_stride, step)?;
+            *layout.shape.get_mut(axis)? = new_len;
+            *layout.strides.as_mut_slice().get_mut(axis)? = new_stride;
+            layout.extent = extent;
+            Some((layout, translation))
+        })
     }
 }
 
 impl<const N: usize> SplitAt for StridedLayoutN<N> {
     type Part = Self;
 
-    fn split_at(self, axis: usize, index: usize) -> Option<SplitLayouts<Self::Part>> {
-        let axis_len = self.shape.axis_len(axis)?;
-        let stride = self.strides.axis_stride(axis)?;
-        let (left_extent, right_extent, right_translation) =
-            compute_split_at(self.extent, axis_len, stride, index)?;
-        let left_shape = self.shape.with_value(axis, index)?;
-        let right_shape = self.shape.with_value(axis, axis_len - index)?;
-        Some(SplitLayouts::new(
-            Self {
-                shape: left_shape,
-                strides: self.strides,
-                extent: left_extent,
-            },
-            Self {
-                shape: right_shape,
-                strides: self.strides,
-                extent: right_extent,
-            },
-            right_translation,
-        ))
+    fn split_at<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+        index: usize,
+    ) -> Option<InBoundsPair<P, Self::Part, Self::Part>> {
+        this.try_split(|layout| {
+            let axis_len = layout.shape.axis_len(axis)?;
+            let stride = layout.strides.axis_stride(axis)?;
+            let (left_extent, right_extent, right_translation) =
+                compute_split_at(layout.extent, axis_len, stride, index)?;
+            let left_shape = layout.shape.with_value(axis, index)?;
+            let right_shape = layout.shape.with_value(axis, axis_len - index)?;
+            Some(SplitLayouts::new(
+                Self {
+                    shape: left_shape,
+                    strides: layout.strides,
+                    extent: left_extent,
+                },
+                Self {
+                    shape: right_shape,
+                    strides: layout.strides,
+                    extent: right_extent,
+                },
+                right_translation,
+            ))
+        })
     }
 }
 
@@ -940,36 +1068,46 @@ impl<const N: usize> SplitAt for StridedLayoutN<N> {
 impl SplitAt for StridedLayoutDyn {
     type Part = Self;
 
-    fn split_at(self, axis: usize, index: usize) -> Option<SplitLayouts<Self::Part>> {
-        let axis_len = self.shape.axis_len(axis)?;
-        let stride = self.strides.axis_stride(axis)?;
-        let (left_extent, right_extent, right_translation) =
-            compute_split_at(self.extent, axis_len, stride, index)?;
-        let mut left_shape = self.shape.clone();
-        *left_shape.get_mut(axis)? = index;
-        let mut right_shape = self.shape;
-        *right_shape.get_mut(axis)? = axis_len - index;
-        Some(SplitLayouts::new(
-            Self {
-                shape: left_shape,
-                strides: self.strides.clone(),
-                extent: left_extent,
-            },
-            Self {
-                shape: right_shape,
-                strides: self.strides,
-                extent: right_extent,
-            },
-            right_translation,
-        ))
+    fn split_at<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+        index: usize,
+    ) -> Option<InBoundsPair<P, Self::Part, Self::Part>> {
+        this.try_split(|layout| {
+            let axis_len = layout.shape.axis_len(axis)?;
+            let stride = layout.strides.axis_stride(axis)?;
+            let (left_extent, right_extent, right_translation) =
+                compute_split_at(layout.extent, axis_len, stride, index)?;
+            let mut left_shape = layout.shape.clone();
+            *left_shape.get_mut(axis)? = index;
+            let mut right_shape = layout.shape;
+            *right_shape.get_mut(axis)? = axis_len - index;
+            Some(SplitLayouts::new(
+                Self {
+                    shape: left_shape,
+                    strides: layout.strides.clone(),
+                    extent: left_extent,
+                },
+                Self {
+                    shape: right_shape,
+                    strides: layout.strides,
+                    extent: right_extent,
+                },
+                right_translation,
+            ))
+        })
     }
 }
 
 impl<const N: usize> SliceAxis for StridedLayoutN<N> {
     type Sliced = Self;
 
-    fn slice_axis(self, axis: usize, range: AxisRange) -> Option<(Self::Sliced, isize)> {
-        self.slice_axis_bounds(axis, range)
+    fn slice_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+        range: AxisRange,
+    ) -> Option<InBounds<P, Self::Sliced>> {
+        this.try_map(|layout| layout.slice_axis_bounds(axis, range))
     }
 }
 
@@ -977,8 +1115,12 @@ impl<const N: usize> SliceAxis for StridedLayoutN<N> {
 impl SliceAxis for StridedLayoutDyn {
     type Sliced = Self;
 
-    fn slice_axis(self, axis: usize, range: AxisRange) -> Option<(Self::Sliced, isize)> {
-        self.slice_axis_bounds(axis, range)
+    fn slice_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+        range: AxisRange,
+    ) -> Option<InBounds<P, Self::Sliced>> {
+        this.try_map(|layout| layout.slice_axis_bounds(axis, range))
     }
 }
 
@@ -986,23 +1128,20 @@ impl<const N: usize> SplitAxis for StridedLayoutN<N> {
     type Origins = Self;
     type Body = Self;
 
-    fn split_axis(self, axis: usize) -> Option<(Self::Origins, Self::Body)> {
-        if axis >= N {
-            return None;
-        }
-
-        let shape = self.shape.into_array();
-        let mut origin_shape = shape;
-        if let Some(len) = origin_shape.get_mut(axis) {
-            *len = 1;
-        }
-        let mut body_shape = [1; N];
-        if let Some((target, len)) = body_shape.get_mut(axis).zip(shape.get(axis)) {
-            *target = *len;
-        }
-
-        let origins = Self::try_new(ShapeN::new(origin_shape), self.strides)?;
-        let body = Self::try_new(ShapeN::new(body_shape), self.strides)?;
+    fn split_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+    ) -> Option<InBoundsPair<P, Self::Origins, Self::Body>> {
+        let origins = this.try_derive(|layout| {
+            let mut shape = layout.shape.into_array();
+            *shape.get_mut(axis)? = 1;
+            Some((Self::try_new(ShapeN::new(shape), layout.strides)?, 0))
+        })?;
+        let body = this.try_derive(|layout| {
+            let mut shape = [1; N];
+            *shape.get_mut(axis)? = layout.shape.axis_len(axis)?;
+            Some((Self::try_new(ShapeN::new(shape), layout.strides)?, 0))
+        })?;
         Some((origins, body))
     }
 }
@@ -1239,57 +1378,59 @@ fn remove_axis_fixed<const N: usize, const M: usize>(
 macro_rules! impl_rank_step {
     ($(($higher:literal, $lower:literal)),* $(,)?) => {
         $(
-            unsafe impl Lanes for StridedLayoutN<$higher> {
+            impl Lanes for StridedLayoutN<$higher> {
                 type Outer = StridedLayoutN<$lower>;
                 type Lane = LaneLayout;
 
-                fn lanes_plan(&self, axis: usize) -> Option<TilePlan<Self::Outer, Self::Lane>> {
-                    let len = self.shape.axis_len(axis)?;
-                    let stride = self.strides.axis_stride(axis)?;
+                fn lanes_plan<P: Translate>(this: &InBounds<P, Self>, axis: usize) -> Option<InBoundsTiles<P, Self::Outer, Self::Lane>> { this.try_derive(|layout| {
+                    let len = layout.shape.axis_len(axis)?;
+                    let stride = layout.strides.axis_stride(axis)?;
                     let lane = LaneLayout::try_new(len, stride)?;
                     let (outer_shape, outer_strides) =
                         remove_axis_fixed::<$higher, $lower>(
-                            self.shape.as_array(),
-                            self.strides.as_array(),
+                            layout.shape.as_array(),
+                            layout.strides.as_array(),
                             axis,
                         )?;
                     let outer = StridedLayoutN::<$lower>::try_new(
                         ShapeN::new(outer_shape),
                         StridesN::new(outer_strides),
                     )?;
-                    Some(TilePlan::new(outer, lane))
-                }
+                    Some((TilePlan::new(outer, lane), 0))
+                }) }
             }
 
-            unsafe impl IndexAxis for StridedLayoutN<$higher> {
+            impl IndexAxis for StridedLayoutN<$higher> {
                 type Indexed = StridedLayoutN<$lower>;
 
-                fn index_axis(self, axis: usize, index: usize) -> Option<(Self::Indexed, isize)> {
-                    self.index_axis_into(axis, index)
-                }
+                fn index_axis<P: Translate>(this: InBounds<P, Self>, axis: usize, index: usize) -> Option<InBounds<P, Self::Indexed>> { this.try_map(|layout| {
+                    layout.index_axis_into(axis, index)
+                }) }
 
                 #[inline]
-                fn axis_uniform_step(&self, axis: usize) -> Option<(Self::Indexed, isize)> {
-                    let stride = self.strides.axis_stride(axis)?;
-                    let (sub, _) = (*self).index_axis_into(axis, 0)?;
-                    Some((sub, stride))
-                }
+                fn axis_plan<P: Translate>(this: &InBounds<P, Self>, axis: usize) -> Option<InBoundsTiles<P, LaneLayout, Self::Indexed>> {
+this.try_derive(|layout| {
+let lane = LaneLayout::try_new(layout.shape.axis_len(axis)?, layout.strides.axis_stride(axis)?)?;
+let (sub, _) = layout.index_axis_into(axis, 0)?;
+Some((TilePlan::new(lane, sub), 0))
+})
+}
             }
 
             impl InsertAxis for StridedLayoutN<$lower> {
                 type Inserted = StridedLayoutN<$higher>;
 
-                fn insert_axis(self, axis: usize) -> Option<Self::Inserted> {
-                    self.insert_axis_into(axis)
-                }
+                fn insert_axis<P: Translate>(this: InBounds<P, Self>, axis: usize) -> Option<InBounds<P, Self::Inserted>> { this.try_map(|layout| {
+                    Some((layout.insert_axis_into(axis)?, 0))
+                }) }
             }
 
             impl MergeAxes for StridedLayoutN<$higher> {
                 type Merged = StridedLayoutN<$lower>;
 
-                fn merge_axes(self, take: usize, into: usize) -> Option<Self::Merged> {
-                    self.merge_axes_into(take, into)
-                }
+                fn merge_axes<P: Translate>(this: InBounds<P, Self>, take: usize, into: usize) -> Option<InBounds<P, Self::Merged>> { this.try_map(|layout| {
+                    Some((layout.merge_axes_into(take, into)?, 0))
+                }) }
             }
         )*
     };
@@ -1324,60 +1465,53 @@ impl StridedLayoutDyn {
 }
 
 #[cfg(feature = "alloc")]
-unsafe impl Lanes for StridedLayoutDyn {
+impl Lanes for StridedLayoutDyn {
     type Outer = Self;
     type Lane = LaneLayout;
 
-    fn lanes_plan(&self, axis: usize) -> Option<TilePlan<Self::Outer, Self::Lane>> {
-        let len = self.shape.axis_len(axis)?;
-        let stride = self.strides.axis_stride(axis)?;
-        let lane = LaneLayout::try_new(len, stride)?;
-        let mut shape = Vec::from(self.shape.as_slice());
-        let mut strides = Vec::from(self.strides.as_slice());
-        shape.remove(axis);
-        strides.remove(axis);
-        let outer = Self::try_new(ShapeDyn::from(shape), StridesDyn::from(strides))?;
-        Some(TilePlan::new(outer, lane))
+    fn lanes_plan<P: Translate>(
+        this: &InBounds<P, Self>,
+        axis: usize,
+    ) -> Option<InBoundsTiles<P, Self::Outer, Self::Lane>> {
+        this.try_derive(|layout| {
+            let len = layout.shape.axis_len(axis)?;
+            let stride = layout.strides.axis_stride(axis)?;
+            let lane = LaneLayout::try_new(len, stride)?;
+            let mut shape = Vec::from(layout.shape.as_slice());
+            let mut strides = Vec::from(layout.strides.as_slice());
+            shape.remove(axis);
+            strides.remove(axis);
+            let outer = Self::try_new(ShapeDyn::from(shape), StridesDyn::from(strides))?;
+            Some((TilePlan::new(outer, lane), 0))
+        })
     }
 }
 
 #[cfg(feature = "alloc")]
-unsafe impl IndexAxis for StridedLayoutDyn {
+impl IndexAxis for StridedLayoutDyn {
     type Indexed = Self;
 
-    fn index_axis(self, axis: usize, index: usize) -> Option<(Self::Indexed, isize)> {
-        let len = *self.shape.as_slice().get(axis)?;
-        if index >= len {
-            return None;
-        }
-        let stride = *self.strides.as_slice().get(axis)?;
-        let translation = checked_signed_mul(index, stride)?;
-
-        let new_extent = match self.extent {
-            None => None,
-            Some(extent) => Some(extent.without_axis(AffineAxis::new(len, stride))?),
-        };
-
-        let mut shape = self.shape;
-        let mut strides = self.strides;
-        shape.try_remove(axis)?;
-        strides.try_remove(axis)?;
-
-        Some((
-            Self {
-                shape,
-                strides,
-                extent: new_extent,
-            },
-            translation,
-        ))
+    fn index_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+        index: usize,
+    ) -> Option<InBounds<P, Self::Indexed>> {
+        this.try_map(|layout| layout.index_axis_into(axis, index))
     }
 
     #[inline]
-    fn axis_uniform_step(&self, axis: usize) -> Option<(Self::Indexed, isize)> {
-        let stride = self.strides.axis_stride(axis)?;
-        let (sub, _) = self.clone().index_axis(axis, 0)?;
-        Some((sub, stride))
+    fn axis_plan<P: Translate>(
+        this: &InBounds<P, Self>,
+        axis: usize,
+    ) -> Option<InBoundsTiles<P, LaneLayout, Self::Indexed>> {
+        this.try_derive(|layout| {
+            let lane = LaneLayout::try_new(
+                layout.shape.axis_len(axis)?,
+                layout.strides.axis_stride(axis)?,
+            )?;
+            let (sub, _) = layout.clone().index_axis_into(axis, 0)?;
+            Some((TilePlan::new(lane, sub), 0))
+        })
     }
 }
 
@@ -1385,11 +1519,16 @@ unsafe impl IndexAxis for StridedLayoutDyn {
 impl InsertAxis for StridedLayoutDyn {
     type Inserted = Self;
 
-    fn insert_axis(mut self, axis: usize) -> Option<Self::Inserted> {
-        self.shape.try_insert(axis, 1)?;
-        self.strides.try_insert(axis, 0)?;
+    fn insert_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+    ) -> Option<InBounds<P, Self::Inserted>> {
+        this.try_map(|mut layout| {
+            layout.shape.try_insert(axis, 1)?;
+            layout.strides.try_insert(axis, 0)?;
 
-        Some(self)
+            Some((layout, 0))
+        })
     }
 }
 
@@ -1397,55 +1536,72 @@ impl InsertAxis for StridedLayoutDyn {
 impl MergeAxes for StridedLayoutDyn {
     type Merged = Self;
 
-    fn merge_axes(mut self, take: usize, into: usize) -> Option<Self::Merged> {
-        let ndim = self.ndim();
-        if take >= ndim || into >= ndim || take == into {
-            return None;
-        }
+    fn merge_axes<P: Translate>(
+        this: InBounds<P, Self>,
+        take: usize,
+        into: usize,
+    ) -> Option<InBounds<P, Self::Merged>> {
+        this.try_map(|mut layout| {
+            let ndim = layout.ndim();
+            if take >= ndim || into >= ndim || take == into {
+                return None;
+            }
 
-        let len_take = *self.shape.as_slice().get(take)?;
-        let stride_take = *self.strides.as_slice().get(take)?;
-        let len_into = *self.shape.as_slice().get(into)?;
-        let stride_into = *self.strides.as_slice().get(into)?;
-        let (merged_len, merged_stride) =
-            compute_merge_axis(len_take, stride_take, len_into, stride_into)?;
+            let len_take = *layout.shape.as_slice().get(take)?;
+            let stride_take = *layout.strides.as_slice().get(take)?;
+            let len_into = *layout.shape.as_slice().get(into)?;
+            let stride_into = *layout.strides.as_slice().get(into)?;
+            let (merged_len, merged_stride) =
+                compute_merge_axis(len_take, stride_take, len_into, stride_into)?;
 
-        *self.shape.as_mut_slice().get_mut(into)? = merged_len;
-        *self.strides.as_mut_slice().get_mut(into)? = merged_stride;
-        self.shape.try_remove(take)?;
-        self.strides.try_remove(take)?;
+            *layout.shape.as_mut_slice().get_mut(into)? = merged_len;
+            *layout.strides.as_mut_slice().get_mut(into)? = merged_stride;
+            layout.shape.try_remove(take)?;
+            layout.strides.try_remove(take)?;
 
-        Some(self)
+            Some((layout, 0))
+        })
     }
 }
 
 impl<const N: usize> Reshape for StridedLayoutN<N> {
     type Reshaped<const M: usize> = StridedLayoutN<M>;
 
-    fn reshape<const M: usize>(self, target: ShapeN<M>) -> Option<Self::Reshaped<M>> {
-        let src_size = self.shape.size()?;
-        let dst_size = target.size()?;
-        if src_size != dst_size {
-            return None;
-        }
-        let mut strides = [0; M];
-        if src_size == 0 {
-            return Some(StridedLayout {
-                shape: target,
-                strides: StridesN::new(strides),
-                extent: None,
-            });
-        }
-        compute_reshape_strides(
-            self.shape.as_array(),
-            self.strides.as_array(),
-            target.as_array(),
-            &mut strides,
-        )?;
-        Some(StridedLayout {
-            shape: target,
-            strides: StridesN::new(strides),
-            extent: self.extent,
+    fn reshape<P: Translate, const M: usize>(
+        this: InBounds<P, Self>,
+        target: ShapeN<M>,
+    ) -> Option<InBounds<P, Self::Reshaped<M>>> {
+        this.try_map(|layout| {
+            let src_size = layout.shape.size()?;
+            let dst_size = target.size()?;
+            if src_size != dst_size {
+                return None;
+            }
+            let mut strides = [0; M];
+            if src_size == 0 {
+                return Some((
+                    StridedLayout {
+                        shape: target,
+                        strides: StridesN::new(strides),
+                        extent: None,
+                    },
+                    0,
+                ));
+            }
+            compute_reshape_strides(
+                layout.shape.as_array(),
+                layout.strides.as_array(),
+                target.as_array(),
+                &mut strides,
+            )?;
+            Some((
+                StridedLayout {
+                    shape: target,
+                    strides: StridesN::new(strides),
+                    extent: layout.extent,
+                },
+                0,
+            ))
         })
     }
 }
@@ -1454,30 +1610,41 @@ impl<const N: usize> Reshape for StridedLayoutN<N> {
 impl<const N: usize> ReshapeDyn for StridedLayoutN<N> {
     type Reshaped = StridedLayoutDyn;
 
-    fn reshape_dyn(self, target: ShapeDyn) -> Option<Self::Reshaped> {
-        let src_size = self.shape.size()?;
-        let dst_size = target.size()?;
-        if src_size != dst_size {
-            return None;
-        }
-        let mut strides = vec![0; target.ndim()];
-        if src_size == 0 {
-            return Some(StridedLayout {
-                shape: target,
-                strides: StridesDyn::from(strides),
-                extent: None,
-            });
-        }
-        compute_reshape_strides(
-            self.shape.as_array(),
-            self.strides.as_array(),
-            target.as_slice(),
-            &mut strides,
-        )?;
-        Some(StridedLayout {
-            shape: target,
-            strides: StridesDyn::from(strides),
-            extent: self.extent,
+    fn reshape_dyn<P: Translate>(
+        this: InBounds<P, Self>,
+        target: ShapeDyn,
+    ) -> Option<InBounds<P, Self::Reshaped>> {
+        this.try_map(|layout| {
+            let src_size = layout.shape.size()?;
+            let dst_size = target.size()?;
+            if src_size != dst_size {
+                return None;
+            }
+            let mut strides = vec![0; target.ndim()];
+            if src_size == 0 {
+                return Some((
+                    StridedLayout {
+                        shape: target,
+                        strides: StridesDyn::from(strides),
+                        extent: None,
+                    },
+                    0,
+                ));
+            }
+            compute_reshape_strides(
+                layout.shape.as_array(),
+                layout.strides.as_array(),
+                target.as_slice(),
+                &mut strides,
+            )?;
+            Some((
+                StridedLayout {
+                    shape: target,
+                    strides: StridesDyn::from(strides),
+                    extent: layout.extent,
+                },
+                0,
+            ))
         })
     }
 }
@@ -1486,30 +1653,41 @@ impl<const N: usize> ReshapeDyn for StridedLayoutN<N> {
 impl Reshape for StridedLayoutDyn {
     type Reshaped<const M: usize> = StridedLayoutN<M>;
 
-    fn reshape<const M: usize>(self, target: ShapeN<M>) -> Option<Self::Reshaped<M>> {
-        let src_size = self.shape.size()?;
-        let dst_size = target.size()?;
-        if src_size != dst_size {
-            return None;
-        }
-        let mut strides = [0; M];
-        if src_size == 0 {
-            return Some(StridedLayout {
-                shape: target,
-                strides: StridesN::new(strides),
-                extent: None,
-            });
-        }
-        compute_reshape_strides(
-            self.shape.as_slice(),
-            self.strides.as_slice(),
-            target.as_array(),
-            &mut strides,
-        )?;
-        Some(StridedLayout {
-            shape: target,
-            strides: StridesN::new(strides),
-            extent: self.extent,
+    fn reshape<P: Translate, const M: usize>(
+        this: InBounds<P, Self>,
+        target: ShapeN<M>,
+    ) -> Option<InBounds<P, Self::Reshaped<M>>> {
+        this.try_map(|layout| {
+            let src_size = layout.shape.size()?;
+            let dst_size = target.size()?;
+            if src_size != dst_size {
+                return None;
+            }
+            let mut strides = [0; M];
+            if src_size == 0 {
+                return Some((
+                    StridedLayout {
+                        shape: target,
+                        strides: StridesN::new(strides),
+                        extent: None,
+                    },
+                    0,
+                ));
+            }
+            compute_reshape_strides(
+                layout.shape.as_slice(),
+                layout.strides.as_slice(),
+                target.as_array(),
+                &mut strides,
+            )?;
+            Some((
+                StridedLayout {
+                    shape: target,
+                    strides: StridesN::new(strides),
+                    extent: layout.extent,
+                },
+                0,
+            ))
         })
     }
 }
@@ -1518,30 +1696,41 @@ impl Reshape for StridedLayoutDyn {
 impl ReshapeDyn for StridedLayoutDyn {
     type Reshaped = Self;
 
-    fn reshape_dyn(self, target: ShapeDyn) -> Option<Self::Reshaped> {
-        let src_size = self.shape.size()?;
-        let dst_size = target.size()?;
-        if src_size != dst_size {
-            return None;
-        }
-        let mut strides = vec![0; target.ndim()];
-        if src_size == 0 {
-            return Some(Self {
-                shape: target,
-                strides: StridesDyn::from(strides),
-                extent: None,
-            });
-        }
-        compute_reshape_strides(
-            self.shape.as_slice(),
-            self.strides.as_slice(),
-            target.as_slice(),
-            &mut strides,
-        )?;
-        Some(Self {
-            shape: target,
-            strides: StridesDyn::from(strides),
-            extent: self.extent,
+    fn reshape_dyn<P: Translate>(
+        this: InBounds<P, Self>,
+        target: ShapeDyn,
+    ) -> Option<InBounds<P, Self::Reshaped>> {
+        this.try_map(|layout| {
+            let src_size = layout.shape.size()?;
+            let dst_size = target.size()?;
+            if src_size != dst_size {
+                return None;
+            }
+            let mut strides = vec![0; target.ndim()];
+            if src_size == 0 {
+                return Some((
+                    Self {
+                        shape: target,
+                        strides: StridesDyn::from(strides),
+                        extent: None,
+                    },
+                    0,
+                ));
+            }
+            compute_reshape_strides(
+                layout.shape.as_slice(),
+                layout.strides.as_slice(),
+                target.as_slice(),
+                &mut strides,
+            )?;
+            Some((
+                Self {
+                    shape: target,
+                    strides: StridesDyn::from(strides),
+                    extent: layout.extent,
+                },
+                0,
+            ))
         })
     }
 }
@@ -1606,7 +1795,10 @@ mod proofs {
         else {
             return;
         };
-        let Some(plan) = layout.exact_chunks_plan(&ShapeN::new([c0, c1])) else {
+        let Some(plan) = InBounds::unplaced(layout)
+            .exact_chunks_plan(&ShapeN::new([c0, c1]))
+            .map(InBounds::into_inner)
+        else {
             return;
         };
         let outer = *plan.outer();
@@ -1651,7 +1843,10 @@ mod proofs {
         else {
             return;
         };
-        let Some(plan) = layout.lanes_plan(axis) else {
+        let Some(plan) = InBounds::unplaced(layout)
+            .lanes_plan(axis)
+            .map(InBounds::into_inner)
+        else {
             return;
         };
         let outer = *plan.outer();
@@ -1693,7 +1888,10 @@ mod proofs {
         else {
             return;
         };
-        let Some(plan) = layout.windows_plan(&ShapeN::new([w0, w1])) else {
+        let Some(plan) = InBounds::unplaced(layout)
+            .windows_plan(&ShapeN::new([w0, w1]))
+            .map(InBounds::into_inner)
+        else {
             return;
         };
         let outer = *plan.outer();
@@ -1736,7 +1934,10 @@ mod proofs {
         else {
             return;
         };
-        let Some(plan) = layout.axis_chunks_plan(0, chunk) else {
+        let Some(plan) = InBounds::unplaced(layout)
+            .axis_chunks_plan(0, chunk)
+            .map(InBounds::into_inner)
+        else {
             return;
         };
         let count = plan.len();
@@ -1856,7 +2057,7 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(5)]
-    fn axis_uniform_step_matches_index_axis_2d() {
+    fn axis_plan_matches_index_axis_2d() {
         let d0: usize = kani::any();
         let d1: usize = kani::any();
         let s0: isize = kani::any();
@@ -1870,13 +2071,18 @@ mod proofs {
         else {
             return;
         };
-        let Some((sub, step)) = layout.axis_uniform_step(axis) else {
+        let Some(plan) = InBounds::unplaced(layout).axis_plan(axis) else {
             return;
         };
+        let (outer, sub) = plan.into_inner().into_parts();
+        let step = outer.stride();
         let idx: usize = kani::any();
         let axis_len = if axis == 0 { d0 } else { d1 };
         kani::assume(idx < axis_len);
-        let (indexed, expected_off) = layout.index_axis(axis, idx).expect("valid axis index");
+        let (expected_off, indexed) = InBounds::unplaced(layout)
+            .index_axis(axis, idx)
+            .expect("valid axis index")
+            .into_parts();
         assert_eq!(sub.shape().as_array()[0], indexed.shape().as_array()[0]);
         assert_eq!(sub.strides().as_array()[0], indexed.strides().as_array()[0]);
         assert_eq!(sub.extent(), indexed.extent());
@@ -1900,7 +2106,10 @@ mod proofs {
         else {
             return;
         };
-        let Some(plan) = layout.axis_windows_plan(axis, win) else {
+        let Some(plan) = InBounds::unplaced(layout)
+            .axis_windows_plan(axis, win)
+            .map(InBounds::into_inner)
+        else {
             return;
         };
         if plan.outer().len() == 0 {
@@ -1942,9 +2151,10 @@ mod proofs {
         else {
             return;
         };
-        let Some((stepped, translation)) = layout.step_axis(axis, step) else {
+        let Some(stepped) = InBounds::unplaced(layout).step_axis(axis, step) else {
             return;
         };
+        let (translation, stepped) = stepped.into_parts();
         let Extent {
             min: min_off,
             max: max_off,

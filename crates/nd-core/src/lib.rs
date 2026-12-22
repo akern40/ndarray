@@ -5,11 +5,12 @@ extern crate alloc;
 mod array;
 mod iter;
 mod nd_iter;
+mod placed;
 mod subview;
 mod traversal;
 
 pub use array::{
-    Array, ArrayRef, ArrayView, ArrayViewMut, RawArrayParts, validate_cursor_storage_layout,
+    Array, ArrayRef, ArrayView, ArrayViewMut, Pair, RawArrayParts, validate_cursor_storage_layout,
 };
 pub use iter::{Indexed, OffsetIter, OffsetIterMut};
 pub use nd_iter::{

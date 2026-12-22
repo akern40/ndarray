@@ -139,6 +139,15 @@ impl Run {
     }
 
     #[inline]
+    pub fn offsets(self) -> impl Iterator<Item = isize> {
+        (0..self.len).scan(self.offset, move |next, _| {
+            let offset = *next;
+            *next = next.wrapping_add(self.stride);
+            Some(offset)
+        })
+    }
+
+    #[inline]
     #[must_use]
     pub const fn offset_at(self, step: usize) -> isize {
         step.cast_signed()

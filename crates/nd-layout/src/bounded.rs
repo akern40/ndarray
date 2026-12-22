@@ -38,3 +38,10 @@ unsafe impl<L: Bounded> Bounded for AxisChunkPlan<L> {
         self.extent()
     }
 }
+
+unsafe impl Bounded for Option<Extent> {
+    #[inline]
+    fn bounds(&self) -> Option<Extent> {
+        *self
+    }
+}
