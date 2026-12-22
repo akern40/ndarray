@@ -1,10 +1,9 @@
 //! Implementation of dynamic shape types.
 
-use alloc::vec::Vec;
+use core::alloc::Allocator;
 
 use crate::{
-    AxisValuesDyn, InsertShapeAxis, Ranked, RemoveShapeAxis, ReorderShape, ResizeAxis, Shape,
-    ShapeN,
+    AxisValuesDyn, InsertShapeAxis, RemoveShapeAxis, ReorderShape, ResizeAxis, Shape, ShapeN,
 };
 
 /// A shape whose rank is not known at compile time.
@@ -29,7 +28,7 @@ use crate::{
 /// * [`ShapeN`]: A shape with a compile-time known rank.
 pub type ShapeDyn = AxisValuesDyn<usize>;
 
-impl ShapeDyn {
+impl<const INLINE: usize, A: Allocator + Default> AxisValuesDyn<usize, INLINE, A> {
     /// Create a dynamic shape from another existing shape.
     ///
     /// This function is mostly useful for converting a shape into a dynamic-rank representation.
@@ -49,11 +48,16 @@ impl ShapeDyn {
     /// assert_eq!(shape.as_slice(), &[2, 3, 4]);
     /// ```
     pub fn from_shape<S: Shape + ?Sized>(shape: &S) -> Self {
-        let mut values = Vec::with_capacity(shape.ndim());
-        values.extend(shape.iter_lens());
-        Self::from(values)
+        shape.iter_lens().collect()
     }
+}
 
+impl<const INLINE: usize, A: Allocator> AxisValuesDyn<usize, INLINE, A> {
+    pub fn from_shape_in<S: Shape + ?Sized>(shape: &S, alloc: A) -> Self {
+        let mut out = Self::with_capacity_in(shape.ndim(), alloc);
+        out.extend(shape.iter_lens());
+        out
+    }
     /// Try to convert this dynamic shape into a fixed-rank shape with requested rank `N`.
     ///
     /// Returns `None` if `N` does not match the dynamic shape's rank.
@@ -74,7 +78,7 @@ impl ShapeDyn {
     }
 }
 
-impl Shape for AxisValuesDyn<usize> {
+impl<const INLINE: usize, A: Allocator> Shape for AxisValuesDyn<usize, INLINE, A> {
     type Iter<'a>
         = core::iter::Copied<core::slice::Iter<'a, usize>>
     where
@@ -89,51 +93,44 @@ impl Shape for AxisValuesDyn<usize> {
     }
 }
 
-impl ResizeAxis for ShapeDyn {
-    fn resize_axis(self, axis: usize, len: usize) -> Option<Self> {
-        self.with_value(axis, len)
+impl<const INLINE: usize, A: Allocator> ResizeAxis for AxisValuesDyn<usize, INLINE, A> {
+    fn resize_axis(mut self, axis: usize, len: usize) -> Option<Self> {
+        *self.get_mut(axis)? = len;
+        Some(self)
     }
 }
 
-impl ReorderShape for ShapeDyn {
-    fn reverse_axes(self) -> Self {
-        AxisValuesDyn::reverse_values(self)
+impl<const INLINE: usize, A: Allocator> ReorderShape for AxisValuesDyn<usize, INLINE, A> {
+    fn reverse_axes(mut self) -> Self {
+        self.reverse_values();
+        self
     }
 
-    fn swap_axes(self, first: usize, second: usize) -> Option<Self> {
-        AxisValuesDyn::swap_values(self, first, second)
+    fn swap_axes(mut self, first: usize, second: usize) -> Option<Self> {
+        self.swap_values(first, second)?;
+        Some(self)
     }
 
-    fn permute_axes(self, order: &[usize]) -> Option<Self> {
-        AxisValuesDyn::permute_values(self, order)
+    fn permute_axes(mut self, order: &[usize]) -> Option<Self> {
+        self.permute_values(order)?;
+        Some(self)
     }
 }
 
-impl RemoveShapeAxis for ShapeDyn {
+impl<const INLINE: usize, A: Allocator> RemoveShapeAxis for AxisValuesDyn<usize, INLINE, A> {
     type Removed = Self;
 
-    fn remove_axis(self, axis: usize) -> Option<Self::Removed> {
-        if axis >= self.ndim() {
-            return None;
-        }
-        let mut values = Vec::from(self.into_boxed_slice());
-        values.remove(axis);
-        Some(Self::from(values))
+    fn remove_axis(mut self, axis: usize) -> Option<Self::Removed> {
+        self.try_remove(axis)?;
+        Some(self)
     }
 }
 
-impl InsertShapeAxis for ShapeDyn {
+impl<const INLINE: usize, A: Allocator> InsertShapeAxis for AxisValuesDyn<usize, INLINE, A> {
     type Inserted = Self;
 
-    fn insert_axis(self, axis: usize, len: usize) -> Option<Self::Inserted> {
-        let src = self.as_slice();
-        if axis > src.len() {
-            return None;
-        }
-        let mut values = Vec::with_capacity(src.len() + 1);
-        values.extend_from_slice(src.get(..axis)?);
-        values.push(len);
-        values.extend_from_slice(src.get(axis..)?);
-        Some(Self::from(values))
+    fn insert_axis(mut self, axis: usize, len: usize) -> Option<Self::Inserted> {
+        self.try_insert(axis, len)?;
+        Some(self)
     }
 }

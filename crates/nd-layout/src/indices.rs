@@ -243,10 +243,14 @@ impl Indices<ShapeDyn> {
         }
         let orig_axis = self.origin.axis_len(axis)?;
         let mid_axis = orig_axis.checked_add(index)?;
-        let left_shape = self.shape.clone().with_value(axis, index)?;
-        let right_shape = self.shape.with_value(axis, axis_len - index)?;
-        let left_end = self.end.clone().with_value(axis, mid_axis)?;
-        let right_origin = self.origin.clone().with_value(axis, mid_axis)?;
+        let mut left_shape = self.shape.clone();
+        *left_shape.get_mut(axis)? = index;
+        let mut right_shape = self.shape;
+        *right_shape.get_mut(axis)? = axis_len - index;
+        let mut left_end = self.end.clone();
+        *left_end.get_mut(axis)? = mid_axis;
+        let mut right_origin = self.origin.clone();
+        *right_origin.get_mut(axis)? = mid_axis;
         let left = Self {
             shape: left_shape,
             origin: self.origin,

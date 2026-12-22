@@ -50,10 +50,6 @@ fn dyn_owning_conversions_round_trip(tc: TestCase) {
         StridesDyn::from(strides.clone().into_boxed_slice()),
         stride_values
     );
-    assert_eq!(
-        stride_values.clone().into_boxed_slice().as_ref(),
-        strides.as_slice()
-    );
 }
 
 #[test]

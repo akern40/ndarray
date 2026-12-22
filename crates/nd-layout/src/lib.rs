@@ -26,7 +26,7 @@ pub use axis::{
 };
 pub use axis_values::AxisValuesN;
 #[cfg(feature = "alloc")]
-pub use axis_values_dyn::AxisValuesDyn;
+pub use axis_values_dyn::{AxisValuesDyn, AxisValuesDynIntoIter};
 pub use index_space::{IndexOwned, IndexSpace};
 pub use indices::{Indices, IndicesIter, IterInOrder};
 pub use lane_layout::{LaneLayout, LaneOffsets, LanePlan};

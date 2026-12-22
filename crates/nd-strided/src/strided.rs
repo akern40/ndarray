@@ -1520,20 +1520,14 @@ impl<const N: usize> StridedLayoutN<N> {
 
 #[cfg(feature = "alloc")]
 impl StridedLayoutDyn {
-    fn slice_axis_bounds(self, axis: usize, start: usize, end: usize) -> Option<(Self, isize)> {
+    fn slice_axis_bounds(mut self, axis: usize, start: usize, end: usize) -> Option<(Self, isize)> {
         let axis_len = self.shape.axis_len(axis)?;
         let stride = self.strides.axis_stride(axis)?;
         let (new_len, offset_bounds, translation) =
             compute_slice_range(self.offset_bounds, axis_len, stride, start, end)?;
-        let shape = self.shape.with_value(axis, new_len)?;
-        Some((
-            Self {
-                shape,
-                strides: self.strides,
-                offset_bounds,
-            },
-            translation,
-        ))
+        *self.shape.get_mut(axis)? = new_len;
+        self.offset_bounds = offset_bounds;
+        Some((self, translation))
     }
 }
 
@@ -1669,21 +1663,15 @@ unsafe impl<const N: usize> StepAxis for StridedLayoutN<N> {
 unsafe impl StepAxis for StridedLayoutDyn {
     type Stepped = Self;
 
-    fn step_axis(self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)> {
+    fn step_axis(mut self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)> {
         let axis_len = self.shape.axis_len(axis)?;
         let old_stride = self.strides.axis_stride(axis)?;
         let (new_len, new_stride, offset_bounds, translation) =
             compute_step(self.offset_bounds, axis_len, old_stride, step)?;
-        let shape = self.shape.with_value(axis, new_len)?;
-        let strides = self.strides.with_value(axis, new_stride)?;
-        Some((
-            Self {
-                shape,
-                strides,
-                offset_bounds,
-            },
-            translation,
-        ))
+        *self.shape.get_mut(axis)? = new_len;
+        *self.strides.as_mut_slice().get_mut(axis)? = new_stride;
+        self.offset_bounds = offset_bounds;
+        Some((self, translation))
     }
 }
 
@@ -1722,8 +1710,10 @@ impl SplitAt for StridedLayoutDyn {
         let stride = self.strides.axis_stride(axis)?;
         let (left_bounds, right_bounds, right_translation) =
             compute_split_at(self.offset_bounds, axis_len, stride, index)?;
-        let left_shape = self.shape.clone().with_value(axis, index)?;
-        let right_shape = self.shape.with_value(axis, axis_len - index)?;
+        let mut left_shape = self.shape.clone();
+        *left_shape.get_mut(axis)? = index;
+        let mut right_shape = self.shape;
+        *right_shape.get_mut(axis)? = axis_len - index;
         Some(SplitLayouts::new(
             Self {
                 shape: left_shape,
@@ -2271,15 +2261,15 @@ unsafe impl IndexAxis for StridedLayoutDyn {
             Some(bounds) => Some(update_bounds_for_axis(bounds, len, stride, 1, 0)?),
         };
 
-        let mut shape = Vec::from(self.shape.into_boxed_slice());
-        let mut strides = Vec::from(self.strides.into_boxed_slice());
-        shape.remove(axis);
-        strides.remove(axis);
+        let mut shape = self.shape;
+        let mut strides = self.strides;
+        shape.try_remove(axis)?;
+        strides.try_remove(axis)?;
 
         Some((
             Self {
-                shape: ShapeDyn::from(shape),
-                strides: StridesDyn::from(strides),
+                shape,
+                strides,
                 offset_bounds: new_bounds,
             },
             translation,
@@ -2298,28 +2288,11 @@ unsafe impl IndexAxis for StridedLayoutDyn {
 impl InsertAxis for StridedLayoutDyn {
     type Inserted = Self;
 
-    fn insert_axis(self, axis: usize) -> Option<Self::Inserted> {
-        if axis > self.ndim() {
-            return None;
-        }
+    fn insert_axis(mut self, axis: usize) -> Option<Self::Inserted> {
+        self.shape.try_insert(axis, 1)?;
+        self.strides.try_insert(axis, 0)?;
 
-        let src_shape = self.shape.as_slice();
-        let src_strides = self.strides.as_slice();
-        let new_ndim = src_shape.len() + 1;
-        let mut shape = Vec::with_capacity(new_ndim);
-        let mut strides = Vec::with_capacity(new_ndim);
-        shape.extend_from_slice(src_shape.get(..axis)?);
-        shape.push(1);
-        shape.extend_from_slice(src_shape.get(axis..)?);
-        strides.extend_from_slice(src_strides.get(..axis)?);
-        strides.push(0);
-        strides.extend_from_slice(src_strides.get(axis..)?);
-
-        Some(Self {
-            shape: ShapeDyn::from(shape),
-            strides: StridesDyn::from(strides),
-            offset_bounds: self.offset_bounds,
-        })
+        Some(self)
     }
 }
 
@@ -2327,7 +2300,7 @@ impl InsertAxis for StridedLayoutDyn {
 impl MergeAxes for StridedLayoutDyn {
     type Merged = Self;
 
-    fn merge_axes(self, take: usize, into: usize) -> Option<Self::Merged> {
+    fn merge_axes(mut self, take: usize, into: usize) -> Option<Self::Merged> {
         let ndim = self.ndim();
         if take >= ndim || into >= ndim || take == into {
             return None;
@@ -2340,18 +2313,12 @@ impl MergeAxes for StridedLayoutDyn {
         let (merged_len, merged_stride) =
             compute_merge_axis(len_take, stride_take, len_into, stride_into)?;
 
-        let mut shape = Vec::from(self.shape.into_boxed_slice());
-        let mut strides = Vec::from(self.strides.into_boxed_slice());
-        *shape.get_mut(into)? = merged_len;
-        *strides.get_mut(into)? = merged_stride;
-        shape.remove(take);
-        strides.remove(take);
+        *self.shape.as_mut_slice().get_mut(into)? = merged_len;
+        *self.strides.as_mut_slice().get_mut(into)? = merged_stride;
+        self.shape.try_remove(take)?;
+        self.strides.try_remove(take)?;
 
-        Some(Self {
-            shape: ShapeDyn::from(shape),
-            strides: StridesDyn::from(strides),
-            offset_bounds: self.offset_bounds,
-        })
+        Some(self)
     }
 }
 
