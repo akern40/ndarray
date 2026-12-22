@@ -1,15 +1,34 @@
+use core::ops::{Index, IndexMut};
+
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::{AxisValuesN, DynRank, Ranked};
 
+/// An allocated, dynamically-sized array of axis values.
+///
+/// This struct is used as the base for both shapes (defined here)
+/// and strides (defined in `nd-strided`).
+///
+/// # See also
+/// * [`AxisValuesN`]: A fixed-size array of axis values.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AxisValuesDyn<T> {
     values: Box<[T]>,
 }
 
 impl<T> AxisValuesDyn<T> {
+    /// Returns the axis values as a slice.
+    ///
+    /// # Example
+    /// ```
+    /// use nd_layout::ShapeDyn;
+    ///
+    /// let base = [2, 3, 4];
+    /// let shape = ShapeDyn::new(&base);
+    /// assert_eq!(shape.as_slice(), &base[..]);
+    /// ```
     pub fn as_slice(&self) -> &[T] {
         &self.values
     }
@@ -18,10 +37,31 @@ impl<T> AxisValuesDyn<T> {
         &mut self.values
     }
 
+    /// Deconstructs the axis values into the underlying allocated slice.
+    ///
+    /// # Example
+    /// ```
+    /// use nd_layout::ShapeDyn;
+    ///
+    /// let shape = ShapeDyn::from([2, 3, 4]);
+    /// let values = shape.into_boxed_slice();
+    ///
+    /// assert_eq!(values.as_ref(), &[2, 3, 4]);
+    /// ```
     pub fn into_boxed_slice(self) -> Box<[T]> {
         self.values
     }
 
+    /// Assigns an value to the given axis; returns `None` if the axis is out-of-bounds.
+    ///
+    /// # Example
+    /// ```
+    /// use nd_layout::ShapeDyn;
+    ///
+    /// let shape = ShapeDyn::from([2, 3, 4]);
+    /// let shape = shape.with_value(0, 1).unwrap();
+    /// assert_eq!(shape[0], 1);
+    /// ```
     pub fn with_value(mut self, axis: usize, value: T) -> Option<Self> {
         let slot = self.values.get_mut(axis)?;
         *slot = value;
@@ -85,13 +125,55 @@ impl<T> Ranked for AxisValuesDyn<T> {
     }
 }
 
+impl<T> Index<usize> for AxisValuesDyn<T>
+where
+    [T]: Index<usize>,
+{
+    type Output = <[T] as Index<usize>>::Output;
+
+    fn index(&self, index: usize) -> &Self::Output {
+        self.values.index(index)
+    }
+}
+
+impl<T> IndexMut<usize> for AxisValuesDyn<T>
+where
+    [T]: IndexMut<usize>,
+{
+    fn index_mut(&mut self, index: usize) -> &mut Self::Output {
+        self.values.index_mut(index)
+    }
+}
+
 impl<T: Clone> AxisValuesDyn<T> {
+    /// Reverses the order of the values.
+    ///
+    /// # Example
+    /// ```
+    /// use nd_layout::ShapeDyn;
+    ///
+    /// let values = ShapeDyn::from([1, 2, 3]);
+    /// let reversed = values.reverse_values();
+    /// assert_eq!(reversed.as_slice(), &[3, 2, 1]);
+    /// ```
     #[must_use]
     pub fn reverse_values(mut self) -> Self {
         self.values.reverse();
         self
     }
 
+    /// Swaps the values of the given axes.
+    ///
+    /// Returns `None` if either axis is out of bounds.
+    ///
+    /// # Example
+    /// ```
+    /// use nd_layout::ShapeDyn;
+    ///
+    /// let values = ShapeDyn::from([1, 2, 3]);
+    /// let swapped = values.swap_values(0, 1).unwrap();
+    /// assert_eq!(swapped.as_slice(), &[2, 1, 3]);
+    /// ```
     pub fn swap_values(mut self, first: usize, second: usize) -> Option<Self> {
         let ndim = self.values.len();
         if first >= ndim || second >= ndim {
@@ -101,6 +183,16 @@ impl<T: Clone> AxisValuesDyn<T> {
         Some(self)
     }
 
+    /// Permutes the axes with the given order; returns `None` if the order is not a valid permutation.
+    ///
+    /// # Example
+    /// ```
+    /// use nd_layout::ShapeDyn;
+    ///
+    /// let values = ShapeDyn::from([1, 2, 3]);
+    /// let permuted = values.permute_values(&[2, 0, 1]).unwrap();
+    /// assert_eq!(permuted.as_slice(), &[3, 1, 2]);
+    /// ```
     pub fn permute_values(self, order: &[usize]) -> Option<Self> {
         let ndim = self.values.len();
         if order.len() != ndim {
