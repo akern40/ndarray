@@ -111,6 +111,9 @@ See `feature-flags.md` for full rationale. Summary of active rules:
   needed (e.g. `offset_bounds` / `AffineTraversal` for reads; `is_unique` for `&mut` traversal).
 - **Verification**: every `unsafe` soundness boundary gets Kani proof harnesses (`#[kani::proof]`),
   paired with Hegel property tests (`#[hegel::test]`) and divan/CodSpeed benchmarks.
+- **Checks on `unsafe` contracts are debug-only**: a mistaken `unsafe impl` may be caught by debug
+  checks (`debug_assert!`, tests, Kani), never by checks that run in production builds. Release code
+  relies on the contract.
 
 ## Implementation roadmap (after PR #15)
 
