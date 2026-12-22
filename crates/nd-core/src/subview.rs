@@ -344,6 +344,7 @@ where
 {
     type Item = ArrayView<'a, C, L::Indexed>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         if self.front >= self.back {
             return None;
@@ -367,22 +368,17 @@ where
             return init;
         }
         let plan = self.array.shared_plan(|array| array.axis_plan(self.axis));
-        if let Some(plan) = plan
-            && let Ok(start) = isize::try_from(self.front)
-        {
-            let stride = plan.inner().outer().stride();
-            let mut offset = start.wrapping_mul(stride);
-            for _ in self.front..self.back {
-                let Some(tile) = plan.tile_at(offset) else {
-                    break;
-                };
-                init = f(init, ArrayView::from(tile));
-                offset = offset.wrapping_add(stride);
-            }
-            return init;
-        }
         for index in self.front..self.back {
-            let Some(view) = self.view_at(index) else {
+            let view = match &plan {
+                Some(plan) => plan
+                    .inner()
+                    .outer()
+                    .offset(&[index])
+                    .and_then(|offset| plan.tile_at(offset))
+                    .map(ArrayView::from),
+                None => self.view_at(index),
+            };
+            let Some(view) = view else {
                 break;
             };
             init = f(init, view);
@@ -460,6 +456,7 @@ where
 {
     type Item = ArrayViewMut<'a, C, L::Indexed>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         if self.front >= self.back {
             return None;
@@ -486,22 +483,17 @@ where
             self.array
                 .part_unchecked(|array| array.cloned().axis_plan(self.axis))
         };
-        if let Some(plan) = plan
-            && let Ok(start) = isize::try_from(self.front)
-        {
-            let stride = plan.inner().outer().stride();
-            let mut offset = start.wrapping_mul(stride);
-            for _ in self.front..self.back {
-                let Some(tile) = (unsafe { plan.tile_unchecked(offset) }) else {
-                    break;
-                };
-                init = f(init, ArrayViewMut::from(tile));
-                offset = offset.wrapping_add(stride);
-            }
-            return init;
-        }
         for index in self.front..self.back {
-            let Some(view) = self.view_at(index) else {
+            let view = match &plan {
+                Some(plan) => plan
+                    .inner()
+                    .outer()
+                    .offset(&[index])
+                    .and_then(|offset| unsafe { plan.tile_unchecked(offset) })
+                    .map(ArrayViewMut::from),
+                None => self.view_at(index),
+            };
+            let Some(view) = view else {
                 break;
             };
             init = f(init, view);
