@@ -1,6 +1,6 @@
 use core::cmp::Ordering;
 
-use crate::{ConstRank, Layout, Shape};
+use crate::{AffineAxis, Bounded, ConstRank, Extent, Layout, Shape};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TilePlan<OuterL, InnerL> {
@@ -23,6 +23,17 @@ impl<OuterL, InnerL> TilePlan<OuterL, InnerL> {
 
     pub fn into_parts(self) -> (OuterL, InnerL) {
         (self.outer, self.inner)
+    }
+
+    #[inline]
+    pub fn extent(&self) -> Option<Extent>
+    where
+        OuterL: Bounded,
+        InnerL: Bounded,
+    {
+        let outer = self.outer.bounds()?;
+        let inner = self.inner.bounds()?;
+        Some(outer.sum(inner).unwrap_or(Extent::FULL))
     }
 
     pub fn len(&self) -> Option<usize>
@@ -60,6 +71,27 @@ impl<SubL> AxisChunkPlan<SubL> {
             full_chunk,
             chunk_stride,
             remainder,
+        }
+    }
+
+    #[inline]
+    pub fn extent(&self) -> Option<Extent>
+    where
+        SubL: Bounded,
+    {
+        let steps = AffineAxis::new(self.full_count, self.chunk_stride);
+        let full = self
+            .full_chunk
+            .bounds()
+            .filter(|_| self.full_count > 0)
+            .map(|chunk| chunk.with_axis(steps).unwrap_or(Extent::FULL));
+        let last = self.remainder.as_ref().and_then(|(chunk, offset)| {
+            let chunk = chunk.bounds()?;
+            Some(chunk.shifted(*offset).unwrap_or(Extent::FULL))
+        });
+        match (full, last) {
+            (Some(full), Some(last)) => Some(full.hull(last)),
+            (full, last) => full.or(last),
         }
     }
 

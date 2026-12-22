@@ -1,12 +1,8 @@
-use crate::{Extent, IndexSpace, Order, Ranked, Run, Shape};
+use crate::{
+    AffinePlan, AxisStrides, Extent, IndexSpace, LanePlan, Order, Ranked, Shape, Traverse,
+};
 
 pub unsafe trait Layout: IndexSpace {
-    type Offsets<'a>: Iterator<Item = isize>
-    where
-        Self: 'a;
-
-    type IntoOffsets: Iterator<Item = isize>;
-
     fn offset(&self, index: &Self::Index) -> Option<isize>;
 
     fn offset_unchecked(&self, index: &Self::Index) -> isize;
@@ -14,33 +10,6 @@ pub unsafe trait Layout: IndexSpace {
     fn extent(&self) -> Option<Extent>;
 
     fn is_unique(&self) -> bool;
-
-    fn forward_contiguous_len(&self) -> Option<usize> {
-        None
-    }
-
-    fn axis_stride(&self, _axis: usize) -> Option<isize> {
-        None
-    }
-
-    fn offsets(&self, order: Order) -> Self::Offsets<'_>;
-
-    fn into_offsets(self, order: Order) -> Self::IntoOffsets
-    where
-        Self: Sized;
-
-    #[inline]
-    fn fold_ordered_runs<B, F>(&self, order: Order, init: B, mut f: F) -> B
-    where
-        F: FnMut(B, Run) -> B,
-    {
-        self.offsets(order)
-            .fold(init, |acc, offset| f(acc, Run::single(offset)))
-    }
-
-    fn fold_unordered_runs<B, F>(&self, init: B, f: F) -> B
-    where
-        F: FnMut(B, Run) -> B;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,9 +23,8 @@ impl<L: Layout> DensePlacement<L> {
         if len == 0 {
             return Some(Self { layout });
         }
-        let max = isize::try_from(len - 1).ok()?;
-        (layout.is_unique() && layout.extent() == Some(Extent { min: 0, max }))
-            .then_some(Self { layout })
+        let dense = Extent::dense(len)?;
+        (layout.is_unique() && layout.extent() == Some(dense)).then_some(Self { layout })
     }
 
     pub const unsafe fn new_unchecked(layout: L) -> Self {
@@ -94,12 +62,6 @@ impl<L: Layout> IndexSpace for DensePlacement<L> {
 }
 
 unsafe impl<L: Layout> Layout for DensePlacement<L> {
-    type Offsets<'a>
-        = L::Offsets<'a>
-    where
-        Self: 'a;
-    type IntoOffsets = L::IntoOffsets;
-
     fn offset(&self, index: &Self::Index) -> Option<isize> {
         self.layout.offset(index)
     }
@@ -115,34 +77,24 @@ unsafe impl<L: Layout> Layout for DensePlacement<L> {
     fn is_unique(&self) -> bool {
         self.layout.is_unique()
     }
+}
 
-    fn forward_contiguous_len(&self) -> Option<usize> {
-        self.layout.forward_contiguous_len()
-    }
-
+impl<L: AxisStrides> AxisStrides for DensePlacement<L> {
     fn axis_stride(&self, axis: usize) -> Option<isize> {
         self.layout.axis_stride(axis)
     }
+}
 
-    fn offsets(&self, order: Order) -> Self::Offsets<'_> {
-        self.layout.offsets(order)
+impl<L: Traverse> Traverse for DensePlacement<L> {
+    fn unordered_plan(&self) -> Option<AffinePlan<Self::NDim>> {
+        self.layout.unordered_plan()
     }
 
-    fn into_offsets(self, order: Order) -> Self::IntoOffsets {
-        self.layout.into_offsets(order)
+    fn ordered_plan(&self, order: Order) -> Option<AffinePlan<Self::NDim>> {
+        self.layout.ordered_plan(order)
     }
 
-    fn fold_ordered_runs<B, F>(&self, order: Order, init: B, f: F) -> B
-    where
-        F: FnMut(B, Run) -> B,
-    {
-        self.layout.fold_ordered_runs(order, init, f)
-    }
-
-    fn fold_unordered_runs<B, F>(&self, init: B, f: F) -> B
-    where
-        F: FnMut(B, Run) -> B,
-    {
-        self.layout.fold_unordered_runs(init, f)
+    fn lane_plan(&self, axis: usize) -> Option<LanePlan<Self::NDim>> {
+        self.layout.lane_plan(axis)
     }
 }

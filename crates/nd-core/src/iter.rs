@@ -2,7 +2,7 @@ use core::fmt;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
 
-use nd_layout::{IndicesIter, Layout, Order};
+use nd_layout::{IndicesIter, Layout, Offsets, Order, Traverse};
 use nd_storage::{Cursor, CursorMut};
 
 use crate::ArrayRef;
@@ -71,30 +71,33 @@ where
 {
 }
 
-pub struct OffsetIter<'a, C: Cursor, L: Layout + 'a> {
+pub struct OffsetIter<'a, C: Cursor, L: Layout> {
     cursor: C,
-    offsets: L::Offsets<'a>,
+    offsets: Offsets<&'a L>,
 }
 
 unsafe impl<'a, C: Cursor, L: Layout + 'a> Send for OffsetIter<'a, C, L>
 where
     C::Elem: Sync,
-    L::Offsets<'a>: Send,
+    Offsets<&'a L>: Send,
 {
 }
 
 unsafe impl<'a, C: Cursor, L: Layout + 'a> Sync for OffsetIter<'a, C, L>
 where
     C::Elem: Sync,
-    L::Offsets<'a>: Sync,
+    Offsets<&'a L>: Sync,
 {
 }
 
 impl<'a, C: Cursor, L: Layout + 'a> OffsetIter<'a, C, L> {
-    pub(crate) fn new(array: &'a ArrayRef<C, L>, order: Order) -> Self {
+    pub(crate) fn new(array: &'a ArrayRef<C, L>, order: Order) -> Self
+    where
+        L: Traverse,
+    {
         Self {
             cursor: array.cursor(),
-            offsets: array.layout().offsets(order),
+            offsets: Offsets::new(array.layout(), order),
         }
     }
 }
@@ -136,30 +139,33 @@ impl<'a, C: Cursor + 'a, L: Layout + 'a> Iterator for OffsetIter<'a, C, L> {
     }
 }
 
-pub struct OffsetIterMut<'a, C: CursorMut, L: Layout + 'a> {
+pub struct OffsetIterMut<'a, C: CursorMut, L: Layout> {
     cursor: C,
-    offsets: L::Offsets<'a>,
+    offsets: Offsets<&'a L>,
     _marker: PhantomData<&'a mut C>,
 }
 
 unsafe impl<'a, C: CursorMut, L: Layout + 'a> Send for OffsetIterMut<'a, C, L>
 where
     C::Elem: Send,
-    L::Offsets<'a>: Send,
+    Offsets<&'a L>: Send,
 {
 }
 
 unsafe impl<'a, C: CursorMut, L: Layout + 'a> Sync for OffsetIterMut<'a, C, L>
 where
     C::Elem: Send,
-    L::Offsets<'a>: Sync,
+    Offsets<&'a L>: Sync,
 {
 }
 
 impl<'a, C: CursorMut, L: Layout + 'a> OffsetIterMut<'a, C, L> {
-    pub(crate) fn new(array: &'a mut ArrayRef<C, L>, order: Order) -> Self {
+    pub(crate) fn new(array: &'a mut ArrayRef<C, L>, order: Order) -> Self
+    where
+        L: Traverse,
+    {
         let cursor = array.cursor();
-        let offsets = array.layout().offsets(order);
+        let offsets = Offsets::disjoint(array.layout(), order);
         Self {
             cursor,
             offsets,

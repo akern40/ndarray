@@ -6,7 +6,8 @@ use core::ops::{Deref, DerefMut};
 use core::ptr;
 
 use nd_layout::{
-    ExactChunks, Extent, IndexSpace, Indices, IterInOrder, Layout, Order, Ranked, Shape, Windows,
+    ExactChunks, Extent, IndexSpace, Indices, IterInOrder, Layout, Order, Ranked, Shape, Traverse,
+    Windows,
 };
 use nd_storage::{Cursor, CursorMut, CursorStorage, CursorStorageMut, PtrCursor, StableStorage};
 
@@ -172,7 +173,10 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
     }
 
     #[inline]
-    pub fn iter_ord(&self, order: Order) -> OffsetIter<'_, C, L> {
+    pub fn iter_ord(&self, order: Order) -> OffsetIter<'_, C, L>
+    where
+        L: Traverse,
+    {
         OffsetIter::new(self, order)
     }
 
@@ -181,6 +185,7 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
     where
         L::Shape: Clone,
         Indices<L::Shape>: From<L::Shape> + IterInOrder<L::Shape>,
+        L: Traverse,
     {
         let indices = Indices::from(self.0.layout.shape().clone()).iter_in(order);
         Indexed::new(self.iter_ord(order), indices)
@@ -199,6 +204,7 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
         C::Elem: Clone,
         C::Item<'a>: Borrow<C::Elem>,
         Out: FromArray<C::Elem>,
+        L: Traverse,
     {
         collect_mapped_array(self, |item| item.borrow().clone(), Some(order))
     }
@@ -208,6 +214,7 @@ impl<C: Cursor, L: Layout> ArrayRef<C, L> {
         C::Elem: Clone,
         C::Item<'a>: Borrow<C::Elem>,
         Out: FromArray<C::Elem>,
+        L: Traverse,
     {
         collect_mapped_array(self, |item| item.borrow().clone(), None)
     }
@@ -234,7 +241,10 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
     }
 
     #[inline]
-    pub fn iter_ord_mut(&mut self, order: Order) -> OffsetIterMut<'_, C, L> {
+    pub fn iter_ord_mut(&mut self, order: Order) -> OffsetIterMut<'_, C, L>
+    where
+        L: Traverse,
+    {
         OffsetIterMut::new(self, order)
     }
 
@@ -251,6 +261,7 @@ impl<C: CursorMut, L: Layout> ArrayRef<C, L> {
     where
         L::Shape: Clone,
         Indices<L::Shape>: From<L::Shape> + IterInOrder<L::Shape>,
+        L: Traverse,
     {
         let indices = Indices::from(self.0.layout.shape().clone()).iter_in(order);
         Indexed::new(self.iter_ord_mut(order), indices)

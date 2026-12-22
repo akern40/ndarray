@@ -4,8 +4,9 @@ use hegel::{TestCase, generators as gs};
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
 use nd_layout::{
-    AxisSelection, Extent, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout, MergeAxes, Order,
-    ReorderAxes, Reshape, SelectAxis, Shape, ShapeN, SliceAxis, SplitAt, StepAxis,
+    AxisSelection, Extent, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout, MergeAxes,
+    Offsets, Order, ReorderAxes, Reshape, Run, SelectAxis, Shape, ShapeN, SliceAxis, SplitAt,
+    StepAxis, Traverse, fold_disjoint_runs, fold_runs,
 };
 #[cfg(feature = "alloc")]
 use nd_strided::StridesDyn;
@@ -66,6 +67,10 @@ fn small_strides(tc: &TestCase) -> [isize; 2] {
 fn reversed<T, const N: usize>(mut values: [T; N]) -> [T; N] {
     values.reverse();
     values
+}
+
+fn forward_contiguous_len<L: Traverse>(layout: &L) -> Option<usize> {
+    layout.ordered_plan(Order::RowMajor)?.contiguous_len()
 }
 
 #[hegel::test]
@@ -218,17 +223,48 @@ fn offsets_match_checked_index_offsets(tc: TestCase) {
             expected.push(offset);
         }
 
-        let collected: Vec<isize> = layout.offsets(Order::RowMajor).collect();
+        let collected: Vec<isize> = Offsets::new(&layout, Order::RowMajor).collect();
         assert_eq!(collected, expected);
 
-        let folded = layout
-            .offsets(Order::RowMajor)
-            .fold(Vec::new(), |mut offsets, offset| {
+        let folded =
+            Offsets::new(&layout, Order::RowMajor).fold(Vec::new(), |mut offsets, offset| {
                 offsets.push(offset);
                 offsets
             });
         assert_eq!(folded, expected);
     }
+}
+
+#[hegel::test]
+fn run_folds_visit_every_offset_once(tc: TestCase) {
+    let shape = ShapeN::<3>::new(tc.draw(gs::arrays(gs::integers::<usize>().max_value(3))));
+    let strides: [isize; 3] = tc.draw(gs::arrays(
+        gs::integers::<isize>().min_value(-9).max_value(9),
+    ));
+    let Some(layout) = StridedLayout::try_new(shape, StridesN::new(strides)) else {
+        unreachable!()
+    };
+    let visit = |mut offsets: Vec<isize>, run: Run| {
+        offsets.extend((0..run.len).map(|step| run.offset_at(step)));
+        offsets
+    };
+
+    for order in [Order::RowMajor, Order::ColMajor] {
+        let expected: Vec<isize> = Offsets::new(&layout, order).collect();
+        let folded = fold_runs(&layout, Some(order), Vec::new(), visit);
+        let disjoint = fold_disjoint_runs(&layout, Some(order), Vec::new(), visit);
+        assert_eq!(folded, expected);
+        assert_eq!(disjoint, expected);
+    }
+
+    let mut expected: Vec<isize> = Offsets::new(&layout, Order::RowMajor).collect();
+    expected.sort_unstable();
+    let mut folded = fold_runs(&layout, None, Vec::new(), visit);
+    let mut disjoint = fold_disjoint_runs(&layout, None, Vec::new(), visit);
+    folded.sort_unstable();
+    disjoint.sort_unstable();
+    assert_eq!(folded, expected);
+    assert_eq!(disjoint, expected);
 }
 
 #[hegel::test]
@@ -439,12 +475,12 @@ fn forward_contiguous_len_means_offsets_are_ordinals(tc: TestCase) {
 
     assert!(layout.is_some());
     if let Some(layout) = layout
-        && let Some(len) = layout.forward_contiguous_len()
+        && let Some(len) = forward_contiguous_len(&layout)
     {
         assert_eq!(len, RowMajorIndices::new(layout.shape()).count());
         let expected: Vec<isize> = (0..len).map(usize::cast_signed).collect();
         assert_eq!(
-            layout.offsets(Order::RowMajor).collect::<Vec<_>>(),
+            Offsets::new(&layout, Order::RowMajor).collect::<Vec<_>>(),
             expected
         );
     }
@@ -466,7 +502,7 @@ fn forward_contiguous_len_handles_inert_unit_axes() {
         else {
             unreachable!()
         };
-        assert_eq!(layout.forward_contiguous_len(), expected);
+        assert_eq!(forward_contiguous_len(&layout), expected);
     }
 }
 
@@ -475,13 +511,13 @@ fn forward_contiguous_len_handles_empty_and_rank_zero_layouts() {
     let empty = StridedLayout::try_new(ShapeN::new([0, 3]), StridesN::new([5, 7]));
     assert!(empty.is_some());
     if let Some(empty) = empty {
-        assert_eq!(empty.forward_contiguous_len(), Some(0));
+        assert_eq!(forward_contiguous_len(&empty), Some(0));
     }
 
     let rank_zero = StridedLayout::try_new(ShapeN::<0>::new([]), StridesN::<0>::new([]));
     assert!(rank_zero.is_some());
     if let Some(rank_zero) = rank_zero {
-        assert_eq!(rank_zero.forward_contiguous_len(), Some(1));
+        assert_eq!(forward_contiguous_len(&rank_zero), Some(1));
     }
 }
 
@@ -500,9 +536,9 @@ fn offsets_fold_after_partial_iteration() {
         else {
             unreachable!()
         };
-        let all: Vec<isize> = layout.offsets(Order::RowMajor).collect();
+        let all: Vec<isize> = Offsets::new(&layout, Order::RowMajor).collect();
         for skip in 0..=all.len() {
-            let mut offsets = layout.offsets(Order::RowMajor);
+            let mut offsets = Offsets::new(&layout, Order::RowMajor);
             for _ in 0..skip {
                 offsets.next();
             }
@@ -522,11 +558,12 @@ fn rank_zero_offsets_iterate_once() {
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
-        assert_eq!(layout.offsets(Order::RowMajor).collect::<Vec<_>>(), [0]);
         assert_eq!(
-            layout
-                .offsets(Order::RowMajor)
-                .fold(0, |count, _| count + 1),
+            Offsets::new(&layout, Order::RowMajor).collect::<Vec<_>>(),
+            [0]
+        );
+        assert_eq!(
+            Offsets::new(&layout, Order::RowMajor).fold(0, |count, _| count + 1),
             1
         );
     }
@@ -835,21 +872,19 @@ fn dynamic_strided_layout_matches_fixed_rank(tc: TestCase) {
     assert_eq!(dynamic.extent(), fixed.extent());
     assert_eq!(dynamic.is_unique(), fixed.is_unique());
     assert_eq!(
-        dynamic.forward_contiguous_len(),
-        fixed.forward_contiguous_len()
+        forward_contiguous_len(&dynamic),
+        forward_contiguous_len(&fixed)
     );
     assert_eq!(
-        dynamic.offsets(Order::RowMajor).collect::<Vec<_>>(),
-        fixed.offsets(Order::RowMajor).collect::<Vec<_>>()
+        Offsets::new(&dynamic, Order::RowMajor).collect::<Vec<_>>(),
+        Offsets::new(&fixed, Order::RowMajor).collect::<Vec<_>>()
     );
     assert_eq!(
-        dynamic
-            .offsets(Order::RowMajor)
-            .fold(Vec::new(), |mut acc, off| {
-                acc.push(off);
-                acc
-            }),
-        fixed.offsets(Order::RowMajor).collect::<Vec<_>>()
+        Offsets::new(&dynamic, Order::RowMajor).fold(Vec::new(), |mut acc, off| {
+            acc.push(off);
+            acc
+        }),
+        Offsets::new(&fixed, Order::RowMajor).collect::<Vec<_>>()
     );
 
     for index in RowMajorIndices::new(fixed.shape()) {
@@ -1079,8 +1114,8 @@ fn insert_axis_preserves_offsets_and_round_trips_with_index_axis(tc: TestCase) {
     assert_eq!(inserted.strides().axis_stride(axis), Some(0));
     assert_eq!(inserted.extent(), layout.extent());
     assert_eq!(
-        inserted.offsets(Order::RowMajor).collect::<Vec<_>>(),
-        layout.offsets(Order::RowMajor).collect::<Vec<_>>()
+        Offsets::new(&inserted, Order::RowMajor).collect::<Vec<_>>(),
+        Offsets::new(&layout, Order::RowMajor).collect::<Vec<_>>()
     );
     assert_eq!(inserted.index_axis(axis, 0), Some((layout, 0)));
 
@@ -1119,8 +1154,8 @@ fn merge_axes_preserves_offsets_when_compatible(tc: TestCase) {
     assert_eq!(merged.shape().as_array(), &[len0, len1 * len2]);
     assert_eq!(merged.extent(), layout.extent());
     assert_eq!(
-        merged.offsets(Order::RowMajor).collect::<Vec<_>>(),
-        layout.offsets(Order::RowMajor).collect::<Vec<_>>()
+        Offsets::new(&merged, Order::RowMajor).collect::<Vec<_>>(),
+        Offsets::new(&layout, Order::RowMajor).collect::<Vec<_>>()
     );
 
     #[cfg(feature = "alloc")]
@@ -1156,8 +1191,8 @@ fn reshape_preserves_offset_sequence_and_bounds(tc: TestCase) {
     };
     assert_eq!(reshaped.extent(), layout.extent());
     assert_eq!(
-        reshaped.offsets(Order::RowMajor).collect::<Vec<_>>(),
-        layout.offsets(Order::RowMajor).collect::<Vec<_>>()
+        Offsets::new(&reshaped, Order::RowMajor).collect::<Vec<_>>(),
+        Offsets::new(&layout, Order::RowMajor).collect::<Vec<_>>()
     );
 
     #[cfg(feature = "alloc")]
@@ -1230,7 +1265,7 @@ fn contiguous_layout_constructors_match_try_new(tc: TestCase) {
 
         if order == Order::RowMajor {
             assert_eq!(nd_strided::StridedLayoutN::row_major(shape), Some(layout));
-            assert_eq!(layout.forward_contiguous_len(), shape.size());
+            assert_eq!(forward_contiguous_len(&layout), shape.size());
         } else {
             assert_eq!(nd_strided::StridedLayoutN::col_major(shape), Some(layout));
             let rev_lens = [lens[3], lens[2], lens[1], lens[0]];

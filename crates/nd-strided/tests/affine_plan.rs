@@ -1,9 +1,7 @@
 use hegel::{TestCase, generators as gs};
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
-use nd_layout::{
-    AffineAxis, AffinePlan, AffineTraversal, AxisBacking, ConstRank, Layout, Order, ShapeN,
-};
+use nd_layout::{AffineAxis, AffinePlan, AxisBacking, ConstRank, Offsets, Order, ShapeN, Traverse};
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
 #[cfg(feature = "alloc")]
 use nd_strided::{StridedLayoutDyn, StridesDyn};
@@ -58,7 +56,7 @@ fn rank_zero_and_all_unit_layouts_yield_single_zero_offset() {
     }
 }
 
-fn assert_single_zero_offset<L: AffineTraversal>(layout: &L, order: Option<Order>) {
+fn assert_single_zero_offset<L: Traverse>(layout: &L, order: Option<Order>) {
     let plan = match order {
         Some(order) => layout.ordered_plan(order),
         None => layout.unordered_plan(),
@@ -199,13 +197,13 @@ fn high_rank_dynamic_layout_uses_heap_fallback_correctly() {
     assert_eq!(ordered.ndim(), 14);
     assert_eq!(unordered.ndim(), 14);
 
-    let expected: Vec<_> = layout.offsets(Order::RowMajor).collect();
+    let expected: Vec<_> = Offsets::new(&layout, Order::RowMajor).collect();
     assert_eq!(ordered.offsets().collect::<Vec<_>>(), expected);
     assert_eq!(unordered.offsets().collect::<Vec<_>>(), expected);
 }
 
-fn check_layout_plans<L: AffineTraversal>(layout: &L) {
-    let expected: Vec<_> = layout.offsets(Order::RowMajor).collect();
+fn check_layout_plans<L: Traverse>(layout: &L) {
+    let expected: Vec<_> = Offsets::new(&layout, Order::RowMajor).collect();
 
     let Some(ordered) = layout.ordered_plan(Order::RowMajor) else {
         unreachable!()
@@ -298,13 +296,13 @@ fn lane_plan_covers_exact_layout_offsets_3d(tc: TestCase) {
 
     let mut visited = Vec::new();
     for base in outer.into_offsets() {
-        for rel in lane.offsets(Order::RowMajor) {
+        for rel in Offsets::new(&lane, Order::RowMajor) {
             visited.push(base + rel);
         }
     }
     visited.sort_unstable();
 
-    let mut expected: Vec<_> = layout.offsets(Order::RowMajor).collect();
+    let mut expected: Vec<_> = Offsets::new(&layout, Order::RowMajor).collect();
     expected.sort_unstable();
     assert_eq!(visited, expected);
     assert_eq!(layout.lane_plan(3), None);

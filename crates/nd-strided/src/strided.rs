@@ -8,10 +8,10 @@ use alloc::vec::Vec;
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
 use nd_layout::{
-    AffineAxis, AffinePlan, AffineTraversal, AxisChunkPlan, AxisChunks, AxisWindows, ExactChunks,
-    Extent, IndexAxis, IndexSpace, InsertAxis, InvertAxis, LaneLayout, LanePlan, Lanes, Layout,
-    MergeAxes, Order, Ranked, ReorderAxes, ReorderShape, Reshape, ResizeAxis, Run, Shape, ShapeN,
-    SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis, TilePlan, Windows,
+    AffineAxis, AxisChunkPlan, AxisChunks, AxisStrides, AxisWindows, ExactChunks, Extent,
+    IndexAxis, IndexOwned, IndexSpace, InsertAxis, InvertAxis, LaneLayout, Lanes, Layout,
+    MergeAxes, Order, Ranked, ReorderAxes, ReorderShape, Reshape, ResizeAxis, Shape, ShapeN,
+    SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis, TilePlan, Traverse, Windows,
 };
 
 #[cfg(feature = "alloc")]
@@ -25,242 +25,24 @@ pub trait Strided: Layout {
     fn strides(&self) -> &Self::Strides;
 }
 
-#[inline]
-fn fold_fixed_ordered_runs<const N: usize, B, F>(
-    order: Order,
-    dims: &[usize; N],
-    strides: &[isize; N],
-    contiguous_len: Option<usize>,
-    mut init: B,
-    mut f: F,
-) -> B
-where
-    F: FnMut(B, Run) -> B,
-{
-    let mut ordered_dims = *dims;
-    let mut ordered_strides = *strides;
-    if order == Order::ColMajor {
-        ordered_dims.reverse();
-        ordered_strides.reverse();
-    }
-    let dims = &ordered_dims;
-    let strides = &ordered_strides;
-    let contiguous_len = if order == Order::ColMajor {
-        forward_contiguous_len(&ShapeN::new(ordered_dims), &ordered_strides)
-    } else {
-        contiguous_len
-    };
-    let (inner_len, inner_stride, single_run) = if let Some(len) = contiguous_len {
-        if len == 0 {
-            return init;
-        }
-        (len, 1_isize, true)
-    } else if N == 0 {
-        (1_usize, 1_isize, true)
-    } else {
-        for &d in dims {
-            if d == 0 {
-                return init;
-            }
-        }
-        let Some(&inner_len) = dims.last() else {
-            return init;
-        };
-        let Some(&inner_stride) = strides.last() else {
-            return init;
-        };
-        (inner_len, inner_stride, N == 1)
-    };
-    let mut coords = [0_usize; N];
-    let mut offset = 0_isize;
-    loop {
-        init = f(
-            init,
-            Run {
-                offset,
-                len: inner_len,
-                stride: inner_stride,
-            },
-        );
-        if single_run {
-            break;
-        }
-        let mut axis = N - 1;
-        let mut advanced = false;
-        while axis > 0 {
-            axis -= 1;
-            let (Some(coord), Some(&dim), Some(&stride)) =
-                (coords.get_mut(axis), dims.get(axis), strides.get(axis))
-            else {
-                break;
-            };
-            *coord += 1;
-            if *coord < dim {
-                offset = offset.wrapping_add(stride);
-                advanced = true;
-                break;
-            }
-            *coord = 0;
-            if let Ok(span) = isize::try_from(dim - 1) {
-                offset = offset.wrapping_sub(span.wrapping_mul(stride));
-            }
-        }
-        if !advanced {
-            break;
-        }
-    }
-    init
-}
-
-#[inline]
-fn fold_fixed_unordered_runs<const N: usize, B, F>(
-    dims: &[usize; N],
-    strides: &[isize; N],
-    contiguous_len: Option<usize>,
-    mut init: B,
-    mut f: F,
-) -> B
-where
-    F: FnMut(B, Run) -> B,
-{
-    let mut ordered_dims = *dims;
-    let mut ordered_strides = *strides;
-    let (base_start, inner_len, inner_stride, single_run) = if let Some(len) = contiguous_len {
-        if len == 0 {
-            return init;
-        }
-        (0_isize, len, 1_isize, true)
-    } else if N == 0 {
-        (0_isize, 1_usize, 1_isize, true)
-    } else {
-        for &d in dims {
-            if d == 0 {
-                return init;
-            }
-        }
-        // Fast path: when the last axis already has unit stride and all other axes
-        // have non-zero stride >= 1 (e.g. row-major tiles/windows/chunks), skip the
-        // min-axis swap and negative-stride checks.
-        let last_stride = strides.last().copied().unwrap_or(0);
-        if last_stride == 1 && strides.iter().all(|&s| s != 0) {
-            let inner_len = dims.last().copied().unwrap_or(0);
-            (0_isize, inner_len, 1_isize, N == 1)
-        } else {
-            let mut min_axis = N - 1;
-            let mut min_abs = strides
-                .get(min_axis)
-                .map_or(usize::MAX, |s| s.unsigned_abs());
-            for (idx, (&d, &s)) in dims.iter().zip(strides.iter()).enumerate() {
-                if d > 1 && s.unsigned_abs() < min_abs {
-                    min_abs = s.unsigned_abs();
-                    min_axis = idx;
-                }
-            }
-            ordered_dims.swap(min_axis, N - 1);
-            ordered_strides.swap(min_axis, N - 1);
-
-            let Some(&inner_len) = ordered_dims.last() else {
-                return init;
-            };
-            let Some(&raw_inner_stride) = ordered_strides.last() else {
-                return init;
-            };
-            let (base_start, inner_stride) = if raw_inner_stride < 0
-                && inner_len > 1
-                && let Some(neg) = raw_inner_stride.checked_neg()
-                && let Ok(span) = isize::try_from(inner_len - 1)
-                && let Some(start) = span.checked_mul(raw_inner_stride)
-            {
-                (start, neg)
-            } else {
-                (0_isize, raw_inner_stride)
-            };
-            (base_start, inner_len, inner_stride, N == 1)
-        }
-    };
-    let mut coords = [0_usize; N];
-    let mut offset = base_start;
-    loop {
-        init = f(
-            init,
-            Run {
-                offset,
-                len: inner_len,
-                stride: inner_stride,
-            },
-        );
-        if single_run {
-            break;
-        }
-        let mut axis = N - 1;
-        let mut advanced = false;
-        while axis > 0 {
-            axis -= 1;
-            let (Some(coord), Some(&dim), Some(&stride)) = (
-                coords.get_mut(axis),
-                ordered_dims.get(axis),
-                ordered_strides.get(axis),
-            ) else {
-                break;
-            };
-            *coord += 1;
-            if *coord < dim {
-                offset = offset.wrapping_add(stride);
-                advanced = true;
-                break;
-            }
-            *coord = 0;
-            if let Ok(span) = isize::try_from(dim - 1) {
-                offset = offset.wrapping_sub(span.wrapping_mul(stride));
-            }
-        }
-        if !advanced {
-            break;
-        }
-    }
-    init
-}
-
-unsafe impl<Sh, St> AffineTraversal for StridedLayout<Sh, St>
+impl<Sh, St> AxisStrides for StridedLayout<Sh, St>
 where
     Self: Layout<Shape = Sh>,
     Sh: Shape,
     St: Strides<NDim = Sh::NDim>,
 {
-    fn unordered_plan(&self) -> Option<AffinePlan<Self::NDim>> {
-        AffinePlan::normalize_unordered(
-            self.shape
-                .iter_lens()
-                .zip(self.strides.iter_strides())
-                .map(|(len, stride)| AffineAxis::new(len, stride)),
-        )
+    #[inline]
+    fn axis_stride(&self, axis: usize) -> Option<isize> {
+        self.strides.axis_stride(axis)
     }
+}
 
-    fn ordered_plan(&self, order: Order) -> Option<AffinePlan<Self::NDim>> {
-        AffinePlan::normalize_ordered(
-            order,
-            self.shape
-                .iter_lens()
-                .zip(self.strides.iter_strides())
-                .map(|(len, stride)| AffineAxis::new(len, stride)),
-        )
-    }
-
-    fn lane_plan(&self, axis: usize) -> Option<LanePlan<Self::NDim>> {
-        let len = self.shape.axis_len(axis)?;
-        let stride = self.strides.axis_stride(axis)?;
-        let lane = LaneLayout::try_new(len, stride)?;
-        let outer = AffinePlan::normalize_ordered(
-            Order::RowMajor,
-            self.shape
-                .iter_lens()
-                .zip(self.strides.iter_strides())
-                .enumerate()
-                .filter(|&(index, _)| index != axis)
-                .map(|(_, (axis_len, axis_stride))| AffineAxis::new(axis_len, axis_stride)),
-        )?;
-        Some(LanePlan::new(outer, lane))
-    }
+impl<Sh, St> Traverse for StridedLayout<Sh, St>
+where
+    Self: Layout<Shape = Sh>,
+    Sh: Shape,
+    St: Strides<NDim = Sh::NDim>,
+{
 }
 
 unsafe impl<const N: usize> ExactChunks for StridedLayoutN<N> {
@@ -622,331 +404,6 @@ fn contiguous_extent(shape: &[usize], strides: &[isize], order: Order) -> Option
     })
 }
 
-#[derive(Debug, Clone)]
-pub struct StridedOffsets<const N: usize> {
-    shape: ShapeN<N>,
-    strides: [isize; N],
-    index: Option<[usize; N]>,
-    offset: isize,
-}
-
-impl<const N: usize> StridedOffsets<N> {
-    fn new(layout: &StridedLayoutN<N>, order: Order) -> Self {
-        let index = layout
-            .shape
-            .as_array()
-            .iter()
-            .all(|len| *len > 0)
-            .then_some([0; N]);
-        let mut shape = layout.shape;
-        let mut strides = layout.strides.into_array();
-        if order == Order::ColMajor {
-            shape = shape.reverse_axes();
-            strides.reverse();
-        }
-        Self {
-            shape,
-            strides,
-            index,
-            offset: 0,
-        }
-    }
-}
-
-impl<const N: usize> Iterator for StridedOffsets<N> {
-    type Item = isize;
-
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        let index = self.index.as_mut()?;
-        let current = self.offset;
-        if let (Some(last_idx), Some(&last_len), Some(&last_stride)) = (
-            index.last_mut(),
-            self.shape.as_array().last(),
-            self.strides.last(),
-        ) && *last_idx + 1 < last_len
-        {
-            *last_idx += 1;
-            self.offset += last_stride;
-            return Some(current);
-        }
-        if !advance_offsets(
-            self.shape.as_slice(),
-            &self.strides,
-            index,
-            &mut self.offset,
-        ) {
-            self.index = None;
-        }
-        Some(current)
-    }
-
-    #[inline]
-    fn fold<Acc, G>(self, init: Acc, f: G) -> Acc
-    where
-        G: FnMut(Acc, Self::Item) -> Acc,
-    {
-        let Some(mut index) = self.index else {
-            return init;
-        };
-        fold_strided_offsets(
-            self.shape.as_slice(),
-            &self.strides,
-            &mut index,
-            self.offset,
-            init,
-            f,
-        )
-    }
-}
-
-#[cfg(feature = "alloc")]
-#[derive(Debug, Clone)]
-pub struct StridedOffsetsDyn<'a> {
-    shape: alloc::borrow::Cow<'a, [usize]>,
-    strides: alloc::borrow::Cow<'a, [isize]>,
-    index: Option<Vec<usize>>,
-    offset: isize,
-}
-
-#[cfg(feature = "alloc")]
-impl<'a> StridedOffsetsDyn<'a> {
-    fn new(layout: &'a StridedLayoutDyn, order: Order) -> Self {
-        let mut shape = alloc::borrow::Cow::Borrowed(layout.shape.as_slice());
-        let mut strides = alloc::borrow::Cow::Borrowed(layout.strides.as_slice());
-        if order == Order::ColMajor {
-            shape = alloc::borrow::Cow::Owned(shape.iter().rev().copied().collect());
-            strides = alloc::borrow::Cow::Owned(strides.iter().rev().copied().collect());
-        }
-        let index = shape
-            .iter()
-            .all(|len| *len > 0)
-            .then(|| vec![0_usize; shape.len()]);
-        Self {
-            shape,
-            strides,
-            index,
-            offset: 0,
-        }
-    }
-}
-
-#[cfg(feature = "alloc")]
-impl Iterator for StridedOffsetsDyn<'_> {
-    type Item = isize;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let index = self.index.as_mut()?;
-        let current = self.offset;
-        if !advance_offsets(&self.shape, &self.strides, index, &mut self.offset) {
-            self.index = None;
-        }
-        Some(current)
-    }
-
-    fn fold<Acc, G>(self, init: Acc, f: G) -> Acc
-    where
-        G: FnMut(Acc, Self::Item) -> Acc,
-    {
-        let Some(mut index) = self.index else {
-            return init;
-        };
-        fold_strided_offsets(&self.shape, &self.strides, &mut index, self.offset, init, f)
-    }
-}
-
-#[cfg(feature = "alloc")]
-#[derive(Debug, Clone)]
-pub struct IntoStridedOffsetsDyn {
-    shape: ShapeDyn,
-    strides: StridesDyn,
-    index: Option<Vec<usize>>,
-    offset: isize,
-}
-
-#[cfg(feature = "alloc")]
-impl IntoStridedOffsetsDyn {
-    fn new(layout: StridedLayoutDyn, order: Order) -> Self {
-        let index = layout
-            .shape
-            .as_slice()
-            .iter()
-            .all(|len| *len > 0)
-            .then(|| vec![0_usize; layout.shape.as_slice().len()]);
-        let mut shape = layout.shape;
-        let mut strides = layout.strides;
-        if order == Order::ColMajor {
-            shape = shape.reverse_axes();
-            strides = strides.reverse_axes();
-        }
-        Self {
-            shape,
-            strides,
-            index,
-            offset: 0,
-        }
-    }
-}
-
-#[cfg(feature = "alloc")]
-impl Iterator for IntoStridedOffsetsDyn {
-    type Item = isize;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let index = self.index.as_mut()?;
-        let current = self.offset;
-        if !advance_offsets(
-            self.shape.as_slice(),
-            self.strides.as_slice(),
-            index,
-            &mut self.offset,
-        ) {
-            self.index = None;
-        }
-        Some(current)
-    }
-
-    fn fold<Acc, G>(self, init: Acc, f: G) -> Acc
-    where
-        G: FnMut(Acc, Self::Item) -> Acc,
-    {
-        let Some(mut index) = self.index else {
-            return init;
-        };
-        fold_strided_offsets(
-            self.shape.as_slice(),
-            self.strides.as_slice(),
-            &mut index,
-            self.offset,
-            init,
-            f,
-        )
-    }
-}
-
-fn fold_strided_offsets<Acc, G>(
-    shape: &[usize],
-    strides: &[isize],
-    index: &mut [usize],
-    mut offset: isize,
-    init: Acc,
-    mut f: G,
-) -> Acc
-where
-    G: FnMut(Acc, isize) -> Acc,
-{
-    let mut accum = init;
-    let Some((&last_len, _)) = shape.split_last() else {
-        return f(accum, offset);
-    };
-    let Some((&last_stride, _)) = strides.split_last() else {
-        unreachable!()
-    };
-    let Some((&first_elem, _)) = index.split_last() else {
-        unreachable!()
-    };
-
-    let mut outer_end = shape.len() - 1;
-    let mut inner_len = last_len;
-    let mut inner_stride = last_stride;
-    if first_elem == 0 {
-        while outer_end > 0 {
-            let axis = outer_end - 1;
-            let Some(&axis_idx) = index.get(axis) else {
-                unreachable!()
-            };
-            if axis_idx != 0 {
-                break;
-            }
-            let Some(&axis_len) = shape.get(axis) else {
-                unreachable!()
-            };
-            let Some(&axis_stride) = strides.get(axis) else {
-                unreachable!()
-            };
-            if inner_len == 1 {
-                inner_len = axis_len;
-                inner_stride = axis_stride;
-                outer_end = axis;
-            } else if axis_len == 1 {
-                outer_end = axis;
-            } else if isize::try_from(inner_len)
-                .ok()
-                .and_then(|len| len.checked_mul(inner_stride))
-                == Some(axis_stride)
-                && let Some(merged_len) = inner_len.checked_mul(axis_len)
-            {
-                inner_len = merged_len;
-                outer_end = axis;
-            } else {
-                break;
-            }
-        }
-    }
-
-    let row_start = if first_elem == 0 {
-        offset
-    } else {
-        offset.wrapping_sub(first_elem.cast_signed().wrapping_mul(inner_stride))
-    };
-    let first_remaining = inner_len - first_elem;
-    for _ in 0..first_remaining {
-        accum = f(accum, offset);
-        offset = offset.wrapping_add(inner_stride);
-    }
-
-    if outer_end == 0 {
-        return accum;
-    }
-
-    let Some(outer_shape) = shape.get(..outer_end) else {
-        unreachable!()
-    };
-    let Some(outer_strides) = strides.get(..outer_end) else {
-        unreachable!()
-    };
-    let Some(outer_index) = index.get_mut(..outer_end) else {
-        unreachable!()
-    };
-
-    offset = row_start;
-    while advance_offsets(outer_shape, outer_strides, outer_index, &mut offset) {
-        let current_row_start = offset;
-        for _ in 0..inner_len {
-            accum = f(accum, offset);
-            offset = offset.wrapping_add(inner_stride);
-        }
-        offset = current_row_start;
-    }
-    accum
-}
-
-fn advance_offsets(
-    shape: &[usize],
-    strides: &[isize],
-    index: &mut [usize],
-    offset: &mut isize,
-) -> bool {
-    for ((value, len), stride) in index
-        .iter_mut()
-        .rev()
-        .zip(shape.iter().rev())
-        .zip(strides.iter().rev())
-    {
-        if let Some(incremented) = value.checked_add(1)
-            && incremented < *len
-        {
-            *value = incremented;
-            *offset = offset.wrapping_add(*stride);
-            return true;
-        }
-        let reset = (*value).cast_signed().wrapping_mul(*stride);
-        *offset = offset.wrapping_sub(reset);
-        *value = 0;
-    }
-    false
-}
-
 fn axes_extent<Sh, St>(shape: &Sh, strides: &St) -> Option<Extent>
 where
     Sh: Shape + ?Sized,
@@ -980,40 +437,6 @@ fn unchecked_offset(strides: &[isize], index: &[usize]) -> isize {
         offset = offset.wrapping_add(position.cast_signed().wrapping_mul(stride));
     }
     offset
-}
-
-#[inline]
-fn forward_contiguous_len<S: Shape + ?Sized>(shape: &S, strides: &[isize]) -> Option<usize> {
-    contiguous_len_in_order(shape, strides, Order::RowMajor)
-}
-
-fn contiguous_len_in_order<S: Shape + ?Sized>(
-    shape: &S,
-    strides: &[isize],
-    order: Order,
-) -> Option<usize> {
-    let len = shape.size()?;
-    let ndim = shape.ndim();
-    if len == 0 || ndim == 0 {
-        return Some(len);
-    }
-
-    let mut inner_len = 1_usize;
-    for pos in 0..ndim {
-        let axis = match order {
-            Order::RowMajor => ndim - 1 - pos,
-            Order::ColMajor => pos,
-        };
-        let axis_len = shape.axis_len(axis)?;
-        if axis_len > 1 {
-            let expected = isize::try_from(inner_len).ok()?;
-            if strides.get(axis).copied()? != expected {
-                return None;
-            }
-        }
-        inner_len = inner_len.checked_mul(axis_len)?;
-    }
-    Some(len)
 }
 
 fn reverse_order_is_unique(shape: &[usize], strides: &[isize]) -> Option<bool> {
@@ -1145,7 +568,7 @@ where
 
 impl<Sh, St> IndexSpace for StridedLayout<Sh, St>
 where
-    Sh: IndexSpace + Shape,
+    Sh: IndexOwned,
     St: Strides<NDim = Sh::NDim>,
 {
     type Shape = Sh;
@@ -1161,13 +584,6 @@ where
 }
 
 unsafe impl<const N: usize> Layout for StridedLayoutN<N> {
-    type Offsets<'a>
-        = StridedOffsets<N>
-    where
-        Self: 'a;
-
-    type IntoOffsets = StridedOffsets<N>;
-
     fn offset(&self, index: &Self::Index) -> Option<isize> {
         checked_offset_in_bounds(self.shape.as_slice(), self.strides.as_slice(), index)
     }
@@ -1183,63 +599,10 @@ unsafe impl<const N: usize> Layout for StridedLayoutN<N> {
     fn is_unique(&self) -> bool {
         conservative_uniqueness_fixed(&self.shape, self.strides.as_array())
     }
-
-    #[inline]
-    fn forward_contiguous_len(&self) -> Option<usize> {
-        forward_contiguous_len(&self.shape, self.strides.as_slice())
-    }
-
-    fn axis_stride(&self, axis: usize) -> Option<isize> {
-        self.strides.axis_stride(axis)
-    }
-
-    fn offsets(&self, order: Order) -> Self::Offsets<'_> {
-        StridedOffsets::new(self, order)
-    }
-
-    fn into_offsets(self, order: Order) -> Self::IntoOffsets {
-        StridedOffsets::new(&self, order)
-    }
-
-    #[inline]
-    fn fold_ordered_runs<B, F>(&self, order: Order, init: B, f: F) -> B
-    where
-        F: FnMut(B, Run) -> B,
-    {
-        fold_fixed_ordered_runs(
-            order,
-            self.shape.as_array(),
-            self.strides.as_array(),
-            self.forward_contiguous_len(),
-            init,
-            f,
-        )
-    }
-
-    #[inline]
-    fn fold_unordered_runs<B, F>(&self, init: B, f: F) -> B
-    where
-        F: FnMut(B, Run) -> B,
-    {
-        fold_fixed_unordered_runs(
-            self.shape.as_array(),
-            self.strides.as_array(),
-            self.forward_contiguous_len(),
-            init,
-            f,
-        )
-    }
 }
 
 #[cfg(feature = "alloc")]
 unsafe impl Layout for StridedLayoutDyn {
-    type Offsets<'a>
-        = StridedOffsetsDyn<'a>
-    where
-        Self: 'a;
-
-    type IntoOffsets = IntoStridedOffsetsDyn;
-
     fn offset(&self, index: &Self::Index) -> Option<isize> {
         checked_offset_in_bounds(self.shape.as_slice(), self.strides.as_slice(), index)
     }
@@ -1254,73 +617,6 @@ unsafe impl Layout for StridedLayoutDyn {
 
     fn is_unique(&self) -> bool {
         conservative_uniqueness_dyn(self.shape.as_slice(), self.strides.as_slice())
-    }
-
-    #[inline]
-    fn forward_contiguous_len(&self) -> Option<usize> {
-        forward_contiguous_len(&self.shape, self.strides.as_slice())
-    }
-
-    fn axis_stride(&self, axis: usize) -> Option<isize> {
-        self.strides.axis_stride(axis)
-    }
-
-    fn offsets(&self, order: Order) -> Self::Offsets<'_> {
-        StridedOffsetsDyn::new(self, order)
-    }
-
-    fn into_offsets(self, order: Order) -> Self::IntoOffsets {
-        IntoStridedOffsetsDyn::new(self, order)
-    }
-
-    #[inline]
-    fn fold_ordered_runs<B, F>(&self, order: Order, init: B, mut f: F) -> B
-    where
-        F: FnMut(B, Run) -> B,
-    {
-        if let Some(len) = contiguous_len_in_order(&self.shape, self.strides.as_slice(), order) {
-            if len == 0 {
-                return init;
-            }
-            return f(
-                init,
-                Run {
-                    offset: 0,
-                    len,
-                    stride: 1,
-                },
-            );
-        }
-        if let Some(plan) = self.ordered_plan(order) {
-            return plan.fold_runs(init, &mut f);
-        }
-        self.offsets(order)
-            .fold(init, |acc, offset| f(acc, Run::single(offset)))
-    }
-
-    #[inline]
-    fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> B
-    where
-        F: FnMut(B, Run) -> B,
-    {
-        if let Some(len) = self.forward_contiguous_len() {
-            if len == 0 {
-                return init;
-            }
-            return f(
-                init,
-                Run {
-                    offset: 0,
-                    len,
-                    stride: 1,
-                },
-            );
-        }
-        if let Some(plan) = self.unordered_plan() {
-            return plan.fold_runs(init, &mut f);
-        }
-        self.offsets(Order::RowMajor)
-            .fold(init, |acc, offset| f(acc, Run::single(offset)))
     }
 }
 
@@ -2404,7 +1700,9 @@ impl Reshape<ShapeDyn> for StridedLayoutDyn {
 #[cfg(kani)]
 mod proofs {
     use super::*;
-    use nd_layout::{AxisChunks, ExactChunks, IndexSpace, Layout, Windows};
+    use nd_layout::{
+        AxisChunks, ExactChunks, IndexSpace, Layout, Offsets, Run, Windows, fold_runs,
+    };
 
     #[kani::proof]
     fn valid_indices_have_bounded_offsets_2d() {
@@ -2622,9 +1920,10 @@ mod proofs {
             return;
         };
         let bounds = layout.extent();
-        let mut expected = layout.offsets(Order::RowMajor);
-        let count = layout.fold_ordered_runs(
-            Order::RowMajor,
+        let mut expected = Offsets::new(&layout, Order::RowMajor);
+        let count = fold_runs(
+            &layout,
+            Some(Order::RowMajor),
             0_usize,
             |mut visited,
              Run {
@@ -2671,8 +1970,10 @@ mod proofs {
             return;
         };
         let bounds = layout.extent();
-        let expected_sum: isize = layout.offsets(Order::RowMajor).sum();
-        let (count, sum) = layout.fold_unordered_runs(
+        let expected_sum: isize = Offsets::new(&layout, Order::RowMajor).sum();
+        let (count, sum) = fold_runs(
+            &layout,
+            None,
             (0_usize, 0_isize),
             |(mut visited, mut acc),
              Run {

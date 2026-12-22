@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::mem::MaybeUninit;
 
-use nd_layout::{Layout, Order, Run, Shape};
+use nd_layout::{Offsets, Order, Run, Shape, Traverse, fold_runs};
 use nd_storage::Cursor;
 
 use crate::ArrayRef;
@@ -122,7 +122,7 @@ pub(crate) fn collect_mapped_array<'a, C, L, U, Out, F>(
 ) -> Out
 where
     C: Cursor,
-    L: Layout,
+    L: Traverse,
     Out: FromArray<U>,
     F: FnMut(C::Item<'a>) -> U,
 {
@@ -130,7 +130,7 @@ where
         .layout()
         .shape()
         .size()
-        .unwrap_or_else(|| array.layout().offsets(Order::RowMajor).count());
+        .unwrap_or_else(|| Offsets::new(array.layout(), Order::RowMajor).count());
     let base = array.cursor();
     Out::from_exact(len, |writer| {
         let mut write_run = |run: Run| {
@@ -139,13 +139,9 @@ where
             let _ = unsafe { writer.write_mapped_cursor(cursor, run.len, run.stride, &mut f) };
         };
         if let Some(order) = order {
-            array
-                .layout()
-                .fold_ordered_runs(order, (), |(), run| write_run(run));
+            fold_runs(array.layout(), Some(order), (), |(), run| write_run(run));
         } else {
-            array
-                .layout()
-                .fold_unordered_runs((), |(), run| write_run(run));
+            fold_runs(array.layout(), None, (), |(), run| write_run(run));
         }
     })
 }

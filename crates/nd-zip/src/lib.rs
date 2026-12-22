@@ -16,8 +16,9 @@ use nd_iter::{IntoNdIter, NdIter, OrderedNdIter, SplitNdIter, TrustedNdIter};
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
 use nd_layout::{
-    AxisBacking, AxisBuffer, IndexOwned, IndexSpace, Indices, IndicesIter, IterInOrder, Layout,
-    Order, Ranked, Shape, ShapeN, SplitAt,
+    AffineAxis, AxisBacking, AxisBuffer, Extent, IndexOwned, IndexSpace, Indices, IndicesIter,
+    IterInOrder, Layout, Offsets, Order, Ranked, Shape, ShapeN, SplitAt, Traverse,
+    has_disjoint_strides,
 };
 use nd_storage::{Cursor, CursorMut};
 
@@ -33,6 +34,10 @@ pub unsafe trait Producer: Sized {
 
     fn axis_stride(&self, _axis: usize) -> Option<isize> {
         None
+    }
+
+    fn admits_extent(&self, _extent: &Extent) -> bool {
+        true
     }
 
     fn into_cursor(self) -> Self::Cursor;
@@ -67,7 +72,7 @@ pub unsafe trait SplitProducer: Producer {
 
 pub struct ArrayViewItems<'a, C: Cursor, L: Layout> {
     cursor: C,
-    offsets: L::IntoOffsets,
+    offsets: Offsets<L>,
     _marker: PhantomData<&'a C>,
 }
 
@@ -96,7 +101,7 @@ impl<'a, C: Cursor + 'a, L: Layout> Iterator for ArrayViewItems<'a, C, L> {
 
 pub struct ArrayViewMutItems<'a, C: CursorMut, L: Layout> {
     cursor: C,
-    offsets: L::IntoOffsets,
+    offsets: Offsets<L>,
     _marker: PhantomData<&'a mut C>,
 }
 
@@ -132,7 +137,7 @@ pub struct TileCursor<C, InnerL> {
 unsafe impl<'a, C, L> Producer for ArrayView<'a, C, L>
 where
     C: Cursor + 'a,
-    L: Layout,
+    L: Traverse,
 {
     type Item = C::Item<'a>;
     type Shape = <L as IndexSpace>::Shape;
@@ -150,6 +155,13 @@ where
     }
 
     #[inline]
+    fn admits_extent(&self, extent: &Extent) -> bool {
+        self.layout()
+            .extent()
+            .is_some_and(|parent| parent.contains(extent))
+    }
+
+    #[inline]
     fn into_cursor(self) -> Self::Cursor {
         self.into_parts().0
     }
@@ -159,7 +171,7 @@ where
         let (cursor, layout) = self.into_parts();
         ArrayViewItems {
             cursor,
-            offsets: layout.into_offsets(order),
+            offsets: Offsets::new(layout, order),
             _marker: PhantomData,
         }
     }
@@ -178,7 +190,7 @@ where
 unsafe impl<'a, C, L> SplitProducer for ArrayView<'a, C, L>
 where
     C: Cursor + 'a,
-    L: Layout + SplitAt<Part = L>,
+    L: Traverse + SplitAt<Part = L>,
 {
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
         let (cursor, layout) = self.into_parts();
@@ -194,7 +206,7 @@ where
 unsafe impl<'a, C, L> Producer for ArrayViewMut<'a, C, L>
 where
     C: CursorMut + 'a,
-    L: Layout,
+    L: Traverse,
 {
     type Item = C::ItemMut<'a>;
     type Shape = <L as IndexSpace>::Shape;
@@ -212,6 +224,14 @@ where
     }
 
     #[inline]
+    fn admits_extent(&self, extent: &Extent) -> bool {
+        self.layout()
+            .extent()
+            .is_some_and(|parent| parent.contains(extent))
+            && has_disjoint_strides(self.layout())
+    }
+
+    #[inline]
     fn into_cursor(self) -> Self::Cursor {
         self.into_parts().0
     }
@@ -221,7 +241,7 @@ where
         let (cursor, layout) = self.into_parts();
         ArrayViewMutItems {
             cursor,
-            offsets: layout.into_offsets(order),
+            offsets: Offsets::disjoint(layout, order),
             _marker: PhantomData,
         }
     }
@@ -240,7 +260,7 @@ where
 unsafe impl<'a, C, L> SplitProducer for ArrayViewMut<'a, C, L>
 where
     C: CursorMut + 'a,
-    L: Layout + SplitAt<Part = L>,
+    L: Traverse + SplitAt<Part = L>,
 {
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
         let (cursor, layout) = self.into_parts();
@@ -256,7 +276,7 @@ where
 unsafe impl<'a, C, OuterL, InnerL> Producer for Tiles<'a, C, OuterL, InnerL>
 where
     C: Cursor + 'a,
-    OuterL: Layout,
+    OuterL: Traverse,
     InnerL: Layout + Clone,
 {
     type Item = ArrayView<'a, C, InnerL>;
@@ -272,6 +292,13 @@ where
     #[inline]
     fn axis_stride(&self, axis: usize) -> Option<isize> {
         Self::axis_stride(self, axis)
+    }
+
+    #[inline]
+    fn admits_extent(&self, extent: &Extent) -> bool {
+        self.outer()
+            .extent()
+            .is_some_and(|parent| parent.contains(extent))
     }
 
     #[inline]
@@ -299,7 +326,7 @@ where
 unsafe impl<'a, C, OuterL, InnerL> SplitProducer for Tiles<'a, C, OuterL, InnerL>
 where
     C: Cursor + 'a,
-    OuterL: Layout + SplitAt<Part = OuterL>,
+    OuterL: Traverse + SplitAt<Part = OuterL>,
     InnerL: Layout + Clone,
 {
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
@@ -316,7 +343,7 @@ where
 unsafe impl<'a, C, OuterL, InnerL> Producer for TilesMut<'a, C, OuterL, InnerL>
 where
     C: CursorMut + 'a,
-    OuterL: Layout,
+    OuterL: Traverse,
     InnerL: Layout + Clone,
 {
     type Item = ArrayViewMut<'a, C, InnerL>;
@@ -332,6 +359,14 @@ where
     #[inline]
     fn axis_stride(&self, axis: usize) -> Option<isize> {
         Self::axis_stride(self, axis)
+    }
+
+    #[inline]
+    fn admits_extent(&self, extent: &Extent) -> bool {
+        self.outer()
+            .extent()
+            .is_some_and(|parent| parent.contains(extent))
+            && has_disjoint_strides(self.outer())
     }
 
     #[inline]
@@ -359,7 +394,7 @@ where
 unsafe impl<'a, C, OuterL, InnerL> SplitProducer for TilesMut<'a, C, OuterL, InnerL>
 where
     C: CursorMut + 'a,
-    OuterL: Layout + SplitAt<Part = OuterL>,
+    OuterL: Traverse + SplitAt<Part = OuterL>,
     InnerL: Layout + Clone,
 {
     fn split_at(self, axis: usize, index: usize) -> Option<(Self, Self)> {
@@ -520,18 +555,21 @@ struct ZipPlan<R: AxisBacking, const K: usize> {
 
 impl<R: AxisBacking, const K: usize> ZipPlan<R, K> {
     #[inline]
-    fn build<Sh, F>(
+    fn build<Sh, F, G>(
         shape: &Sh,
         allow_coalesce: bool,
         order: Option<Order>,
         mut strides_for_axis: F,
+        admit_extents: G,
     ) -> Option<Self>
     where
         Sh: Shape<NDim = R>,
         F: FnMut(usize) -> Option<[isize; K]>,
+        G: FnOnce(&[Extent; K]) -> bool,
     {
         let rank = shape.ndim();
         let mut is_empty = false;
+        let mut extents = [Extent::ORIGIN; K];
         let mut outer = R::Buffer::empty_for(rank);
         for axis in 0..rank {
             let len = shape.axis_len(axis).unwrap_or(0);
@@ -541,6 +579,9 @@ impl<R: AxisBacking, const K: usize> ZipPlan<R, K> {
             }
             let strides = strides_for_axis(axis)?;
             if len > 1 {
+                for (extent, stride) in extents.iter_mut().zip(strides) {
+                    *extent = extent.with_axis(AffineAxis::new(len, stride))?;
+                }
                 outer.try_push(ZipAxis { axis, len, strides })?;
             }
         }
@@ -551,6 +592,10 @@ impl<R: AxisBacking, const K: usize> ZipPlan<R, K> {
                 outer,
                 inner: ZipAxis::default(),
             });
+        }
+
+        if !admit_extents(&extents) {
+            return None;
         }
 
         let (inner, outer_len) = match order {
@@ -1100,7 +1145,7 @@ macro_rules! impl_zip_arity {
                     Some([$(
                         $p.axis_stride(axis)?
                     ),+])
-                }) {
+                }, |extents| { true $(&& extents.get($i).is_some_and(|extent| $p.admits_extent(extent)))+ }) {
                     Some(plan) => {
                         if allow_coalesce {
                             $(let $c = $p.into_cursor();)+
@@ -1188,7 +1233,7 @@ macro_rules! impl_zip_arity {
                 let shape = first_ident!($($p),+).shape().clone();
                 match ZipPlan::<_, $k>::build(&shape, false, Some(order), |axis| {
                     Some([$($p.axis_stride(axis)?),+])
-                }) {
+                }, |extents| { true $(&& extents.get($i).is_some_and(|extent| $p.admits_extent(extent)))+ }) {
                     Some(plan) => {
                         if allow_coalesce {
                             $(let $c = $p.into_cursor();)+
@@ -1309,7 +1354,7 @@ macro_rules! impl_zip_arity {
                 let shape = first_ident!($($p),+).shape().clone();
                 match ZipPlan::<_, $k>::build(&shape, false, None, |axis| {
                     Some([$($p.axis_stride(axis)?),+])
-                }) {
+                }, |extents| { true $(&& extents.get($i).is_some_and(|extent| $p.admits_extent(extent)))+ }) {
                     Some(plan) => {
                         if allow_coalesce {
                             $(let $c = $p.into_cursor();)+

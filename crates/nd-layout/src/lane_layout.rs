@@ -1,8 +1,6 @@
-use core::iter::FusedIterator;
-
 use crate::{
-    AffineAxis, AffinePlan, AffineTraversal, AxisBacking, AxisWindows, ConstRank, Extent,
-    IndexSpace, Lanes, Layout, Order, Ranked, Run, ShapeN, StepAxis, TilePlan,
+    AffineAxis, AffinePlan, AxisStrides, AxisWindows, ConstRank, Extent, IndexSpace, Lanes, Layout,
+    Ranked, ShapeN, StepAxis, TilePlan, Traverse,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -12,6 +10,7 @@ pub struct LaneLayout {
 }
 
 impl LaneLayout {
+    #[inline]
     pub fn try_new(len: usize, stride: isize) -> Option<Self> {
         if len > 1 {
             let steps = isize::try_from(len - 1).ok()?;
@@ -23,14 +22,17 @@ impl LaneLayout {
         })
     }
 
+    #[inline]
     pub const fn len(self) -> usize {
         self.shape.as_array()[0]
     }
 
+    #[inline]
     pub const fn is_empty(self) -> bool {
         self.len() == 0
     }
 
+    #[inline]
     pub const fn stride(self) -> isize {
         self.stride
     }
@@ -39,6 +41,7 @@ impl LaneLayout {
 impl Ranked for LaneLayout {
     type NDim = ConstRank<1>;
 
+    #[inline]
     fn ndim(&self) -> usize {
         1
     }
@@ -48,72 +51,19 @@ impl IndexSpace for LaneLayout {
     type Shape = ShapeN<1>;
     type Index = [usize; 1];
 
+    #[inline]
     fn shape(&self) -> &Self::Shape {
         &self.shape
     }
 
+    #[inline]
     fn contains(&self, index: &Self::Index) -> bool {
         index[0] < self.len()
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct LaneOffsets {
-    front: usize,
-    back: usize,
-    stride: isize,
-}
-
-impl LaneOffsets {
-    const fn new(len: usize, stride: isize) -> Self {
-        Self {
-            front: 0,
-            back: len,
-            stride,
-        }
-    }
-
-    fn offset_at(&self, index: usize) -> Option<isize> {
-        isize::try_from(index).ok()?.checked_mul(self.stride)
-    }
-}
-
-impl Iterator for LaneOffsets {
-    type Item = isize;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.front >= self.back {
-            return None;
-        }
-        let index = self.front;
-        self.front += 1;
-        self.offset_at(index)
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = self.back.saturating_sub(self.front);
-        (remaining, Some(remaining))
-    }
-}
-
-impl DoubleEndedIterator for LaneOffsets {
-    fn next_back(&mut self) -> Option<Self::Item> {
-        if self.front >= self.back {
-            return None;
-        }
-        self.back -= 1;
-        self.offset_at(self.back)
-    }
-}
-
-impl ExactSizeIterator for LaneOffsets {}
-
-impl FusedIterator for LaneOffsets {}
-
 unsafe impl Layout for LaneLayout {
-    type Offsets<'a> = LaneOffsets;
-    type IntoOffsets = LaneOffsets;
-
+    #[inline]
     fn offset(&self, index: &Self::Index) -> Option<isize> {
         if index[0] >= self.len() {
             return None;
@@ -121,10 +71,12 @@ unsafe impl Layout for LaneLayout {
         isize::try_from(index[0]).ok()?.checked_mul(self.stride)
     }
 
+    #[inline]
     fn offset_unchecked(&self, index: &Self::Index) -> isize {
         self.offset(index).unwrap_or(0)
     }
 
+    #[inline]
     fn extent(&self) -> Option<Extent> {
         let len = self.len();
         if len == 0 {
@@ -133,116 +85,28 @@ unsafe impl Layout for LaneLayout {
         Extent::ORIGIN.with_axis(AffineAxis::new(len, self.stride))
     }
 
+    #[inline]
     fn is_unique(&self) -> bool {
         self.len() <= 1 || self.stride != 0
     }
+}
 
-    fn forward_contiguous_len(&self) -> Option<usize> {
-        (self.len() <= 1 || self.stride == 1).then_some(self.len())
-    }
-
+impl AxisStrides for LaneLayout {
+    #[inline]
     fn axis_stride(&self, axis: usize) -> Option<isize> {
         (axis == 0).then_some(self.stride)
     }
-
-    fn offsets(&self, _order: Order) -> Self::Offsets<'_> {
-        LaneOffsets::new(self.len(), self.stride)
-    }
-
-    fn into_offsets(self, _order: Order) -> Self::IntoOffsets {
-        LaneOffsets::new(self.len(), self.stride)
-    }
-
-    #[inline]
-    fn fold_ordered_runs<B, F>(&self, _order: Order, init: B, mut f: F) -> B
-    where
-        F: FnMut(B, Run) -> B,
-    {
-        let len = self.len();
-        if len == 0 {
-            return init;
-        }
-        f(
-            init,
-            Run {
-                offset: 0,
-                len,
-                stride: self.stride,
-            },
-        )
-    }
-
-    #[inline]
-    fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> B
-    where
-        F: FnMut(B, Run) -> B,
-    {
-        let len = self.len();
-        if len == 0 {
-            return init;
-        }
-        if self.stride < 0
-            && len > 1
-            && let Some(neg_stride) = self.stride.checked_neg()
-            && let Ok(span) = isize::try_from(len - 1)
-            && let Some(base) = span.checked_mul(self.stride)
-        {
-            return f(
-                init,
-                Run {
-                    offset: base,
-                    len,
-                    stride: neg_stride,
-                },
-            );
-        }
-        f(
-            init,
-            Run {
-                offset: 0,
-                len,
-                stride: self.stride,
-            },
-        )
-    }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LanePlan<R: AxisBacking> {
-    outer: AffinePlan<R>,
-    lane: LaneLayout,
-}
+impl Traverse for LaneLayout {}
 
-impl<R: AxisBacking> LanePlan<R> {
-    pub const fn new(outer: AffinePlan<R>, lane: LaneLayout) -> Self {
-        Self { outer, lane }
-    }
-
-    pub const fn outer(&self) -> &AffinePlan<R> {
-        &self.outer
-    }
-
-    pub const fn lane(&self) -> LaneLayout {
-        self.lane
-    }
-
-    pub fn into_parts(self) -> (AffinePlan<R>, LaneLayout) {
-        (self.outer, self.lane)
-    }
-
-    pub fn len(&self) -> Option<usize> {
-        self.outer.len()
-    }
-
-    pub const fn is_empty(&self) -> bool {
-        self.outer.is_empty()
-    }
-}
+pub type LanePlan<R> = TilePlan<AffinePlan<R>, LaneLayout>;
 
 unsafe impl Lanes for LaneLayout {
     type Outer = Self;
     type Lane = Self;
 
+    #[inline]
     fn lanes_plan(&self, axis: usize) -> Option<TilePlan<Self::Outer, Self::Lane>> {
         if axis != 0 {
             return None;
@@ -307,30 +171,14 @@ unsafe impl AxisWindows for LaneLayout {
     }
 }
 
-unsafe impl AffineTraversal for LaneLayout {
-    fn unordered_plan(&self) -> Option<AffinePlan<Self::NDim>> {
-        AffinePlan::normalize_unordered([AffineAxis::new(self.len(), self.stride)])
-    }
-
-    fn ordered_plan(&self, _order: Order) -> Option<AffinePlan<Self::NDim>> {
-        AffinePlan::normalize_ordered(Order::RowMajor, [AffineAxis::new(self.len(), self.stride)])
-    }
-
-    fn lane_plan(&self, axis: usize) -> Option<LanePlan<Self::NDim>> {
-        if axis != 0 {
-            return None;
-        }
-        let outer = AffinePlan::try_from_axes(0, &[AffineAxis::new(1, 1)])?;
-        Some(LanePlan::new(outer, *self))
-    }
-}
-
 #[cfg(kani)]
 mod kani_proofs {
     use super::*;
+    use crate::{Offsets, Order};
 
     #[kani::proof]
     #[kani::unwind(6)]
+    #[inline]
     fn lane_layout_offsets_stay_within_bounds_and_uniqueness_holds() {
         let len: usize = kani::any();
         let stride: isize = kani::any();
@@ -344,7 +192,7 @@ mod kani_proofs {
         let bounds = layout.extent();
         if len == 0 {
             assert!(bounds.is_none());
-            assert!(layout.offsets(Order::RowMajor).next().is_none());
+            assert!(Offsets::new(layout, Order::RowMajor).next().is_none());
             return;
         }
 
@@ -381,6 +229,7 @@ mod kani_proofs {
 
     #[kani::proof]
     #[kani::unwind(6)]
+    #[inline]
     fn lane_layout_step_axis_and_axis_windows_stay_within_bounds() {
         let len: usize = kani::any();
         let stride: isize = kani::any();

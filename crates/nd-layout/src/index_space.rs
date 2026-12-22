@@ -6,7 +6,7 @@ use crate::ShapeDyn;
 use crate::{AxisBacking, Ranked, Shape, ShapeN};
 
 pub trait IndexSpace: Ranked<NDim: AxisBacking> {
-    type Shape: Shape<NDim = Self::NDim>;
+    type Shape: IndexOwned<NDim = Self::NDim, Index = Self::Index>;
     type Index: ?Sized;
 
     fn shape(&self) -> &Self::Shape;

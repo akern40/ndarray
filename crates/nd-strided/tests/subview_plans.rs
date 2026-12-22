@@ -3,7 +3,7 @@ extern crate alloc;
 use alloc::collections::BTreeSet;
 
 use hegel::{TestCase, generators as gs};
-use nd_layout::{AxisChunks, ExactChunks, Layout, Order, ShapeN, Windows};
+use nd_layout::{AxisChunks, ExactChunks, Layout, Offsets, Order, ShapeN, Windows};
 use nd_strided::{StridedLayout, StridesN};
 
 #[test]
@@ -33,7 +33,7 @@ fn exact_chunks_windows_and_axis_chunks_edge_cases() {
         unreachable!();
     };
     assert_eq!(chunks.len(), Some(4));
-    let chunk_starts: Vec<_> = chunks.outer().offsets(Order::RowMajor).collect();
+    let chunk_starts: Vec<_> = Offsets::new(chunks.outer(), Order::RowMajor).collect();
     assert_eq!(chunk_starts, vec![0, 2, 10, 12]);
 
     let Some(axis_chunks) = layout.axis_chunks_plan(1, 2) else {
@@ -77,11 +77,11 @@ fn exact_chunks_are_disjoint_and_within_layout_offsets(tc: TestCase) {
     let expected_count = (d0 / c0) * (d1 / c1);
     assert_eq!(plan.len(), Some(expected_count));
 
-    let valid: BTreeSet<isize> = layout.offsets(Order::RowMajor).collect();
+    let valid: BTreeSet<isize> = Offsets::new(&layout, Order::RowMajor).collect();
     let mut seen = BTreeSet::new();
     let (outer, inner) = plan.into_parts();
-    for base in outer.into_offsets(Order::RowMajor) {
-        for rel in inner.offsets(Order::RowMajor) {
+    for base in Offsets::new(&outer, Order::RowMajor) {
+        for rel in Offsets::new(&inner, Order::RowMajor) {
             let offset = base + rel;
             assert!(valid.contains(&offset));
             if layout.is_unique() {
@@ -118,13 +118,13 @@ fn windows_cover_valid_offsets_and_preserve_uniqueness(tc: TestCase) {
     };
     assert_eq!(plan.len(), Some(expected_count));
 
-    let valid: BTreeSet<isize> = layout.offsets(Order::RowMajor).collect();
+    let valid: BTreeSet<isize> = Offsets::new(&layout, Order::RowMajor).collect();
     let (outer, inner) = plan.into_parts();
     if expected_count > 0 && layout.is_unique() {
         assert!(inner.is_unique());
     }
-    for base in outer.into_offsets(Order::RowMajor) {
-        for rel in inner.offsets(Order::RowMajor) {
+    for base in Offsets::new(&outer, Order::RowMajor) {
+        for rel in Offsets::new(&inner, Order::RowMajor) {
             assert!(valid.contains(&(base + rel)));
         }
     }
@@ -152,13 +152,13 @@ fn axis_chunks_partition_all_layout_offsets(tc: TestCase) {
         let Some((chunk, base)) = plan.chunk_at(i) else {
             unreachable!();
         };
-        for rel in chunk.offsets(Order::RowMajor) {
+        for rel in Offsets::new(&chunk, Order::RowMajor) {
             visited.push(base + rel);
         }
     }
     visited.sort_unstable();
 
-    let mut expected: Vec<_> = layout.offsets(Order::RowMajor).collect();
+    let mut expected: Vec<_> = Offsets::new(&layout, Order::RowMajor).collect();
     expected.sort_unstable();
     assert_eq!(visited, expected);
 }
