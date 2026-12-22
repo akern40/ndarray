@@ -1,6 +1,7 @@
 use core::alloc::Allocator;
 use core::fmt;
 use core::hash::{Hash, Hasher};
+use core::iter::FusedIterator;
 use core::ops::{Index, IndexMut};
 
 use alloc::alloc::Global;
@@ -24,6 +25,51 @@ pub struct AxisValuesDyn<T, const INLINE: usize = 4, A: Allocator = Global> {
     values: SmallVec<T, INLINE, A>,
 }
 
+/// Owning iterator over the elements of an [`AxisValuesDyn`].
+pub struct AxisValuesDynIntoIter<T, const INLINE: usize = 4, A: Allocator = Global> {
+    inner: smallvec::IntoIter<T, INLINE, A>,
+}
+
+impl<T: fmt::Debug, const INLINE: usize, A: Allocator> fmt::Debug
+    for AxisValuesDynIntoIter<T, INLINE, A>
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("AxisValuesDynIntoIter")
+            .field(&self.inner)
+            .finish()
+    }
+}
+
+impl<T, const INLINE: usize, A: Allocator> Iterator for AxisValuesDynIntoIter<T, INLINE, A> {
+    type Item = T;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.inner.next()
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
+}
+
+impl<T, const INLINE: usize, A: Allocator> DoubleEndedIterator
+    for AxisValuesDynIntoIter<T, INLINE, A>
+{
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.inner.next_back()
+    }
+}
+
+impl<T, const INLINE: usize, A: Allocator> ExactSizeIterator
+    for AxisValuesDynIntoIter<T, INLINE, A>
+{
+    fn len(&self) -> usize {
+        self.inner.len()
+    }
+}
+
+impl<T, const INLINE: usize, A: Allocator> FusedIterator for AxisValuesDynIntoIter<T, INLINE, A> {}
+
 impl<T: fmt::Debug, const INLINE: usize, A: Allocator> fmt::Debug for AxisValuesDyn<T, INLINE, A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AxisValuesDyn")
@@ -32,8 +78,12 @@ impl<T: fmt::Debug, const INLINE: usize, A: Allocator> fmt::Debug for AxisValues
     }
 }
 
-impl<T: PartialEq, const INLINE: usize, A: Allocator> PartialEq for AxisValuesDyn<T, INLINE, A> {
-    fn eq(&self, other: &Self) -> bool {
+impl<T, U, const INLINE: usize, const OTHER_INLINE: usize, A: Allocator, B: Allocator>
+    PartialEq<AxisValuesDyn<U, OTHER_INLINE, B>> for AxisValuesDyn<T, INLINE, A>
+where
+    T: PartialEq<U>,
+{
+    fn eq(&self, other: &AxisValuesDyn<U, OTHER_INLINE, B>) -> bool {
         self.values == other.values
     }
 }
@@ -46,7 +96,77 @@ impl<T: Hash, const INLINE: usize, A: Allocator> Hash for AxisValuesDyn<T, INLIN
     }
 }
 
+impl<T, const INLINE: usize> Default for AxisValuesDyn<T, INLINE, Global> {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl<T, const INLINE: usize> AxisValuesDyn<T, INLINE, Global> {
+    /// Creates an empty `AxisValuesDyn` with rank 0.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self::empty_in(Global)
+    }
+
+    /// Creates an empty `AxisValuesDyn` with at least the specified capacity.
+    #[must_use]
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self::with_capacity_in(capacity, Global)
+    }
+}
+
+impl<T: Clone, const INLINE: usize> AxisValuesDyn<T, INLINE, Global> {
+    pub fn new(values: &[T]) -> Self {
+        Self {
+            values: SmallVec::from(values),
+        }
+    }
+
+    /// Creates an `AxisValuesDyn` of length `len` filled with clones of `value`.
+    #[must_use]
+    pub fn from_elem(value: T, len: usize) -> Self {
+        Self::from_elem_in(value, len, Global)
+    }
+}
+
+impl<T: Clone, const INLINE: usize, A: Allocator> AxisValuesDyn<T, INLINE, A> {
+    /// Creates an `AxisValuesDyn` from a slice using the provided allocator.
+    #[must_use]
+    pub fn new_in(values: &[T], alloc: A) -> Self {
+        let mut out = Self::with_capacity_in(values.len(), alloc);
+        out.values.extend(values.iter().cloned());
+        out
+    }
+
+    /// Creates an `AxisValuesDyn` of length `len` filled with clones of `value`
+    /// using the provided allocator.
+    #[must_use]
+    pub fn from_elem_in(value: T, len: usize, alloc: A) -> Self {
+        let mut out = Self::with_capacity_in(len, alloc);
+        out.values.resize(len, value);
+        out
+    }
+}
+
 impl<T, const INLINE: usize, A: Allocator> AxisValuesDyn<T, INLINE, A> {
+    /// Creates an empty `AxisValuesDyn` using the provided allocator.
+    #[must_use]
+    pub const fn empty_in(alloc: A) -> Self {
+        Self {
+            values: SmallVec::new_in(alloc),
+        }
+    }
+
+    /// Creates an empty `AxisValuesDyn` with at least the specified capacity
+    /// using the provided allocator.
+    #[must_use]
+    pub fn with_capacity_in(capacity: usize, alloc: A) -> Self {
+        Self {
+            values: SmallVec::with_capacity_in(capacity, alloc),
+        }
+    }
+
     /// Returns the axis values as a slice.
     ///
     /// # Example
@@ -61,23 +181,58 @@ impl<T, const INLINE: usize, A: Allocator> AxisValuesDyn<T, INLINE, A> {
         self.values.as_ref()
     }
 
-    pub(crate) fn as_mut_slice(&mut self) -> &mut [T] {
+    /// Returns the axis values as a mutable slice.
+    pub fn as_mut_slice(&mut self) -> &mut [T] {
         self.values.as_mut()
     }
 
-    /// Deconstructs the axis values into an allocated slice.
+    /// Returns an iterator over the axis values.
+    pub fn iter(&self) -> core::slice::Iter<'_, T> {
+        self.as_slice().iter()
+    }
+
+    /// Returns a mutable iterator over the axis values.
+    pub fn iter_mut(&mut self) -> core::slice::IterMut<'_, T> {
+        self.as_mut_slice().iter_mut()
+    }
+
+    /// Appends a value to the end.
+    pub fn push(&mut self, value: T) {
+        self.values.push(value);
+    }
+
+    /// Removes and returns the last value, or `None` if empty.
+    pub fn pop(&mut self) -> Option<T> {
+        self.values.pop()
+    }
+
+    /// Inserts `value` before `axis`.
     ///
-    /// # Example
-    /// ```
-    /// use nd_layout::ShapeDyn;
-    ///
-    /// let shape = ShapeDyn::from([2, 3, 4]);
-    /// let values = shape.into_boxed_slice();
-    ///
-    /// assert_eq!(values.as_ref(), &[2, 3, 4]);
-    /// ```
-    pub fn into_boxed_slice(self) -> Box<[T], A> {
-        self.values.into()
+    /// Returns `Err(value)` if `axis > self.ndim()`.
+    pub fn try_insert(&mut self, axis: usize, value: T) -> Result<(), T> {
+        if axis > self.values.len() {
+            return Err(value);
+        }
+        self.values.insert(axis, value);
+        Ok(())
+    }
+
+    /// Removes and returns the value at `axis`, or `None` if out of bounds.
+    pub fn try_remove(&mut self, axis: usize) -> Option<T> {
+        if axis >= self.values.len() {
+            return None;
+        }
+        Some(self.values.remove(axis))
+    }
+
+    /// Shortens the values, keeping the first `len` elements.
+    pub fn truncate(&mut self, len: usize) {
+        self.values.truncate(len);
+    }
+
+    /// Removes all values.
+    pub fn clear(&mut self) {
+        self.values.clear();
     }
 
     /// Assigns an value to the given axis; returns `None` if the axis is out-of-bounds.
@@ -208,14 +363,6 @@ impl<T, const INLINE: usize, A: Allocator> AxisValuesDyn<T, INLINE, A> {
     }
 }
 
-impl<T: Clone, const INLINE: usize> AxisValuesDyn<T, INLINE, Global> {
-    pub fn new(values: &[T]) -> Self {
-        Self {
-            values: SmallVec::from(values),
-        }
-    }
-}
-
 impl<T: Clone, const INLINE: usize> From<&[T]> for AxisValuesDyn<T, INLINE, Global> {
     fn from(values: &[T]) -> Self {
         Self::new(values)
@@ -254,9 +401,84 @@ impl<T, const INLINE: usize> From<Vec<T>> for AxisValuesDyn<T, INLINE, Global> {
     }
 }
 
+impl<T, const N: usize, const INLINE: usize, A: Allocator> TryFrom<AxisValuesDyn<T, INLINE, A>>
+    for [T; N]
+{
+    type Error = AxisValuesDyn<T, INLINE, A>;
+
+    fn try_from(value: AxisValuesDyn<T, INLINE, A>) -> Result<Self, Self::Error> {
+        value
+            .values
+            .try_into()
+            .map_err(|values| AxisValuesDyn { values })
+    }
+}
+
+impl<T, const N: usize, const INLINE: usize, A: Allocator> TryFrom<AxisValuesDyn<T, INLINE, A>>
+    for AxisValuesN<T, N>
+{
+    type Error = AxisValuesDyn<T, INLINE, A>;
+
+    fn try_from(value: AxisValuesDyn<T, INLINE, A>) -> Result<Self, Self::Error> {
+        let array: [T; N] = value.try_into()?;
+        Ok(Self::new(array))
+    }
+}
+
+impl<T, const INLINE: usize> FromIterator<T> for AxisValuesDyn<T, INLINE, Global> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        Self {
+            values: iter.into_iter().collect(),
+        }
+    }
+}
+
+impl<T, const INLINE: usize, A: Allocator> Extend<T> for AxisValuesDyn<T, INLINE, A> {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
+        self.values.extend(iter);
+    }
+}
+
+impl<T, const INLINE: usize, A: Allocator> IntoIterator for AxisValuesDyn<T, INLINE, A> {
+    type Item = T;
+    type IntoIter = AxisValuesDynIntoIter<T, INLINE, A>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        AxisValuesDynIntoIter {
+            inner: self.values.into_iter(),
+        }
+    }
+}
+
+impl<'a, T, const INLINE: usize, A: Allocator> IntoIterator for &'a AxisValuesDyn<T, INLINE, A> {
+    type Item = &'a T;
+    type IntoIter = core::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
+impl<'a, T, const INLINE: usize, A: Allocator> IntoIterator
+    for &'a mut AxisValuesDyn<T, INLINE, A>
+{
+    type Item = &'a mut T;
+    type IntoIter = core::slice::IterMut<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_mut_slice().iter_mut()
+    }
+}
+
 impl<T, const INLINE: usize, A: Allocator> AsRef<[T]> for AxisValuesDyn<T, INLINE, A> {
     fn as_ref(&self) -> &[T] {
         self.as_slice()
+    }
+}
+
+impl<T, const INLINE: usize, A: Allocator> AsMut<[T]> for AxisValuesDyn<T, INLINE, A> {
+    fn as_mut(&mut self) -> &mut [T] {
+        self.as_mut_slice()
     }
 }
 
@@ -268,22 +490,22 @@ impl<T, const INLINE: usize, A: Allocator> Ranked for AxisValuesDyn<T, INLINE, A
     }
 }
 
-impl<T, const INLINE: usize, A: Allocator> Index<usize> for AxisValuesDyn<T, INLINE, A>
+impl<T, I, const INLINE: usize, A: Allocator> Index<I> for AxisValuesDyn<T, INLINE, A>
 where
-    [T]: Index<usize>,
+    [T]: Index<I>,
 {
-    type Output = <[T] as Index<usize>>::Output;
+    type Output = <[T] as Index<I>>::Output;
 
-    fn index(&self, index: usize) -> &Self::Output {
-        self.values.index(index)
+    fn index(&self, index: I) -> &Self::Output {
+        self.as_slice().index(index)
     }
 }
 
-impl<T, const INLINE: usize, A: Allocator> IndexMut<usize> for AxisValuesDyn<T, INLINE, A>
+impl<T, I, const INLINE: usize, A: Allocator> IndexMut<I> for AxisValuesDyn<T, INLINE, A>
 where
-    [T]: IndexMut<usize>,
+    [T]: IndexMut<I>,
 {
-    fn index_mut(&mut self, index: usize) -> &mut Self::Output {
-        self.values.index_mut(index)
+    fn index_mut(&mut self, index: I) -> &mut Self::Output {
+        self.as_mut_slice().index_mut(index)
     }
 }

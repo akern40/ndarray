@@ -64,10 +64,6 @@ fn dyn_owning_conversions_round_trip(tc: TestCase) {
     assert_eq!(ShapeDyn::from(lengths.as_slice()), shape);
     assert_eq!(ShapeDyn::from(lengths.clone()), shape);
     assert_eq!(ShapeDyn::from(lengths.clone().into_boxed_slice()), shape);
-    assert_eq!(
-        shape.clone().into_boxed_slice().as_ref(),
-        lengths.as_slice()
-    );
 }
 
 #[test]
@@ -213,4 +209,123 @@ fn permute_values_handles_high_rank_above_usize_bits() {
         permuted.as_ref().map(ShapeDyn::as_slice),
         Some(order.as_slice())
     );
+}
+
+#[hegel::test]
+fn axis_values_dyn_mutation_iteration_and_conversions(tc: TestCase) {
+    let mut reference = tc.draw(gs::vecs(gs::integers::<usize>()).max_size(10));
+    let mut dyn_vals: AxisValuesDyn<usize> = reference.iter().copied().collect();
+
+    assert_eq!(dyn_vals.as_slice(), reference.as_slice());
+
+    let extra = tc.draw(gs::integers::<usize>());
+    dyn_vals.push(extra);
+    reference.push(extra);
+    assert_eq!(dyn_vals.as_slice(), reference.as_slice());
+
+    assert_eq!(dyn_vals.pop(), reference.pop());
+
+    let insert_idx = tc.draw(gs::integers::<usize>().max_value(reference.len() + 2));
+    if insert_idx <= reference.len() {
+        assert_eq!(dyn_vals.try_insert(insert_idx, extra), Ok(()));
+        reference.insert(insert_idx, extra);
+    } else {
+        assert_eq!(dyn_vals.try_insert(insert_idx, extra), Err(extra));
+    }
+    assert_eq!(dyn_vals.as_slice(), reference.as_slice());
+
+    let remove_idx = tc.draw(gs::integers::<usize>().max_value(reference.len() + 2));
+    let removed = dyn_vals.try_remove(remove_idx);
+    if remove_idx < reference.len() {
+        assert_eq!(removed, Some(reference.remove(remove_idx)));
+    } else {
+        assert_eq!(removed, None);
+    }
+    assert_eq!(dyn_vals.as_slice(), reference.as_slice());
+
+    let via_ref: Vec<usize> = (&dyn_vals).into_iter().copied().collect();
+    assert_eq!(via_ref, reference);
+
+    for slot in &mut dyn_vals {
+        *slot = slot.wrapping_add(1);
+    }
+    for slot in &mut reference {
+        *slot = slot.wrapping_add(1);
+    }
+    assert_eq!(dyn_vals.as_slice(), reference.as_slice());
+
+    let via_into: Vec<usize> = dyn_vals.clone().into_iter().collect();
+    assert_eq!(via_into, reference);
+
+    let via_rev: Vec<usize> = dyn_vals.clone().into_iter().rev().collect();
+    let expected_rev: Vec<usize> = reference.iter().copied().rev().collect();
+    assert_eq!(via_rev, expected_rev);
+
+    let other_inline: AxisValuesDyn<usize, 2> = AxisValuesDyn::new(&reference);
+    assert_eq!(dyn_vals, other_inline);
+
+    let fixed_res: Result<ShapeN<3>, _> = dyn_vals.clone().try_into();
+    if reference.len() == 3 {
+        let Ok(fixed) = fixed_res else {
+            unreachable!();
+        };
+        assert_eq!(fixed.as_slice(), reference.as_slice());
+    } else {
+        assert_eq!(fixed_res, Err(dyn_vals));
+    }
+}
+
+#[test]
+fn axis_values_dyn_constructors_indexing_and_custom_allocator() {
+    extern crate alloc;
+
+    use alloc::alloc::Global;
+    use core::alloc::{AllocError, Allocator, Layout};
+    use core::ptr::NonNull;
+
+    #[derive(Clone, Copy)]
+    struct PassthroughAlloc;
+
+    unsafe impl Allocator for PassthroughAlloc {
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            Global.allocate(layout)
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            unsafe { Global.deallocate(ptr, layout) };
+        }
+    }
+
+    assert_eq!(ShapeDyn::default().ndim(), 0);
+    assert_eq!(ShapeDyn::empty().ndim(), 0);
+    assert_eq!(ShapeDyn::with_capacity(8).ndim(), 0);
+    assert_eq!(ShapeDyn::from_elem(7_usize, 5).as_slice(), &[7; 5]);
+
+    let mut range_test = ShapeDyn::from([10_usize, 20, 30, 40]);
+    assert_eq!(&range_test[1..3], &[20, 30]);
+    range_test[1..3].copy_from_slice(&[25, 35]);
+    assert_eq!(range_test.as_slice(), &[10, 25, 35, 40]);
+    range_test.as_mut()[0] = 15;
+    assert_eq!(range_test[0], 15);
+    range_test.truncate(2);
+    assert_eq!(range_test.as_slice(), &[15, 25]);
+    range_test.extend([35, 45]);
+    assert_eq!(range_test.as_slice(), &[15, 25, 35, 45]);
+    range_test.clear();
+    assert_eq!(range_test.ndim(), 0);
+
+    let mut custom: AxisValuesDyn<usize, 2, PassthroughAlloc> =
+        AxisValuesDyn::new_in(&[1, 2, 3, 4], PassthroughAlloc);
+    assert_eq!(custom, AxisValuesDyn::<usize, 4>::from([1, 2, 3, 4]));
+    assert_eq!(custom.as_slice(), &[1, 2, 3, 4]);
+    let arr: Result<[usize; 4], _> = custom.clone().try_into();
+    assert_eq!(arr, Ok([1, 2, 3, 4]));
+    custom.push(5);
+    assert_eq!(custom.as_slice(), &[1, 2, 3, 4, 5]);
+
+    let empty_custom = AxisValuesDyn::<usize, 2, PassthroughAlloc>::empty_in(PassthroughAlloc);
+    assert_eq!(empty_custom.ndim(), 0);
+    let filled_custom =
+        AxisValuesDyn::<usize, 2, PassthroughAlloc>::from_elem_in(9, 3, PassthroughAlloc);
+    assert_eq!(filled_custom.as_slice(), &[9, 9, 9]);
 }

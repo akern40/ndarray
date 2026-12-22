@@ -1,8 +1,9 @@
+use core::alloc::Allocator;
+
 use alloc::boxed::Box;
-use alloc::vec;
 use alloc::vec::Vec;
 
-use nd_layout::{AxisValuesDyn, DynRank, Order, Ranked, Shape};
+use nd_layout::{AxisValuesDyn, DynRank, Order, Ranked, Shape, ShapeDyn};
 
 use crate::strides::fill_contiguous_strides;
 use crate::{Strides, StridesN};
@@ -20,8 +21,16 @@ impl StridesDyn {
         self.0.as_slice()
     }
 
-    pub fn into_boxed_slice(self) -> Box<[isize]> {
-        self.0.into_boxed_slice()
+    pub(crate) fn as_mut_slice(&mut self) -> &mut [isize] {
+        self.0.as_mut_slice()
+    }
+
+    pub(crate) fn try_insert(&mut self, axis: usize, value: isize) -> Result<(), isize> {
+        self.0.try_insert(axis, value)
+    }
+
+    pub(crate) fn try_remove(&mut self, axis: usize) -> Option<isize> {
+        self.0.try_remove(axis)
     }
 
     pub(crate) fn with_value(self, axis: usize, value: isize) -> Option<Self> {
@@ -49,11 +58,10 @@ impl StridesDyn {
     }
 
     pub fn contiguous<S: Shape + ?Sized>(shape: &S, order: Order) -> Option<Self> {
-        let mut lens = Vec::with_capacity(shape.ndim());
-        lens.extend(shape.iter_lens());
-        let mut strides = vec![0_isize; lens.len()];
-        fill_contiguous_strides(&lens, &mut strides, order)?;
-        Some(Self::from(strides))
+        let lens = ShapeDyn::from_shape(shape);
+        let mut strides = AxisValuesDyn::from_elem(0_isize, lens.ndim());
+        fill_contiguous_strides(lens.as_slice(), strides.as_mut_slice(), order)?;
+        Some(Self(strides))
     }
 }
 
@@ -125,7 +133,7 @@ impl Strides for StridesDyn {
     }
 }
 
-impl Strides for AxisValuesDyn<isize> {
+impl<const INLINE: usize, A: Allocator> Strides for AxisValuesDyn<isize, INLINE, A> {
     type Iter<'a>
         = core::iter::Copied<core::slice::Iter<'a, isize>>
     where
