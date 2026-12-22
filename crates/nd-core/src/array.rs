@@ -6,7 +6,7 @@ use core::ops::{Deref, DerefMut};
 use core::ptr;
 
 use nd_layout::{
-    ExactChunks, IndexSpace, Indices, IterInOrder, Layout, Order, Ranked, Shape, Windows,
+    ExactChunks, Extent, IndexSpace, Indices, IterInOrder, Layout, Order, Ranked, Shape, Windows,
 };
 use nd_storage::{Cursor, CursorMut, CursorStorage, CursorStorageMut, PtrCursor, StableStorage};
 
@@ -724,7 +724,7 @@ pub fn validate_cursor_storage_layout<S: CursorStorage, L: Layout>(
         return None;
     }
 
-    if let Some((min, max)) = layout.offset_bounds() {
+    if let Some(Extent { min, max }) = layout.extent() {
         let element_span = element_span(min, max)?;
         validate_byte_span::<S::Elem>(element_span)?;
         let min_pos = storage.displace(zero_position, min)?;

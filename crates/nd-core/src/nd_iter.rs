@@ -9,8 +9,8 @@ use nd_iter::{
     SplitNdIter, TrustedNdIter,
 };
 use nd_layout::{
-    AffineAxis, AffinePlan, ConstRank, IndexOwned, IndexSpace, Indices, IndicesIter, IterInOrder,
-    Layout, Order, Ranked, Shape, SplitAt,
+    AffineAxis, AffinePlan, ConstRank, Extent, IndexOwned, IndexSpace, Indices, IndicesIter,
+    IterInOrder, Layout, Order, Ranked, Run, Shape, SplitAt,
 };
 use nd_storage::{Cursor, CursorMut, CursorStorageMut, PtrCursor, StableStorage};
 
@@ -216,12 +216,12 @@ where
         F: FnMut(B, Self::Item) -> B,
     {
         let (base, layout) = self.view.into_parts();
-        layout.fold_ordered_runs(self.order, init, |acc, offset, len, stride| {
+        layout.fold_ordered_runs(self.order, init, |acc, run| {
             let mut cursor = base;
             // SAFETY: `offset` is the start of a valid run within the view.
-            unsafe { cursor.advance(offset) };
+            unsafe { cursor.advance(run.offset) };
             // SAFETY: the run of `len` elements at `stride` is valid within the view.
-            unsafe { cursor.fold_run(len, stride, acc, &mut f) }
+            unsafe { cursor.fold_run(run.len, run.stride, acc, &mut f) }
         })
     }
 
@@ -360,12 +360,12 @@ where
         F: FnMut(B, Self::Item) -> B,
     {
         let (base, layout) = self.view.into_parts();
-        layout.fold_unordered_runs(init, |acc, offset, len, stride| {
+        layout.fold_unordered_runs(init, |acc, run| {
             let mut cursor = base;
             // SAFETY: `offset` is the start of a valid run within the view.
-            unsafe { cursor.advance(offset) };
+            unsafe { cursor.advance(run.offset) };
             // SAFETY: the run of `len` elements at `stride` is valid within the view.
-            unsafe { cursor.fold_run(len, stride, acc, &mut f) }
+            unsafe { cursor.fold_run(run.len, run.stride, acc, &mut f) }
         })
     }
 
@@ -696,10 +696,10 @@ where
         F: FnMut(B, Self::Item) -> B,
     {
         let (base, layout) = self.view.into_parts();
-        layout.fold_unordered_runs(init, |mut acc, offset, len, stride| {
-            for step in 0..len {
+        layout.fold_unordered_runs(init, |mut acc, run| {
+            for step in 0..run.len {
                 let mut cursor = base;
-                let run_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
+                let run_offset = run.offset_at(step);
                 // SAFETY: `run_offset` is within a valid run of the unique mutable view.
                 unsafe { cursor.advance(run_offset) };
                 // SAFETY: unique mutable layout guarantees non-aliasing access.
@@ -1050,10 +1050,10 @@ where
         F: FnMut(B, Self::Item) -> B,
     {
         let (base, outer, inner) = self.tiles.into_raw_parts();
-        outer.fold_ordered_runs(self.order, init, |mut acc, offset, len, stride| {
-            for step in 0..len {
+        outer.fold_ordered_runs(self.order, init, |mut acc, run| {
+            for step in 0..run.len {
                 let mut cursor = base;
-                let tile_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
+                let tile_offset = run.offset_at(step);
                 // SAFETY: `tile_offset` is a valid tile origin from `outer`.
                 unsafe { cursor.advance(tile_offset) };
                 // SAFETY: `(cursor, inner)` is a valid subview within the parent array.
@@ -1184,10 +1184,10 @@ where
         F: FnMut(B, Self::Item) -> B,
     {
         let (base, outer, inner) = self.tiles.into_raw_parts();
-        outer.fold_unordered_runs(init, |mut acc, offset, len, stride| {
-            for step in 0..len {
+        outer.fold_unordered_runs(init, |mut acc, run| {
+            for step in 0..run.len {
                 let mut cursor = base;
-                let tile_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
+                let tile_offset = run.offset_at(step);
                 // SAFETY: `tile_offset` is a valid tile origin from `outer`.
                 unsafe { cursor.advance(tile_offset) };
                 // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
@@ -1334,10 +1334,10 @@ where
         F: FnMut(B, Self::Item) -> B,
     {
         let (base, outer, inner) = self.tiles.into_raw_parts();
-        outer.fold_ordered_runs(self.order, init, |mut acc, offset, len, stride| {
-            for step in 0..len {
+        outer.fold_ordered_runs(self.order, init, |mut acc, run| {
+            for step in 0..run.len {
                 let mut cursor = base;
-                let tile_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
+                let tile_offset = run.offset_at(step);
                 // SAFETY: `tile_offset` is a valid disjoint tile origin from `TilesMut`.
                 unsafe { cursor.advance(tile_offset) };
                 // SAFETY: `TilesMut` guarantees disjoint mutable tiles within `'a`.
@@ -1468,10 +1468,10 @@ where
         F: FnMut(B, Self::Item) -> B,
     {
         let (base, outer, inner) = self.tiles.into_raw_parts();
-        outer.fold_unordered_runs(init, |mut acc, offset, len, stride| {
-            for step in 0..len {
+        outer.fold_unordered_runs(init, |mut acc, run| {
+            for step in 0..run.len {
                 let mut cursor = base;
-                let tile_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
+                let tile_offset = run.offset_at(step);
                 // SAFETY: `tile_offset` is a valid disjoint tile origin from `TilesMut`.
                 unsafe { cursor.advance(tile_offset) };
                 // SAFETY: `TilesMut` guarantees disjoint mutable tiles within `'a`.
@@ -1652,8 +1652,8 @@ unsafe impl<'p, L: Layout> Layout for PlannedLayout<'p, L> {
     }
 
     #[inline]
-    fn offset_bounds(&self) -> Option<(isize, isize)> {
-        self.layout.offset_bounds()
+    fn extent(&self) -> Option<Extent> {
+        self.layout.extent()
     }
 
     #[inline]
@@ -1684,7 +1684,7 @@ unsafe impl<'p, L: Layout> Layout for PlannedLayout<'p, L> {
     #[inline]
     fn fold_ordered_runs<B, F>(&self, order: Order, init: B, f: F) -> B
     where
-        F: FnMut(B, isize, usize, isize) -> B,
+        F: FnMut(B, Run) -> B,
     {
         self.layout.fold_ordered_runs(order, init, f)
     }
@@ -1692,7 +1692,7 @@ unsafe impl<'p, L: Layout> Layout for PlannedLayout<'p, L> {
     #[inline]
     fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> B
     where
-        F: FnMut(B, isize, usize, isize) -> B,
+        F: FnMut(B, Run) -> B,
     {
         if let Some(plan) = self.unord_plan {
             return plan.fold_runs(init, &mut f);
@@ -1843,10 +1843,10 @@ where
         };
         self.tiles
             .outer
-            .fold_ordered_runs(self.order, init, |mut acc, offset, len, stride| {
-                for step in 0..len {
+            .fold_ordered_runs(self.order, init, |mut acc, run| {
+                for step in 0..run.len {
                     let mut cursor = base;
-                    let tile_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
+                    let tile_offset = run.offset_at(step);
                     // SAFETY: `tile_offset` is a valid tile origin from `outer`.
                     unsafe { cursor.advance(tile_offset) };
                     // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
@@ -1968,20 +1968,18 @@ where
             layout: &self.tiles.inner,
             unord_plan: self.tiles.unord_plan.as_ref(),
         };
-        self.tiles
-            .outer
-            .fold_unordered_runs(init, |mut acc, offset, len, stride| {
-                for step in 0..len {
-                    let mut cursor = base;
-                    let tile_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
-                    // SAFETY: `tile_offset` is a valid tile origin from `outer`.
-                    unsafe { cursor.advance(tile_offset) };
-                    // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
-                    let view = unsafe { ArrayView::from_raw_parts(cursor, inner) };
-                    acc = f(acc, view);
-                }
-                acc
-            })
+        self.tiles.outer.fold_unordered_runs(init, |mut acc, run| {
+            for step in 0..run.len {
+                let mut cursor = base;
+                let tile_offset = run.offset_at(step);
+                // SAFETY: `tile_offset` is a valid tile origin from `outer`.
+                unsafe { cursor.advance(tile_offset) };
+                // SAFETY: `(cursor, inner)` is a valid subview within `'a`.
+                let view = unsafe { ArrayView::from_raw_parts(cursor, inner) };
+                acc = f(acc, view);
+            }
+            acc
+        })
     }
 
     #[inline]
@@ -2209,10 +2207,10 @@ where
         };
         self.tiles
             .outer
-            .fold_ordered_runs(self.order, init, |mut acc, offset, len, stride| {
-                for step in 0..len {
+            .fold_ordered_runs(self.order, init, |mut acc, run| {
+                for step in 0..run.len {
                     let mut cursor = base;
-                    let tile_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
+                    let tile_offset = run.offset_at(step);
                     // SAFETY: `tile_offset` is a disjoint tile origin from `outer`.
                     unsafe { cursor.advance(tile_offset) };
                     // SAFETY: tiles in `TilesMut` are pairwise disjoint.
@@ -2335,20 +2333,18 @@ where
             layout: &self.tiles.inner,
             unord_plan: self.tiles.unord_plan.as_ref(),
         };
-        self.tiles
-            .outer
-            .fold_unordered_runs(init, |mut acc, offset, len, stride| {
-                for step in 0..len {
-                    let mut cursor = base;
-                    let tile_offset = step.cast_signed().wrapping_mul(stride).wrapping_add(offset);
-                    // SAFETY: `tile_offset` is a disjoint tile origin from `outer`.
-                    unsafe { cursor.advance(tile_offset) };
-                    // SAFETY: tiles in `TilesMut` are pairwise disjoint.
-                    let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner) };
-                    acc = f(acc, view);
-                }
-                acc
-            })
+        self.tiles.outer.fold_unordered_runs(init, |mut acc, run| {
+            for step in 0..run.len {
+                let mut cursor = base;
+                let tile_offset = run.offset_at(step);
+                // SAFETY: `tile_offset` is a disjoint tile origin from `outer`.
+                unsafe { cursor.advance(tile_offset) };
+                // SAFETY: tiles in `TilesMut` are pairwise disjoint.
+                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner) };
+                acc = f(acc, view);
+            }
+            acc
+        })
     }
 
     #[inline]

@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::mem::MaybeUninit;
 
-use nd_layout::{DensePlacement, IndexOwned, IndexSpace, Layout, Shape, ShapeN};
+use nd_layout::{DensePlacement, Extent, IndexOwned, IndexSpace, Layout, Shape, ShapeN};
 
 use crate::{NdIter, TrustedNdIter};
 
@@ -161,8 +161,8 @@ where
     }
     let valid_placement = placement.is_unique()
         && placement
-            .offset_bounds()
-            .and_then(|(min, max)| {
+            .extent()
+            .and_then(|Extent { min, max }| {
                 let max = usize::try_from(max).ok()?;
                 (min >= 0 && max < dst.len()).then_some(())
             })

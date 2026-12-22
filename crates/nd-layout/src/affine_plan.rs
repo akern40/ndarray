@@ -3,7 +3,7 @@ use alloc::vec;
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 
-use crate::{LanePlan, Layout, Order};
+use crate::{LanePlan, Layout, Order, Run};
 
 const INLINE_CAP: usize = 12;
 
@@ -28,6 +28,15 @@ impl AffineAxis {
 
     pub const fn stride(self) -> isize {
         self.stride
+    }
+
+    #[inline]
+    pub fn span(self) -> Option<isize> {
+        let steps = self.len.checked_sub(1)?;
+        if steps == 0 || self.stride == 0 {
+            return Some(0);
+        }
+        isize::try_from(steps).ok()?.checked_mul(self.stride)
     }
 }
 
@@ -301,19 +310,35 @@ impl AffinePlan {
     #[inline]
     pub fn fold_runs<B, F>(&self, init: B, mut f: F) -> B
     where
-        F: FnMut(B, isize, usize, isize) -> B,
+        F: FnMut(B, Run) -> B,
     {
         let Some(inner) = self.inner() else {
             return init;
         };
         let outer = self.outer();
         match outer {
-            [] => return f(init, self.base_offset, inner.len, inner.stride),
+            [] => {
+                return f(
+                    init,
+                    Run {
+                        offset: self.base_offset,
+                        len: inner.len,
+                        stride: inner.stride,
+                    },
+                );
+            }
             &[o0] => {
                 let mut acc = init;
                 let mut offset = self.base_offset;
                 for _ in 0..o0.len {
-                    acc = f(acc, offset, inner.len, inner.stride);
+                    acc = f(
+                        acc,
+                        Run {
+                            offset,
+                            len: inner.len,
+                            stride: inner.stride,
+                        },
+                    );
                     offset = offset.wrapping_add(o0.stride);
                 }
                 return acc;
@@ -324,7 +349,14 @@ impl AffinePlan {
                 for _ in 0..o1.len {
                     let mut off0 = off1;
                     for _ in 0..o0.len {
-                        acc = f(acc, off0, inner.len, inner.stride);
+                        acc = f(
+                            acc,
+                            Run {
+                                offset: off0,
+                                len: inner.len,
+                                stride: inner.stride,
+                            },
+                        );
                         off0 = off0.wrapping_add(o0.stride);
                     }
                     off1 = off1.wrapping_add(o1.stride);
@@ -337,7 +369,14 @@ impl AffinePlan {
         let mut outer_offset = self.base_offset;
         let mut acc = init;
         loop {
-            acc = f(acc, outer_offset, inner.len, inner.stride);
+            acc = f(
+                acc,
+                Run {
+                    offset: outer_offset,
+                    len: inner.len,
+                    stride: inner.stride,
+                },
+            );
             let mut advanced = false;
             for (coord, axis) in coords.as_mut_slice().iter_mut().zip(outer.iter()) {
                 let cur = *coord;
@@ -628,7 +667,7 @@ impl IntoAffinePlanOffsets {
     #[inline]
     pub fn fold_runs<B, F>(mut self, mut init: B, mut f: F) -> B
     where
-        F: FnMut(B, isize, usize, isize) -> B,
+        F: FnMut(B, Run) -> B,
     {
         if self.done {
             return init;
@@ -646,7 +685,14 @@ impl IntoAffinePlanOffsets {
             };
             let rem = inner.len.saturating_sub(self.inner_idx);
             if rem > 0 {
-                init = f(init, start, rem, stride);
+                init = f(
+                    init,
+                    Run {
+                        offset: start,
+                        len: rem,
+                        stride,
+                    },
+                );
             }
             self.inner_idx = 0;
             if !self.advance_outer() {

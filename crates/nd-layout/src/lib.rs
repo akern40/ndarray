@@ -8,6 +8,7 @@ mod axis;
 mod axis_values;
 #[cfg(feature = "alloc")]
 mod axis_values_dyn;
+mod extent;
 mod index_space;
 mod indices;
 mod lane_layout;
@@ -27,6 +28,7 @@ pub use axis::{
 pub use axis_values::AxisValuesN;
 #[cfg(feature = "alloc")]
 pub use axis_values_dyn::{AxisValuesDyn, AxisValuesDynIntoIter};
+pub use extent::{Extent, Run};
 pub use index_space::{IndexOwned, IndexSpace};
 pub use indices::{Indices, IndicesIter, IterInOrder};
 pub use lane_layout::{LaneLayout, LaneOffsets, LanePlan};

@@ -1,5 +1,7 @@
 use hegel::{TestCase, generators as gs};
-use nd_layout::{AffineTraversal, DensePlacement, IndexSpace, LaneLayout, Layout, Order, Ranked};
+use nd_layout::{
+    AffineTraversal, DensePlacement, Extent, IndexSpace, LaneLayout, Layout, Order, Ranked,
+};
 
 #[test]
 fn lane_layout_handles_empty_unit_negative_and_overflow() {
@@ -9,7 +11,7 @@ fn lane_layout_handles_empty_unit_negative_and_overflow() {
     assert_eq!(empty.ndim(), 1);
     assert_eq!(empty.len(), 0);
     assert!(empty.is_empty());
-    assert_eq!(empty.offset_bounds(), None);
+    assert_eq!(empty.extent(), None);
     assert!(empty.is_unique());
     assert_eq!(empty.forward_contiguous_len(), Some(0));
     assert_eq!(
@@ -22,14 +24,14 @@ fn lane_layout_handles_empty_unit_negative_and_overflow() {
     };
     assert_eq!(unit.offset(&[0]), Some(0));
     assert_eq!(unit.offset(&[1]), None);
-    assert_eq!(unit.offset_bounds(), Some((0, 0)));
+    assert_eq!(unit.extent(), Some(Extent { min: 0, max: 0 }));
     assert!(unit.is_unique());
     assert_eq!(unit.forward_contiguous_len(), Some(1));
 
     let Some(neg) = LaneLayout::try_new(4, -3) else {
         unreachable!();
     };
-    assert_eq!(neg.offset_bounds(), Some((-9, 0)));
+    assert_eq!(neg.extent(), Some(Extent { min: -9, max: 0 }));
     assert!(neg.is_unique());
     assert_eq!(neg.forward_contiguous_len(), None);
     assert_eq!(

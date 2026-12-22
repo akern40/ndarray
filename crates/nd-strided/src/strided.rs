@@ -9,9 +9,9 @@ use alloc::vec::Vec;
 use nd_layout::ShapeDyn;
 use nd_layout::{
     AffineAxis, AffinePlan, AffineTraversal, AxisChunkPlan, AxisChunks, AxisWindows, ExactChunks,
-    IndexAxis, IndexSpace, InsertAxis, InvertAxis, LaneLayout, LanePlan, Lanes, Layout, MergeAxes,
-    Order, Ranked, ReorderAxes, ReorderShape, Reshape, ResizeAxis, Shape, ShapeN, SliceAxis,
-    SplitAt, SplitAxis, SplitLayouts, StepAxis, TilePlan, Windows,
+    Extent, IndexAxis, IndexSpace, InsertAxis, InvertAxis, LaneLayout, LanePlan, Lanes, Layout,
+    MergeAxes, Order, Ranked, ReorderAxes, ReorderShape, Reshape, ResizeAxis, Run, Shape, ShapeN,
+    SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis, TilePlan, Windows,
 };
 
 #[cfg(feature = "alloc")]
@@ -35,7 +35,7 @@ fn fold_fixed_ordered_runs<const N: usize, B, F>(
     mut f: F,
 ) -> B
 where
-    F: FnMut(B, isize, usize, isize) -> B,
+    F: FnMut(B, Run) -> B,
 {
     let mut ordered_dims = *dims;
     let mut ordered_strides = *strides;
@@ -74,7 +74,14 @@ where
     let mut coords = [0_usize; N];
     let mut offset = 0_isize;
     loop {
-        init = f(init, offset, inner_len, inner_stride);
+        init = f(
+            init,
+            Run {
+                offset,
+                len: inner_len,
+                stride: inner_stride,
+            },
+        );
         if single_run {
             break;
         }
@@ -114,7 +121,7 @@ fn fold_fixed_unordered_runs<const N: usize, B, F>(
     mut f: F,
 ) -> B
 where
-    F: FnMut(B, isize, usize, isize) -> B,
+    F: FnMut(B, Run) -> B,
 {
     let mut ordered_dims = *dims;
     let mut ordered_strides = *strides;
@@ -174,7 +181,14 @@ where
     let mut coords = [0_usize; N];
     let mut offset = base_start;
     loop {
-        init = f(init, offset, inner_len, inner_stride);
+        init = f(
+            init,
+            Run {
+                offset,
+                len: inner_len,
+                stride: inner_stride,
+            },
+        );
         if single_run {
             break;
         }
@@ -359,30 +373,24 @@ unsafe impl<const N: usize> Windows for StridedLayoutN<N> {
                 *out_dim = dim - win_dim + 1;
             }
         }
-        let (outer_bounds, inner_bounds, inner_strides) = if any_empty {
-            (None, None, StridesN::new([0_isize; N]))
+        let (outer_extent, inner_extent, inner_strides) = if any_empty {
+            (None, Some(Extent::ORIGIN), StridesN::new([0_isize; N]))
         } else {
             (
-                Some(compute_offset_bounds_slices(
-                    &outer_shape,
-                    self.strides.as_slice(),
-                )?),
-                Some(compute_offset_bounds_slices(
-                    window_shape.as_slice(),
-                    self.strides.as_slice(),
-                )?),
+                Some(axes_extent(&ShapeN::new(outer_shape), &self.strides)?),
+                Some(axes_extent(window_shape, &self.strides)?),
                 self.strides,
             )
         };
         let outer = Self {
             shape: ShapeN::new(outer_shape),
             strides: self.strides,
-            offset_bounds: outer_bounds,
+            extent: outer_extent,
         };
         let inner = Self {
             shape: *window_shape,
             strides: inner_strides,
-            offset_bounds: inner_bounds,
+            extent: inner_extent,
         };
         Some(TilePlan::new(outer, inner))
     }
@@ -512,7 +520,7 @@ where
 pub struct StridedLayout<Sh, St> {
     shape: Sh,
     strides: St,
-    offset_bounds: Option<(isize, isize)>,
+    extent: Option<Extent>,
 }
 
 pub type StridedLayoutN<const N: usize> = StridedLayout<ShapeN<N>, StridesN<N>>;
@@ -530,15 +538,15 @@ where
         if shape.ndim() != strides.ndim() {
             return None;
         }
-        let offset_bounds = if shape.iter_lens().any(|len| len == 0) {
+        let extent = if shape.iter_lens().any(|len| len == 0) {
             None
         } else {
-            Some(compute_offset_bounds(&shape, &strides)?)
+            Some(axes_extent(&shape, &strides)?)
         };
         Some(Self {
             shape,
             strides,
-            offset_bounds,
+            extent,
         })
     }
 }
@@ -556,11 +564,15 @@ impl<const N: usize> StridedLayoutN<N> {
         let shape = shape.into();
         let mut strides = [0_isize; N];
         fill_contiguous_strides(shape.as_slice(), &mut strides, order)?;
-        let offset_bounds = contiguous_offset_bounds(shape.as_slice(), &strides, order)?;
+        let extent = if shape.as_slice().contains(&0) {
+            None
+        } else {
+            Some(contiguous_extent(shape.as_slice(), &strides, order)?)
+        };
         Some(Self {
             shape,
             strides: StridesN::new(strides),
-            offset_bounds,
+            extent,
         })
     }
 }
@@ -579,35 +591,35 @@ impl StridedLayoutDyn {
         let shape = shape.into();
         let mut strides = vec![0_isize; shape.ndim()];
         fill_contiguous_strides(shape.as_slice(), &mut strides, order)?;
-        let offset_bounds = contiguous_offset_bounds(shape.as_slice(), &strides, order)?;
+        let extent = if shape.as_slice().contains(&0) {
+            None
+        } else {
+            Some(contiguous_extent(shape.as_slice(), &strides, order)?)
+        };
         Some(Self {
             shape,
             strides: StridesDyn::from(strides),
-            offset_bounds,
+            extent,
         })
     }
 }
 
-fn contiguous_offset_bounds(
-    shape: &[usize],
-    strides: &[isize],
-    order: Order,
-) -> Option<OffsetBounds> {
+fn contiguous_extent(shape: &[usize], strides: &[isize], order: Order) -> Option<Extent> {
     let outer = match order {
         Order::RowMajor => shape.first().zip(strides.first()),
         Order::ColMajor => shape.last().zip(strides.last()),
     };
     let Some((&outer_len, &outer_stride)) = outer else {
-        return Some(Some((0, 0)));
+        return Some(Extent::ORIGIN);
     };
-    if outer_len == 0 || outer_stride == 0 {
-        return Some(None);
-    }
     let outer_span = isize::try_from(outer_len - 1)
         .ok()?
         .checked_mul(outer_stride)?;
     let max_offset = outer_span.checked_add(outer_stride - 1)?;
-    Some(Some((0, max_offset)))
+    Some(Extent {
+        min: 0,
+        max: max_offset,
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -935,80 +947,17 @@ fn advance_offsets(
     false
 }
 
-fn compute_offset_bounds_slices(shape: &[usize], strides: &[isize]) -> Option<(isize, isize)> {
-    let mut min = 0_isize;
-    let mut max = 0_isize;
-    for (&len, &stride) in shape.iter().zip(strides.iter()) {
-        let steps = len.checked_sub(1)?;
-        if steps == 0 || stride == 0 {
-            continue;
-        }
-        let steps = isize::try_from(steps).ok()?;
-        let span = steps.checked_mul(stride)?;
-        if stride > 0 {
-            max = max.checked_add(span)?;
-        } else {
-            min = min.checked_add(span)?;
-        }
-    }
-    Some((min, max))
-}
-
-fn compute_offset_bounds<Sh: Shape, St: Strides>(
-    shape: &Sh,
-    strides: &St,
-) -> Option<(isize, isize)> {
-    let mut min = 0_isize;
-    let mut max = 0_isize;
-    for (len, stride) in shape.iter_lens().zip(strides.iter_strides()) {
-        let steps = len.checked_sub(1)?;
-        if steps == 0 || stride == 0 {
-            continue;
-        }
-        let steps = isize::try_from(steps).ok()?;
-        let span = steps.checked_mul(stride)?;
-        if stride > 0 {
-            max = max.checked_add(span)?;
-        } else {
-            min = min.checked_add(span)?;
-        }
-    }
-    Some((min, max))
-}
-
-fn add_axis_bounds(bounds: (isize, isize), len: usize, stride: isize) -> Option<(isize, isize)> {
-    let (mut min, mut max) = bounds;
-    let steps = len.checked_sub(1)?;
-    if steps > 0 && stride != 0 {
-        let span = isize::try_from(steps).ok()?.checked_mul(stride)?;
-        if stride > 0 {
-            max = max.checked_add(span)?;
-        } else {
-            min = min.checked_add(span)?;
-        }
-    }
-    Some((min, max))
-}
-
-fn update_bounds_for_axis(
-    bounds: (isize, isize),
-    old_len: usize,
-    old_stride: isize,
-    new_len: usize,
-    new_stride: isize,
-) -> Option<(isize, isize)> {
-    let (mut min, mut max) = bounds;
-    let old_steps = old_len.checked_sub(1)?;
-    if old_steps > 0 && old_stride != 0 {
-        let old_span = isize::try_from(old_steps).ok()?.checked_mul(old_stride)?;
-        if old_stride > 0 {
-            max = max.checked_sub(old_span)?;
-        } else {
-            min = min.checked_sub(old_span)?;
-        }
-    }
-
-    add_axis_bounds((min, max), new_len, new_stride)
+fn axes_extent<Sh, St>(shape: &Sh, strides: &St) -> Option<Extent>
+where
+    Sh: Shape + ?Sized,
+    St: Strides + ?Sized,
+{
+    Extent::of_axes(
+        shape
+            .iter_lens()
+            .zip(strides.iter_strides())
+            .map(|(len, stride)| AffineAxis::new(len, stride)),
+    )
 }
 
 fn checked_offset_in_bounds(shape: &[usize], strides: &[isize], index: &[usize]) -> Option<isize> {
@@ -1227,8 +1176,8 @@ unsafe impl<const N: usize> Layout for StridedLayoutN<N> {
         unchecked_offset(self.strides.as_slice(), index)
     }
 
-    fn offset_bounds(&self) -> Option<(isize, isize)> {
-        self.offset_bounds
+    fn extent(&self) -> Option<Extent> {
+        self.extent
     }
 
     fn is_unique(&self) -> bool {
@@ -1255,7 +1204,7 @@ unsafe impl<const N: usize> Layout for StridedLayoutN<N> {
     #[inline]
     fn fold_ordered_runs<B, F>(&self, order: Order, init: B, f: F) -> B
     where
-        F: FnMut(B, isize, usize, isize) -> B,
+        F: FnMut(B, Run) -> B,
     {
         fold_fixed_ordered_runs(
             order,
@@ -1270,7 +1219,7 @@ unsafe impl<const N: usize> Layout for StridedLayoutN<N> {
     #[inline]
     fn fold_unordered_runs<B, F>(&self, init: B, f: F) -> B
     where
-        F: FnMut(B, isize, usize, isize) -> B,
+        F: FnMut(B, Run) -> B,
     {
         fold_fixed_unordered_runs(
             self.shape.as_array(),
@@ -1299,8 +1248,8 @@ unsafe impl Layout for StridedLayoutDyn {
         unchecked_offset(self.strides.as_slice(), index)
     }
 
-    fn offset_bounds(&self) -> Option<(isize, isize)> {
-        self.offset_bounds
+    fn extent(&self) -> Option<Extent> {
+        self.extent
     }
 
     fn is_unique(&self) -> bool {
@@ -1327,37 +1276,51 @@ unsafe impl Layout for StridedLayoutDyn {
     #[inline]
     fn fold_ordered_runs<B, F>(&self, order: Order, init: B, mut f: F) -> B
     where
-        F: FnMut(B, isize, usize, isize) -> B,
+        F: FnMut(B, Run) -> B,
     {
         if let Some(len) = contiguous_len_in_order(&self.shape, self.strides.as_slice(), order) {
             if len == 0 {
                 return init;
             }
-            return f(init, 0, len, 1);
+            return f(
+                init,
+                Run {
+                    offset: 0,
+                    len,
+                    stride: 1,
+                },
+            );
         }
         if let Some(plan) = self.ordered_plan(order) {
             return plan.fold_runs(init, &mut f);
         }
         self.offsets(order)
-            .fold(init, |acc, offset| f(acc, offset, 1, 1))
+            .fold(init, |acc, offset| f(acc, Run::single(offset)))
     }
 
     #[inline]
     fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> B
     where
-        F: FnMut(B, isize, usize, isize) -> B,
+        F: FnMut(B, Run) -> B,
     {
         if let Some(len) = self.forward_contiguous_len() {
             if len == 0 {
                 return init;
             }
-            return f(init, 0, len, 1);
+            return f(
+                init,
+                Run {
+                    offset: 0,
+                    len,
+                    stride: 1,
+                },
+            );
         }
         if let Some(plan) = self.unordered_plan() {
             return plan.fold_runs(init, &mut f);
         }
         self.offsets(Order::RowMajor)
-            .fold(init, |acc, offset| f(acc, offset, 1, 1))
+            .fold(init, |acc, offset| f(acc, Run::single(offset)))
     }
 }
 
@@ -1389,50 +1352,49 @@ fn normalize_signed_inclusive_end(bound: isize, axis_len: usize) -> Option<usize
     (end <= axis_len).then_some(end)
 }
 
-type OffsetBounds = Option<(isize, isize)>;
-
 fn compute_invert(
-    offset_bounds: OffsetBounds,
+    extent: Option<Extent>,
     len: usize,
     stride: isize,
-) -> Option<(isize, OffsetBounds, isize)> {
-    if len <= 1 || offset_bounds.is_none() {
-        return Some((stride, offset_bounds, 0));
+) -> Option<(isize, Option<Extent>, isize)> {
+    if len <= 1 || extent.is_none() {
+        return Some((stride, extent, 0));
     }
     let steps = len.checked_sub(1)?;
     let steps = isize::try_from(steps).ok()?;
     let translation = steps.checked_mul(stride)?;
     let inverted_stride = stride.checked_neg()?;
-    let (min, max) = offset_bounds?;
-    let next_bounds = Some((min.checked_sub(translation)?, max.checked_sub(translation)?));
-    Some((inverted_stride, next_bounds, translation))
+    let next_extent = extent?.shifted(translation.checked_neg()?)?;
+    Some((inverted_stride, Some(next_extent), translation))
 }
 
 fn compute_slice_range(
-    offset_bounds: OffsetBounds,
+    extent: Option<Extent>,
     axis_len: usize,
     stride: isize,
     start: usize,
     end: usize,
-) -> Option<(usize, OffsetBounds, isize)> {
+) -> Option<(usize, Option<Extent>, isize)> {
     if end > axis_len || start > end {
         return None;
     }
     let new_len = end - start;
-    if new_len == 0 || offset_bounds.is_none() {
+    if new_len == 0 || extent.is_none() {
         return Some((new_len, None, 0));
     }
     let translation = isize::try_from(start).ok()?.checked_mul(stride)?;
-    let bounds = update_bounds_for_axis(offset_bounds?, axis_len, stride, new_len, stride)?;
-    Some((new_len, Some(bounds), translation))
+    let next_extent = extent?
+        .without_axis(AffineAxis::new(axis_len, stride))?
+        .with_axis(AffineAxis::new(new_len, stride))?;
+    Some((new_len, Some(next_extent), translation))
 }
 
 fn compute_step(
-    offset_bounds: OffsetBounds,
+    extent: Option<Extent>,
     axis_len: usize,
     old_stride: isize,
     step: isize,
-) -> Option<(usize, isize, OffsetBounds, isize)> {
+) -> Option<(usize, isize, Option<Extent>, isize)> {
     if step == 0 {
         return None;
     }
@@ -1445,7 +1407,7 @@ fn compute_step(
         axis_len.div_ceil(abs_step)
     };
 
-    if new_len == 0 || offset_bounds.is_none() {
+    if new_len == 0 || extent.is_none() {
         return Some((new_len, old_stride, None, 0));
     }
 
@@ -1456,62 +1418,54 @@ fn compute_step(
     } else {
         old_stride.checked_mul(step)?
     };
-    let bounds = update_bounds_for_axis(offset_bounds?, axis_len, old_stride, new_len, new_stride)?;
-    Some((new_len, new_stride, Some(bounds), translation))
+    let next_extent = extent?
+        .without_axis(AffineAxis::new(axis_len, old_stride))?
+        .with_axis(AffineAxis::new(new_len, new_stride))?;
+    Some((new_len, new_stride, Some(next_extent), translation))
 }
 
 fn compute_split_at(
-    offset_bounds: OffsetBounds,
+    extent: Option<Extent>,
     axis_len: usize,
     stride: isize,
     index: usize,
-) -> Option<(OffsetBounds, OffsetBounds, isize)> {
+) -> Option<(Option<Extent>, Option<Extent>, isize)> {
     if index > axis_len {
         return None;
     }
     let left_len = index;
     let right_len = axis_len - index;
-    let Some((mut base_min, mut base_max)) = offset_bounds else {
+    let Some(extent) = extent else {
         return Some((None, None, 0));
     };
-
-    let old_steps = axis_len.checked_sub(1)?;
-    if old_steps > 0 && stride != 0 {
-        let old_span = isize::try_from(old_steps).ok()?.checked_mul(stride)?;
-        if stride > 0 {
-            base_max = base_max.checked_sub(old_span)?;
-        } else {
-            base_min = base_min.checked_sub(old_span)?;
-        }
-    }
-
-    let left_bounds = if left_len == 0 {
+    let base = extent.without_axis(AffineAxis::new(axis_len, stride))?;
+    let left_extent = if left_len == 0 {
         None
     } else {
-        Some(add_axis_bounds((base_min, base_max), left_len, stride)?)
+        Some(base.with_axis(AffineAxis::new(left_len, stride))?)
     };
-    let (right_bounds, right_translation) = if right_len == 0 {
+    let (right_extent, right_translation) = if right_len == 0 {
         (None, 0)
     } else {
         let translation = isize::try_from(index).ok()?.checked_mul(stride)?;
-        let bounds = add_axis_bounds((base_min, base_max), right_len, stride)?;
-        (Some(bounds), translation)
+        let right = base.with_axis(AffineAxis::new(right_len, stride))?;
+        (Some(right), translation)
     };
-    Some((left_bounds, right_bounds, right_translation))
+    Some((left_extent, right_extent, right_translation))
 }
 
 impl<const N: usize> StridedLayoutN<N> {
     fn slice_axis_bounds(self, axis: usize, start: usize, end: usize) -> Option<(Self, isize)> {
         let axis_len = self.shape.axis_len(axis)?;
         let stride = self.strides.axis_stride(axis)?;
-        let (new_len, offset_bounds, translation) =
-            compute_slice_range(self.offset_bounds, axis_len, stride, start, end)?;
+        let (new_len, extent, translation) =
+            compute_slice_range(self.extent, axis_len, stride, start, end)?;
         let shape = self.shape.with_value(axis, new_len)?;
         Some((
             Self {
                 shape,
                 strides: self.strides,
-                offset_bounds,
+                extent,
             },
             translation,
         ))
@@ -1523,10 +1477,10 @@ impl StridedLayoutDyn {
     fn slice_axis_bounds(mut self, axis: usize, start: usize, end: usize) -> Option<(Self, isize)> {
         let axis_len = self.shape.axis_len(axis)?;
         let stride = self.strides.axis_stride(axis)?;
-        let (new_len, offset_bounds, translation) =
-            compute_slice_range(self.offset_bounds, axis_len, stride, start, end)?;
+        let (new_len, extent, translation) =
+            compute_slice_range(self.extent, axis_len, stride, start, end)?;
         *self.shape.get_mut(axis)? = new_len;
-        self.offset_bounds = offset_bounds;
+        self.extent = extent;
         Some((self, translation))
     }
 }
@@ -1538,7 +1492,7 @@ impl<const N: usize> ReorderAxes for StridedLayoutN<N> {
         Self {
             shape: self.shape.reverse_axes(),
             strides: self.strides.reverse_axes(),
-            offset_bounds: self.offset_bounds,
+            extent: self.extent,
         }
     }
 
@@ -1548,7 +1502,7 @@ impl<const N: usize> ReorderAxes for StridedLayoutN<N> {
         Some(Self {
             shape,
             strides,
-            offset_bounds: self.offset_bounds,
+            extent: self.extent,
         })
     }
 
@@ -1558,7 +1512,7 @@ impl<const N: usize> ReorderAxes for StridedLayoutN<N> {
         Some(Self {
             shape,
             strides,
-            offset_bounds: self.offset_bounds,
+            extent: self.extent,
         })
     }
 }
@@ -1571,7 +1525,7 @@ impl ReorderAxes for StridedLayoutDyn {
         Self {
             shape: self.shape.reverse_axes(),
             strides: self.strides.reverse_axes(),
-            offset_bounds: self.offset_bounds,
+            extent: self.extent,
         }
     }
 
@@ -1581,7 +1535,7 @@ impl ReorderAxes for StridedLayoutDyn {
         Some(Self {
             shape,
             strides,
-            offset_bounds: self.offset_bounds,
+            extent: self.extent,
         })
     }
 
@@ -1591,7 +1545,7 @@ impl ReorderAxes for StridedLayoutDyn {
         Some(Self {
             shape,
             strides,
-            offset_bounds: self.offset_bounds,
+            extent: self.extent,
         })
     }
 }
@@ -1602,14 +1556,13 @@ impl<const N: usize> InvertAxis for StridedLayoutN<N> {
     fn invert_axis(self, axis: usize) -> Option<(Self::Inverted, isize)> {
         let len = self.shape.axis_len(axis)?;
         let stride = self.strides.axis_stride(axis)?;
-        let (next_stride, offset_bounds, translation) =
-            compute_invert(self.offset_bounds, len, stride)?;
+        let (next_stride, extent, translation) = compute_invert(self.extent, len, stride)?;
         let strides = self.strides.with_value(axis, next_stride)?;
         Some((
             Self {
                 shape: self.shape,
                 strides,
-                offset_bounds,
+                extent,
             },
             translation,
         ))
@@ -1623,14 +1576,13 @@ impl InvertAxis for StridedLayoutDyn {
     fn invert_axis(self, axis: usize) -> Option<(Self::Inverted, isize)> {
         let len = self.shape.axis_len(axis)?;
         let stride = self.strides.axis_stride(axis)?;
-        let (next_stride, offset_bounds, translation) =
-            compute_invert(self.offset_bounds, len, stride)?;
+        let (next_stride, extent, translation) = compute_invert(self.extent, len, stride)?;
         let strides = self.strides.with_value(axis, next_stride)?;
         Some((
             Self {
                 shape: self.shape,
                 strides,
-                offset_bounds,
+                extent,
             },
             translation,
         ))
@@ -1644,15 +1596,15 @@ unsafe impl<const N: usize> StepAxis for StridedLayoutN<N> {
     fn step_axis(self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)> {
         let axis_len = self.shape.axis_len(axis)?;
         let old_stride = self.strides.axis_stride(axis)?;
-        let (new_len, new_stride, offset_bounds, translation) =
-            compute_step(self.offset_bounds, axis_len, old_stride, step)?;
+        let (new_len, new_stride, extent, translation) =
+            compute_step(self.extent, axis_len, old_stride, step)?;
         let shape = self.shape.with_value(axis, new_len)?;
         let strides = self.strides.with_value(axis, new_stride)?;
         Some((
             Self {
                 shape,
                 strides,
-                offset_bounds,
+                extent,
             },
             translation,
         ))
@@ -1666,11 +1618,11 @@ unsafe impl StepAxis for StridedLayoutDyn {
     fn step_axis(mut self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)> {
         let axis_len = self.shape.axis_len(axis)?;
         let old_stride = self.strides.axis_stride(axis)?;
-        let (new_len, new_stride, offset_bounds, translation) =
-            compute_step(self.offset_bounds, axis_len, old_stride, step)?;
+        let (new_len, new_stride, extent, translation) =
+            compute_step(self.extent, axis_len, old_stride, step)?;
         *self.shape.get_mut(axis)? = new_len;
         *self.strides.as_mut_slice().get_mut(axis)? = new_stride;
-        self.offset_bounds = offset_bounds;
+        self.extent = extent;
         Some((self, translation))
     }
 }
@@ -1681,20 +1633,20 @@ impl<const N: usize> SplitAt for StridedLayoutN<N> {
     fn split_at(self, axis: usize, index: usize) -> Option<SplitLayouts<Self::Part>> {
         let axis_len = self.shape.axis_len(axis)?;
         let stride = self.strides.axis_stride(axis)?;
-        let (left_bounds, right_bounds, right_translation) =
-            compute_split_at(self.offset_bounds, axis_len, stride, index)?;
+        let (left_extent, right_extent, right_translation) =
+            compute_split_at(self.extent, axis_len, stride, index)?;
         let left_shape = self.shape.with_value(axis, index)?;
         let right_shape = self.shape.with_value(axis, axis_len - index)?;
         Some(SplitLayouts::new(
             Self {
                 shape: left_shape,
                 strides: self.strides,
-                offset_bounds: left_bounds,
+                extent: left_extent,
             },
             Self {
                 shape: right_shape,
                 strides: self.strides,
-                offset_bounds: right_bounds,
+                extent: right_extent,
             },
             right_translation,
         ))
@@ -1708,8 +1660,8 @@ impl SplitAt for StridedLayoutDyn {
     fn split_at(self, axis: usize, index: usize) -> Option<SplitLayouts<Self::Part>> {
         let axis_len = self.shape.axis_len(axis)?;
         let stride = self.strides.axis_stride(axis)?;
-        let (left_bounds, right_bounds, right_translation) =
-            compute_split_at(self.offset_bounds, axis_len, stride, index)?;
+        let (left_extent, right_extent, right_translation) =
+            compute_split_at(self.extent, axis_len, stride, index)?;
         let mut left_shape = self.shape.clone();
         *left_shape.get_mut(axis)? = index;
         let mut right_shape = self.shape;
@@ -1718,12 +1670,12 @@ impl SplitAt for StridedLayoutDyn {
             Self {
                 shape: left_shape,
                 strides: self.strides.clone(),
-                offset_bounds: left_bounds,
+                extent: left_extent,
             },
             Self {
                 shape: right_shape,
                 strides: self.strides,
-                offset_bounds: right_bounds,
+                extent: right_extent,
             },
             right_translation,
         ))
@@ -1993,7 +1945,7 @@ impl<const N: usize> StridedLayoutN<N> {
         StridedLayout {
             shape: ShapeDyn::new(self.shape.as_array()),
             strides: StridesDyn::new(self.strides.as_array()),
-            offset_bounds: self.offset_bounds,
+            extent: self.extent,
         }
     }
 
@@ -2009,9 +1961,9 @@ impl<const N: usize> StridedLayoutN<N> {
         let stride = *self.strides.as_array().get(axis)?;
         let translation = checked_signed_mul(index, stride)?;
 
-        let new_bounds = match self.offset_bounds {
+        let new_extent = match self.extent {
             None => None,
-            Some(bounds) => Some(update_bounds_for_axis(bounds, len, stride, 1, 0)?),
+            Some(extent) => Some(extent.without_axis(AffineAxis::new(len, stride))?),
         };
 
         let mut shape = [0; M];
@@ -2035,7 +1987,7 @@ impl<const N: usize> StridedLayoutN<N> {
             StridedLayout {
                 shape: ShapeN::new(shape),
                 strides: StridesN::new(strides),
-                offset_bounds: new_bounds,
+                extent: new_extent,
             },
             translation,
         ))
@@ -2063,7 +2015,7 @@ impl<const N: usize> StridedLayoutN<N> {
         Some(StridedLayout {
             shape: ShapeN::new(shape),
             strides: StridesN::new(strides),
-            offset_bounds: self.offset_bounds,
+            extent: self.extent,
         })
     }
 
@@ -2109,7 +2061,7 @@ impl<const N: usize> StridedLayoutN<N> {
         Some(StridedLayout {
             shape: ShapeN::new(shape),
             strides: StridesN::new(strides),
-            offset_bounds: self.offset_bounds,
+            extent: self.extent,
         })
     }
 }
@@ -2221,7 +2173,7 @@ impl StridedLayoutDyn {
         Some(StridedLayout {
             shape: ShapeN::new(shape),
             strides: StridesN::new(strides),
-            offset_bounds: self.offset_bounds,
+            extent: self.extent,
         })
     }
 }
@@ -2256,9 +2208,9 @@ unsafe impl IndexAxis for StridedLayoutDyn {
         let stride = *self.strides.as_slice().get(axis)?;
         let translation = checked_signed_mul(index, stride)?;
 
-        let new_bounds = match self.offset_bounds {
+        let new_extent = match self.extent {
             None => None,
-            Some(bounds) => Some(update_bounds_for_axis(bounds, len, stride, 1, 0)?),
+            Some(extent) => Some(extent.without_axis(AffineAxis::new(len, stride))?),
         };
 
         let mut shape = self.shape;
@@ -2270,7 +2222,7 @@ unsafe impl IndexAxis for StridedLayoutDyn {
             Self {
                 shape,
                 strides,
-                offset_bounds: new_bounds,
+                extent: new_extent,
             },
             translation,
         ))
@@ -2336,7 +2288,7 @@ impl<const N: usize, const M: usize> Reshape<ShapeN<M>> for StridedLayoutN<N> {
             return Some(StridedLayout {
                 shape: target,
                 strides: StridesN::new(strides),
-                offset_bounds: None,
+                extent: None,
             });
         }
         compute_reshape_strides(
@@ -2348,7 +2300,7 @@ impl<const N: usize, const M: usize> Reshape<ShapeN<M>> for StridedLayoutN<N> {
         Some(StridedLayout {
             shape: target,
             strides: StridesN::new(strides),
-            offset_bounds: self.offset_bounds,
+            extent: self.extent,
         })
     }
 }
@@ -2368,7 +2320,7 @@ impl<const N: usize> Reshape<ShapeDyn> for StridedLayoutN<N> {
             return Some(StridedLayout {
                 shape: target,
                 strides: StridesDyn::from(strides),
-                offset_bounds: None,
+                extent: None,
             });
         }
         compute_reshape_strides(
@@ -2380,7 +2332,7 @@ impl<const N: usize> Reshape<ShapeDyn> for StridedLayoutN<N> {
         Some(StridedLayout {
             shape: target,
             strides: StridesDyn::from(strides),
-            offset_bounds: self.offset_bounds,
+            extent: self.extent,
         })
     }
 }
@@ -2400,7 +2352,7 @@ impl<const M: usize> Reshape<ShapeN<M>> for StridedLayoutDyn {
             return Some(StridedLayout {
                 shape: target,
                 strides: StridesN::new(strides),
-                offset_bounds: None,
+                extent: None,
             });
         }
         compute_reshape_strides(
@@ -2412,7 +2364,7 @@ impl<const M: usize> Reshape<ShapeN<M>> for StridedLayoutDyn {
         Some(StridedLayout {
             shape: target,
             strides: StridesN::new(strides),
-            offset_bounds: self.offset_bounds,
+            extent: self.extent,
         })
     }
 }
@@ -2432,7 +2384,7 @@ impl Reshape<ShapeDyn> for StridedLayoutDyn {
             return Some(Self {
                 shape: target,
                 strides: StridesDyn::from(strides),
-                offset_bounds: None,
+                extent: None,
             });
         }
         compute_reshape_strides(
@@ -2444,7 +2396,7 @@ impl Reshape<ShapeDyn> for StridedLayoutDyn {
         Some(Self {
             shape: target,
             strides: StridesDyn::from(strides),
-            offset_bounds: self.offset_bounds,
+            extent: self.extent,
         })
     }
 }
@@ -2476,7 +2428,7 @@ mod proofs {
             if let Some(checked) = checked {
                 let unchecked = layout.offset_unchecked(&index);
                 assert_eq!(unchecked, checked);
-                if let Some((min, max)) = layout.offset_bounds() {
+                if let Some(Extent { min, max }) = layout.extent() {
                     assert!(min <= checked && checked <= max);
                 }
             }
@@ -2500,7 +2452,11 @@ mod proofs {
         else {
             return;
         };
-        let Some((min_off, max_off)) = layout.offset_bounds() else {
+        let Some(Extent {
+            min: min_off,
+            max: max_off,
+        }) = layout.extent()
+        else {
             return;
         };
         let Some(plan) = layout.exact_chunks_plan(&ShapeN::new([c0, c1])) else {
@@ -2541,7 +2497,11 @@ mod proofs {
         else {
             return;
         };
-        let Some((min_off, max_off)) = layout.offset_bounds() else {
+        let Some(Extent {
+            min: min_off,
+            max: max_off,
+        }) = layout.extent()
+        else {
             return;
         };
         let Some(plan) = layout.lanes_plan(axis) else {
@@ -2579,7 +2539,11 @@ mod proofs {
         else {
             return;
         };
-        let Some((min_off, max_off)) = layout.offset_bounds() else {
+        let Some(Extent {
+            min: min_off,
+            max: max_off,
+        }) = layout.extent()
+        else {
             return;
         };
         let Some(plan) = layout.windows_plan(&ShapeN::new([w0, w1])) else {
@@ -2618,7 +2582,11 @@ mod proofs {
         else {
             return;
         };
-        let Some((min_off, max_off)) = layout.offset_bounds() else {
+        let Some(Extent {
+            min: min_off,
+            max: max_off,
+        }) = layout.extent()
+        else {
             return;
         };
         let Some(plan) = layout.axis_chunks_plan(0, chunk) else {
@@ -2653,24 +2621,37 @@ mod proofs {
         else {
             return;
         };
-        let bounds = layout.offset_bounds();
-        let mut expected = layout.offsets();
-        let count = layout.fold_ordered_runs(0_usize, |mut visited, start, len, stride| {
-            let mut off = start;
-            let mut i = 0;
-            while i < len {
-                assert_eq!(expected.next(), Some(off));
-                if let Some((min_off, max_off)) = bounds {
-                    assert!(off >= min_off && off <= max_off);
+        let bounds = layout.extent();
+        let mut expected = layout.offsets(Order::RowMajor);
+        let count = layout.fold_ordered_runs(
+            Order::RowMajor,
+            0_usize,
+            |mut visited,
+             Run {
+                 offset: start,
+                 len,
+                 stride,
+             }| {
+                let mut off = start;
+                let mut i = 0;
+                while i < len {
+                    assert_eq!(expected.next(), Some(off));
+                    if let Some(Extent {
+                        min: min_off,
+                        max: max_off,
+                    }) = bounds
+                    {
+                        assert!(off >= min_off && off <= max_off);
+                    }
+                    visited += 1;
+                    i += 1;
+                    if i < len {
+                        off += stride;
+                    }
                 }
-                visited += 1;
-                i += 1;
-                if i < len {
-                    off += stride;
-                }
-            }
-            visited
-        });
+                visited
+            },
+        );
         assert_eq!(expected.next(), None);
         assert_eq!(count, d0 * d1);
     }
@@ -2689,15 +2670,24 @@ mod proofs {
         else {
             return;
         };
-        let bounds = layout.offset_bounds();
-        let expected_sum: isize = layout.offsets().sum();
+        let bounds = layout.extent();
+        let expected_sum: isize = layout.offsets(Order::RowMajor).sum();
         let (count, sum) = layout.fold_unordered_runs(
             (0_usize, 0_isize),
-            |(mut visited, mut acc), start, len, stride| {
+            |(mut visited, mut acc),
+             Run {
+                 offset: start,
+                 len,
+                 stride,
+             }| {
                 let mut off = start;
                 let mut i = 0;
                 while i < len {
-                    if let Some((min_off, max_off)) = bounds {
+                    if let Some(Extent {
+                        min: min_off,
+                        max: max_off,
+                    }) = bounds
+                    {
                         assert!(off >= min_off && off <= max_off);
                     }
                     visited += 1;
@@ -2739,7 +2729,7 @@ mod proofs {
         let (indexed, expected_off) = layout.index_axis(axis, idx).expect("valid axis index");
         assert_eq!(sub.shape().as_array()[0], indexed.shape().as_array()[0]);
         assert_eq!(sub.strides().as_array()[0], indexed.strides().as_array()[0]);
-        assert_eq!(sub.offset_bounds(), indexed.offset_bounds());
+        assert_eq!(sub.extent(), indexed.extent());
         assert_eq!((idx as isize) * step, expected_off);
     }
 
@@ -2766,7 +2756,10 @@ mod proofs {
         if plan.outer().len() == 0 {
             return;
         }
-        let (min_off, max_off) = layout.offset_bounds().expect("non-empty bounds");
+        let Extent {
+            min: min_off,
+            max: max_off,
+        } = layout.extent().expect("non-empty bounds");
         let o: usize = kani::any();
         let i0: usize = kani::any();
         let i1: usize = kani::any();
@@ -2802,7 +2795,10 @@ mod proofs {
         let Some((stepped, translation)) = layout.step_axis(axis, step) else {
             return;
         };
-        let (min_off, max_off) = layout.offset_bounds().expect("non-empty bounds");
+        let Extent {
+            min: min_off,
+            max: max_off,
+        } = layout.extent().expect("non-empty bounds");
         let [sd0, sd1] = *stepped.shape().as_array();
         if sd0 == 0 || sd1 == 0 {
             return;

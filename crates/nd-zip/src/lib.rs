@@ -1784,7 +1784,7 @@ fn panic_zip_split_at(axis: usize, index: usize, ndim: usize, axis_len: Option<u
 #[cfg(kani)]
 mod kani_proofs {
     use nd_core::{ArrayView, ArrayViewMut};
-    use nd_layout::{Indices, LaneLayout, ShapeN};
+    use nd_layout::{Indices, IterInOrder, LaneLayout, Order, ShapeN};
 
     use crate::Zip;
 
@@ -1814,7 +1814,7 @@ mod kani_proofs {
         let Ok(zip) = Zip::from(v0).try_and(v1) else {
             return;
         };
-        zip.for_each(|d, s| *d = *s);
+        zip.iter_ord(Order::RowMajor).for_each(|d, s| *d = *s);
     }
 
     #[kani::proof]
@@ -1832,12 +1832,12 @@ mod kani_proofs {
             return;
         };
         let mut count = 0_usize;
-        for [r, c] in left {
+        for [r, c] in IterInOrder::iter_in(left, Order::RowMajor) {
             assert!(r < split);
             assert!(c < cols);
             count += 1;
         }
-        for [r, c] in right {
+        for [r, c] in IterInOrder::iter_in(right, Order::RowMajor) {
             assert!(r >= split && r < rows);
             assert!(c < cols);
             count += 1;
@@ -1863,7 +1863,7 @@ mod kani_proofs {
             return;
         };
         let mut visited = 0_usize;
-        zip.for_each(|[idx], d| {
+        zip.iter_ord(Order::RowMajor).for_each(|[idx], d| {
             assert!(idx < len);
             *d = idx as u8;
             visited += 1;
@@ -1897,13 +1897,14 @@ mod kani_proofs {
         let Ok(zip) = Zip::from(dst_tiles).try_and(src_tiles) else {
             return;
         };
-        zip.for_each(|mut d_lane, s_lane| {
-            if let (Some(d0), Some(s0)) = (d_lane.get_mut(&[0]), s_lane.get(&[0])) {
-                *d0 = *s0;
-            }
-            if let (Some(d1), Some(s1)) = (d_lane.get_mut(&[1]), s_lane.get(&[1])) {
-                *d1 = *s1;
-            }
-        });
+        zip.iter_ord(Order::RowMajor)
+            .for_each(|mut d_lane, s_lane| {
+                if let (Some(d0), Some(s0)) = (d_lane.get_mut(&[0]), s_lane.get(&[0])) {
+                    *d0 = *s0;
+                }
+                if let (Some(d1), Some(s1)) = (d_lane.get_mut(&[1]), s_lane.get(&[1])) {
+                    *d1 = *s1;
+                }
+            });
     }
 }

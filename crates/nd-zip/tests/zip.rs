@@ -254,7 +254,7 @@ fn zip_split_at_matches_whole_fold(tc: TestCase) {
 
 #[test]
 fn zip_works_with_non_affine_custom_layout() {
-    use nd_layout::{ConstRank, IndexSpace, Layout, Ranked};
+    use nd_layout::{ConstRank, Extent, IndexSpace, Layout, Ranked, Run};
 
     #[derive(Clone, Copy, Debug)]
     struct GatherLayout {
@@ -299,8 +299,8 @@ fn zip_works_with_non_affine_custom_layout() {
             self.offsets[index[0]]
         }
 
-        fn offset_bounds(&self) -> Option<(isize, isize)> {
-            Some((0, 5))
+        fn extent(&self) -> Option<Extent> {
+            Some(Extent { min: 0, max: 5 })
         }
 
         fn is_unique(&self) -> bool {
@@ -317,12 +317,12 @@ fn zip_works_with_non_affine_custom_layout() {
 
         fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> B
         where
-            F: FnMut(B, isize, usize, isize) -> B,
+            F: FnMut(B, Run) -> B,
         {
             self.offsets
                 .iter()
                 .copied()
-                .fold(init, |acc, offset| f(acc, offset, 1, 1))
+                .fold(init, |acc, offset| f(acc, Run::single(offset)))
         }
     }
 
