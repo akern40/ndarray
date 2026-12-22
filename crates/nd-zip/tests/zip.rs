@@ -254,7 +254,7 @@ fn zip_split_at_matches_whole_fold(tc: TestCase) {
 
 #[test]
 fn zip_works_with_non_affine_custom_layout() {
-    use nd_layout::{ConstRank, Extent, IndexSpace, Layout, Ranked, Run};
+    use nd_layout::{AxisStrides, ConstRank, Extent, IndexSpace, Layout, Ranked, Traverse};
 
     #[derive(Clone, Copy, Debug)]
     struct GatherLayout {
@@ -284,13 +284,6 @@ fn zip_works_with_non_affine_custom_layout() {
     }
 
     unsafe impl Layout for GatherLayout {
-        type Offsets<'a>
-            = core::iter::Copied<core::slice::Iter<'a, isize>>
-        where
-            Self: 'a;
-
-        type IntoOffsets = core::array::IntoIter<isize, 4>;
-
         fn offset(&self, index: &Self::Index) -> Option<isize> {
             self.offsets.get(index[0]).copied()
         }
@@ -306,25 +299,11 @@ fn zip_works_with_non_affine_custom_layout() {
         fn is_unique(&self) -> bool {
             true
         }
-
-        fn offsets(&self, _order: Order) -> Self::Offsets<'_> {
-            self.offsets.iter().copied()
-        }
-
-        fn into_offsets(self, _order: Order) -> Self::IntoOffsets {
-            self.offsets.into_iter()
-        }
-
-        fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> B
-        where
-            F: FnMut(B, Run) -> B,
-        {
-            self.offsets
-                .iter()
-                .copied()
-                .fold(init, |acc, offset| f(acc, Run::single(offset)))
-        }
     }
+
+    impl AxisStrides for GatherLayout {}
+
+    impl Traverse for GatherLayout {}
 
     let src_data = [10_i32, 20, 30, 40, 50, 60];
     let gather = GatherLayout {

@@ -2,8 +2,8 @@ use divan::Bencher;
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
 use nd_layout::{
-    AffineTraversal, IndexAxis, InsertAxis, InvertAxis, Layout, MergeAxes, Order, ReorderAxes,
-    Reshape, ShapeN, SliceAxis, SplitAt, StepAxis,
+    IndexAxis, InsertAxis, InvertAxis, Layout, MergeAxes, Offsets, Order, ReorderAxes, Reshape,
+    ShapeN, SliceAxis, SplitAt, StepAxis, Traverse,
 };
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
 #[cfg(feature = "alloc")]
@@ -189,11 +189,7 @@ fn fixed_4d_offsets_fold(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || layout,
-        |layout| {
-            layout
-                .offsets(Order::RowMajor)
-                .fold(0_isize, isize::wrapping_add)
-        },
+        |layout| Offsets::new(&layout, Order::RowMajor).fold(0_isize, isize::wrapping_add),
     );
 }
 
@@ -207,11 +203,7 @@ fn fixed_4d_offsets_fold_strided(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || layout,
-        |layout| {
-            layout
-                .offsets(Order::RowMajor)
-                .fold(0_isize, isize::wrapping_add)
-        },
+        |layout| Offsets::new(&layout, Order::RowMajor).fold(0_isize, isize::wrapping_add),
     );
 }
 
@@ -278,11 +270,7 @@ fn dyn_4d_offsets_fold(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || &layout,
-        |layout| {
-            layout
-                .offsets(Order::RowMajor)
-                .fold(0_isize, isize::wrapping_add)
-        },
+        |layout| Offsets::new(&layout, Order::RowMajor).fold(0_isize, isize::wrapping_add),
     );
 }
 
@@ -405,7 +393,7 @@ fn fixed_4d_affine_plan_unordered(bencher: Bencher<'_, '_>) {
         unreachable!()
     };
 
-    bench_with(bencher, || &layout, AffineTraversal::unordered_plan);
+    bench_with(bencher, || &layout, Traverse::unordered_plan);
 }
 
 #[divan::bench]

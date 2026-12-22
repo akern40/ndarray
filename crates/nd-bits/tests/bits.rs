@@ -3,7 +3,7 @@ use hegel::generators as gs;
 use nd_bits::BitSlice;
 use nd_core::ArrayView;
 use nd_iter::{IntoNdIter, NdIter};
-use nd_layout::{Extent, Layout, Order, ShapeN};
+use nd_layout::{Extent, Layout, Offsets, Order, ShapeN};
 use nd_storage::Storage;
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
 
@@ -74,8 +74,7 @@ fn bit_slice_traversal_matches_direct_lookup_3d(tc: TestCase) {
     let bits = BitSlice::from_offset(&words, bit_offset, bit_len).unwrap();
     let array = ArrayView::try_new(&bits, layout, zero_position).unwrap();
 
-    let expected: Vec<bool> = layout
-        .offsets(Order::RowMajor)
+    let expected: Vec<bool> = Offsets::new(&layout, Order::RowMajor)
         .map(|off| {
             let pos = bits.displace(zero_position, off).unwrap();
             bits.get(pos).unwrap()

@@ -1,6 +1,6 @@
 use core::ops::ControlFlow;
 
-use nd_layout::{AxisBacking, AxisBuffer, IndexSpace, Order};
+use nd_layout::{AffineAxis, AxisBacking, AxisBuffer, Extent, IndexSpace, Order};
 
 use crate::IndexOwned;
 
@@ -27,6 +27,16 @@ pub struct IndexedPlan<R: AxisBacking> {
 }
 
 impl<R: AxisBacking> IndexedPlan<R> {
+    pub fn extent(&self) -> Option<Extent> {
+        if self.is_empty {
+            return None;
+        }
+        let axes = self.axes.as_ref().iter();
+        let extent = Extent::of_axes(axes.map(|axis| AffineAxis::new(axis.len, axis.stride)))
+            .and_then(|extent| extent.shifted(self.base_offset));
+        Some(extent.unwrap_or(Extent::FULL))
+    }
+
     pub fn unordered<Sh, F>(shape: &Sh, mut axis_stride: F) -> Option<Self>
     where
         Sh: IndexOwned<NDim = R>,

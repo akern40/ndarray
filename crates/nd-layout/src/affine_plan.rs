@@ -1,4 +1,6 @@
-use crate::{AxisBacking, AxisBuffer, LanePlan, Layout, Order, Run};
+use core::iter::FusedIterator;
+
+use crate::{AxisBacking, AxisBuffer, Extent, Order, Run};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AffineAxis {
@@ -34,6 +36,17 @@ impl AffineAxis {
         isize::try_from(steps).ok()?.checked_mul(self.stride)
     }
 
+    fn reach_beyond(self, reach: usize) -> Option<usize> {
+        if self.len <= 1 {
+            return Some(reach);
+        }
+        let step = self.stride.unsigned_abs();
+        (step > reach)
+            .then(|| step.checked_mul(self.len - 1))
+            .flatten()
+            .and_then(|span| span.checked_add(reach))
+    }
+
     fn merged_with(self, outer: Self) -> Option<Self> {
         let contiguous_stride = isize::try_from(self.len).ok()?.checked_mul(self.stride)?;
         (contiguous_stride == outer.stride)
@@ -48,6 +61,7 @@ pub struct AffinePlan<R: AxisBacking> {
     base_offset: isize,
     inner: AffineAxis,
     outer: R::Buffer<AffineAxis>,
+    extent: Option<Extent>,
 }
 
 impl<R: AxisBacking> AffinePlan<R> {
@@ -57,6 +71,7 @@ impl<R: AxisBacking> AffinePlan<R> {
             base_offset: 0,
             inner: AffineAxis::new(0, 0),
             outer: R::Buffer::empty_for(0),
+            extent: None,
         }
     }
 
@@ -71,10 +86,25 @@ impl<R: AxisBacking> AffinePlan<R> {
         for &axis in rest {
             outer.try_push(axis)?;
         }
+        Self::with_extent(base_offset, inner, outer)
+    }
+
+    fn with_extent(
+        base_offset: isize,
+        inner: AffineAxis,
+        outer: R::Buffer<AffineAxis>,
+    ) -> Option<Self> {
+        let extent = if inner.is_empty() {
+            None
+        } else {
+            let axes = outer.as_ref().iter().copied().chain([inner]);
+            Some(Extent::of_axes(axes)?.shifted(base_offset)?)
+        };
         Some(Self {
             base_offset,
             inner,
             outer,
+            extent,
         })
     }
 
@@ -94,7 +124,7 @@ impl<R: AxisBacking> AffinePlan<R> {
 
         axes.as_mut()
             .sort_unstable_by_key(|axis| (axis.stride == 0, axis.stride));
-        Some(Self::coalesced(base_offset, axes))
+        Self::coalesced(base_offset, axes)
     }
 
     pub fn normalize_ordered<I>(order: Order, logical_axes: I) -> Option<Self>
@@ -105,10 +135,10 @@ impl<R: AxisBacking> AffinePlan<R> {
         if order == Order::RowMajor {
             axes.as_mut().reverse();
         }
-        Some(Self::coalesced(0, axes))
+        Self::coalesced(0, axes)
     }
 
-    fn coalesced(base_offset: isize, mut axes: R::Buffer<AffineAxis>) -> Self {
+    fn coalesced(base_offset: isize, mut axes: R::Buffer<AffineAxis>) -> Option<Self> {
         let slice = axes.as_mut();
         let mut inner = None;
         let mut current = slice.first().copied().unwrap_or(AffineAxis::UNIT);
@@ -141,11 +171,7 @@ impl<R: AxisBacking> AffinePlan<R> {
             current
         };
         axes.keep_first(kept);
-        Self {
-            base_offset,
-            inner,
-            outer: axes,
-        }
+        Self::with_extent(base_offset, inner, axes)
     }
 
     pub const fn base_offset(&self) -> isize {
@@ -154,6 +180,38 @@ impl<R: AxisBacking> AffinePlan<R> {
 
     pub const fn is_empty(&self) -> bool {
         self.inner.is_empty()
+    }
+
+    pub const fn extent(&self) -> Option<Extent> {
+        self.extent
+    }
+
+    pub fn is_unique(&self) -> bool {
+        let mut outer = self.outer.clone();
+        let outer = outer.as_mut();
+        outer.sort_unstable_by_key(|axis| axis.stride.unsigned_abs());
+        let mut inner = Some(self.inner);
+        let mut reach = Some(0_usize);
+        for &axis in outer.iter() {
+            if let Some(inner) =
+                inner.take_if(|inner| inner.stride.unsigned_abs() <= axis.stride.unsigned_abs())
+            {
+                reach = reach.and_then(|reach| inner.reach_beyond(reach));
+            }
+            reach = reach.and_then(|reach| axis.reach_beyond(reach));
+        }
+        if let Some(inner) = inner {
+            reach = reach.and_then(|reach| inner.reach_beyond(reach));
+        }
+        reach.is_some()
+    }
+
+    pub fn contiguous_len(&self) -> Option<usize> {
+        let is_contiguous = self.is_empty()
+            || (self.base_offset == 0
+                && self.outer().is_empty()
+                && (self.inner.stride == 1 || self.inner.len == 1));
+        is_contiguous.then_some(self.inner.len)
     }
 
     pub fn ndim(&self) -> usize {
@@ -223,15 +281,6 @@ impl<R: AxisBacking> AffinePlan<R> {
             };
             base = next;
         }
-    }
-}
-
-pub unsafe trait AffineTraversal: Layout {
-    fn unordered_plan(&self) -> Option<AffinePlan<Self::NDim>>;
-    fn ordered_plan(&self, order: Order) -> Option<AffinePlan<Self::NDim>>;
-
-    fn lane_plan(&self, _axis: usize) -> Option<LanePlan<Self::NDim>> {
-        None
     }
 }
 
@@ -322,6 +371,8 @@ impl<R: AxisBacking> AffinePlanOffsets<R> {
     }
 }
 
+impl<R: AxisBacking> FusedIterator for AffinePlanOffsets<R> {}
+
 impl<R: AxisBacking> Iterator for AffinePlanOffsets<R> {
     type Item = isize;
 
@@ -334,6 +385,30 @@ impl<R: AxisBacking> Iterator for AffinePlanOffsets<R> {
         self.run.len -= 1;
         self.run.offset = offset.wrapping_add(self.run.stride);
         Some(offset)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self
+            .plan
+            .outer()
+            .iter()
+            .zip(self.steps.as_ref())
+            .rev()
+            .try_fold(0_usize, |runs, (axis, step)| {
+                runs.checked_mul(axis.len)?.checked_add(*step)
+            })
+            .and_then(|visited| {
+                let runs = self
+                    .plan
+                    .outer()
+                    .iter()
+                    .try_fold(1_usize, |runs, axis| runs.checked_mul(axis.len))?;
+                let later = runs.checked_sub(visited)?.checked_sub(1)?;
+                later
+                    .checked_mul(self.plan.inner.len)?
+                    .checked_add(self.run.len)
+            });
+        (remaining.unwrap_or(0), remaining)
     }
 
     fn fold<B, F>(self, init: B, mut f: F) -> B

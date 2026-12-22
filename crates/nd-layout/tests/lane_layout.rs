@@ -1,6 +1,6 @@
 use hegel::{TestCase, generators as gs};
 use nd_layout::{
-    AffineTraversal, DensePlacement, Extent, IndexSpace, LaneLayout, Layout, Order, Ranked,
+    DensePlacement, Extent, IndexSpace, LaneLayout, Layout, Offsets, Order, Ranked, Traverse,
 };
 
 #[test]
@@ -13,9 +13,14 @@ fn lane_layout_handles_empty_unit_negative_and_overflow() {
     assert!(empty.is_empty());
     assert_eq!(empty.extent(), None);
     assert!(empty.is_unique());
-    assert_eq!(empty.forward_contiguous_len(), Some(0));
     assert_eq!(
-        empty.offsets(Order::RowMajor).collect::<Vec<_>>(),
+        empty
+            .ordered_plan(Order::RowMajor)
+            .and_then(|plan| plan.contiguous_len()),
+        Some(0)
+    );
+    assert_eq!(
+        Offsets::new(&empty, Order::RowMajor).collect::<Vec<_>>(),
         Vec::<isize>::new()
     );
 
@@ -26,20 +31,32 @@ fn lane_layout_handles_empty_unit_negative_and_overflow() {
     assert_eq!(unit.offset(&[1]), None);
     assert_eq!(unit.extent(), Some(Extent { min: 0, max: 0 }));
     assert!(unit.is_unique());
-    assert_eq!(unit.forward_contiguous_len(), Some(1));
+    assert_eq!(
+        unit.ordered_plan(Order::RowMajor)
+            .and_then(|plan| plan.contiguous_len()),
+        Some(1)
+    );
 
     let Some(neg) = LaneLayout::try_new(4, -3) else {
         unreachable!();
     };
     assert_eq!(neg.extent(), Some(Extent { min: -9, max: 0 }));
     assert!(neg.is_unique());
-    assert_eq!(neg.forward_contiguous_len(), None);
     assert_eq!(
-        neg.offsets(Order::RowMajor).collect::<Vec<_>>(),
+        neg.ordered_plan(Order::RowMajor)
+            .and_then(|plan| plan.contiguous_len()),
+        None
+    );
+    assert_eq!(
+        Offsets::new(&neg, Order::RowMajor).collect::<Vec<_>>(),
         vec![0, -3, -6, -9]
     );
     assert_eq!(
-        neg.offsets(Order::RowMajor).rev().collect::<Vec<_>>(),
+        Offsets::new(&neg, Order::RowMajor)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>(),
         vec![-9, -6, -3, 0]
     );
 
@@ -48,7 +65,7 @@ fn lane_layout_handles_empty_unit_negative_and_overflow() {
     };
     assert!(!zero_stride.is_unique());
     assert_eq!(
-        zero_stride.offsets(Order::RowMajor).collect::<Vec<_>>(),
+        Offsets::new(&zero_stride, Order::RowMajor).collect::<Vec<_>>(),
         vec![0, 0, 0]
     );
 
@@ -61,8 +78,8 @@ fn lane_layout_handles_empty_unit_negative_and_overflow() {
     let Some(plan) = neg.lane_plan(0) else {
         unreachable!();
     };
-    assert_eq!(plan.len(), Some(1));
-    assert_eq!(plan.lane(), neg);
+    assert_eq!(plan.outer().len(), Some(1));
+    assert_eq!(*plan.inner(), neg);
     assert_eq!(plan.outer().offsets().collect::<Vec<_>>(), vec![0]);
     assert_eq!(neg.lane_plan(1), None);
 }
@@ -79,7 +96,10 @@ fn lane_layout_offsets_and_plans_match_formula(tc: TestCase) {
     let expected: Vec<isize> = (0..len)
         .map(|i| isize::try_from(i).unwrap_or(0) * stride)
         .collect();
-    assert_eq!(lane.offsets(Order::RowMajor).collect::<Vec<_>>(), expected);
+    assert_eq!(
+        Offsets::new(&lane, Order::RowMajor).collect::<Vec<_>>(),
+        expected
+    );
 
     for (i, &exp) in expected.iter().enumerate() {
         assert!(lane.contains(&[i]));
@@ -125,7 +145,7 @@ fn dense_placement_validation_matches_lane_image(tc: TestCase) {
         unreachable!();
     };
 
-    let mut offsets = lane.offsets(Order::RowMajor).collect::<Vec<_>>();
+    let mut offsets = Offsets::new(&lane, Order::RowMajor).collect::<Vec<_>>();
     offsets.sort_unstable();
     let dense = (0..len)
         .map(|index| isize::try_from(index).unwrap())

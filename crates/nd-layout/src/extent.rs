@@ -9,6 +9,17 @@ pub struct Extent {
 impl Extent {
     pub const ORIGIN: Self = Self { min: 0, max: 0 };
 
+    pub const FULL: Self = Self {
+        min: isize::MIN,
+        max: isize::MAX,
+    };
+
+    #[must_use]
+    pub fn dense(len: usize) -> Option<Self> {
+        let max = isize::try_from(len.checked_sub(1)?).ok()?;
+        Some(Self { min: 0, max })
+    }
+
     pub fn of_axes<I>(axes: I) -> Option<Self>
     where
         I: IntoIterator<Item = AffineAxis>,
@@ -114,6 +125,17 @@ impl Run {
             len: 1,
             stride: 1,
         }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn extent(&self) -> Option<Extent> {
+        let start = Extent {
+            min: self.offset,
+            max: self.offset,
+        };
+        let axis = AffineAxis::new(self.len, self.stride);
+        (self.len > 0).then(|| start.with_axis(axis).unwrap_or(Extent::FULL))
     }
 
     #[inline]
