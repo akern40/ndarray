@@ -1,14 +1,10 @@
-#[cfg(feature = "alloc")]
-use alloc::vec::Vec;
 use core::ops::ControlFlow;
 
-use nd_layout::{IndexSpace, Order};
+use nd_layout::{AxisBacking, AxisBuffer, IndexSpace, Order};
 
 use crate::IndexOwned;
 
-const INLINE_CAP: usize = 12;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct IndexedAxis {
     logical_axis: usize,
     len: usize,
@@ -17,134 +13,27 @@ struct IndexedAxis {
 }
 
 impl IndexedAxis {
-    const ZERO: Self = Self {
-        logical_axis: 0,
-        len: 0,
-        stride: 0,
-        flipped: false,
-    };
-
     #[inline]
     const fn initial_coord(self) -> usize {
         if self.flipped { self.len - 1 } else { 0 }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct AxisStorage {
-    inline: [IndexedAxis; INLINE_CAP],
-    len: usize,
-    #[cfg(feature = "alloc")]
-    heap: Vec<IndexedAxis>,
-}
-
-impl AxisStorage {
-    fn new(capacity: usize) -> Self {
-        #[cfg(feature = "alloc")]
-        let heap = if capacity > INLINE_CAP {
-            Vec::with_capacity(capacity)
-        } else {
-            Vec::new()
-        };
-        let _ = capacity;
-        Self {
-            inline: [IndexedAxis::ZERO; INLINE_CAP],
-            len: 0,
-            #[cfg(feature = "alloc")]
-            heap,
-        }
-    }
-
-    fn push(&mut self, axis: IndexedAxis) -> bool {
-        #[cfg(feature = "alloc")]
-        if !self.heap.is_empty() {
-            self.heap.push(axis);
-            return true;
-        }
-        if let Some(slot) = self.inline.get_mut(self.len) {
-            *slot = axis;
-            self.len += 1;
-            true
-        } else {
-            #[cfg(feature = "alloc")]
-            {
-                self.heap.reserve(INLINE_CAP + 1);
-                if let Some(prefix) = self.inline.get(..self.len) {
-                    self.heap.extend_from_slice(prefix);
-                }
-                self.len = 0;
-                self.heap.push(axis);
-                true
-            }
-            #[cfg(not(feature = "alloc"))]
-            {
-                false
-            }
-        }
-    }
-
-    fn as_slice(&self) -> &[IndexedAxis] {
-        #[cfg(feature = "alloc")]
-        if !self.heap.is_empty() {
-            return self.heap.as_slice();
-        }
-        self.inline.get(..self.len).unwrap_or(&[])
-    }
-
-    fn as_mut_slice(&mut self) -> &mut [IndexedAxis] {
-        #[cfg(feature = "alloc")]
-        if !self.heap.is_empty() {
-            return self.heap.as_mut_slice();
-        }
-        self.inline.get_mut(..self.len).unwrap_or(&mut [])
-    }
-}
-
-enum OuterSteps {
-    Inline {
-        buf: [usize; INLINE_CAP],
-        len: usize,
-    },
-    #[cfg(feature = "alloc")]
-    Heap(Vec<usize>),
-}
-
-impl OuterSteps {
-    fn zeros(len: usize) -> Self {
-        #[cfg(feature = "alloc")]
-        if len > INLINE_CAP {
-            return Self::Heap(alloc::vec![0; len]);
-        }
-        Self::Inline {
-            buf: [0; INLINE_CAP],
-            len,
-        }
-    }
-
-    fn as_mut_slice(&mut self) -> &mut [usize] {
-        match self {
-            Self::Inline { buf, len } => buf.get_mut(..*len).unwrap_or(&mut []),
-            #[cfg(feature = "alloc")]
-            Self::Heap(vec) => vec.as_mut_slice(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IndexedPlan {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IndexedPlan<R: AxisBacking> {
     base_offset: isize,
     is_empty: bool,
-    axes: AxisStorage,
+    axes: R::Buffer<IndexedAxis>,
 }
 
-impl IndexedPlan {
+impl<R: AxisBacking> IndexedPlan<R> {
     pub fn unordered<Sh, F>(shape: &Sh, mut axis_stride: F) -> Option<Self>
     where
-        Sh: IndexOwned,
+        Sh: IndexOwned<NDim = R>,
         F: FnMut(usize) -> Option<isize>,
     {
         let ndim = shape.ndim();
-        let mut axes = AxisStorage::new(ndim);
+        let mut axes = R::Buffer::empty_for(ndim);
         let mut base_offset = 0_isize;
 
         for logical_axis in 0..ndim {
@@ -154,7 +43,7 @@ impl IndexedPlan {
                 return Some(Self {
                     base_offset: 0,
                     is_empty: true,
-                    axes: AxisStorage::new(0),
+                    axes: R::Buffer::empty_for(0),
                 });
             }
             if len == 1 {
@@ -168,17 +57,15 @@ impl IndexedPlan {
             } else {
                 (stride, false)
             };
-            if !axes.push(IndexedAxis {
+            axes.try_push(IndexedAxis {
                 logical_axis,
                 len,
                 stride: eff_stride,
                 flipped,
-            }) {
-                return None;
-            }
+            })?;
         }
 
-        axes.as_mut_slice()
+        axes.as_mut()
             .sort_unstable_by_key(|a| (a.stride == 0, a.stride));
 
         Some(Self {
@@ -190,11 +77,11 @@ impl IndexedPlan {
 
     pub fn ordered<Sh, F>(shape: &Sh, order: Order, mut axis_stride: F) -> Option<Self>
     where
-        Sh: IndexOwned,
+        Sh: IndexOwned<NDim = R>,
         F: FnMut(usize) -> Option<isize>,
     {
         let ndim = shape.ndim();
-        let mut axes = AxisStorage::new(ndim);
+        let mut axes = R::Buffer::empty_for(ndim);
 
         for logical_axis in 0..ndim {
             let len = shape.axis_len(logical_axis)?;
@@ -203,24 +90,22 @@ impl IndexedPlan {
                 return Some(Self {
                     base_offset: 0,
                     is_empty: true,
-                    axes: AxisStorage::new(0),
+                    axes: R::Buffer::empty_for(0),
                 });
             }
             if len == 1 {
                 continue;
             }
-            if !axes.push(IndexedAxis {
+            axes.try_push(IndexedAxis {
                 logical_axis,
                 len,
                 stride,
                 flipped: false,
-            }) {
-                return None;
-            }
+            })?;
         }
 
         if order == Order::RowMajor {
-            axes.as_mut_slice().reverse();
+            axes.as_mut().reverse();
         }
 
         Some(Self {
@@ -241,7 +126,7 @@ impl IndexedPlan {
         }
 
         let mut coords = shape.zero_index();
-        let Some((&inner, outer)) = self.axes.as_slice().split_first() else {
+        let Some((&inner, outer)) = self.axes.as_ref().split_first() else {
             return f(init, Sh::index_ref(&coords), self.base_offset);
         };
 
@@ -262,7 +147,9 @@ impl IndexedPlan {
             return run_inner_loop::<Sh, B, F>(inner, self.base_offset, &mut coords, acc, &mut f);
         }
 
-        let mut outer_steps = OuterSteps::zeros(outer.len());
+        let Some(mut outer_steps) = R::Buffer::try_filled(0_usize, outer.len()) else {
+            return ControlFlow::Continue(acc);
+        };
         let mut outer_offset = self.base_offset;
 
         loop {
@@ -271,12 +158,7 @@ impl IndexedPlan {
                 ControlFlow::Break(done) => return ControlFlow::Break(done),
             }
 
-            if !advance_outer::<Sh>(
-                outer,
-                outer_steps.as_mut_slice(),
-                &mut coords,
-                &mut outer_offset,
-            ) {
+            if !advance_outer::<Sh>(outer, outer_steps.as_mut(), &mut coords, &mut outer_offset) {
                 return ControlFlow::Continue(acc);
             }
         }
@@ -293,7 +175,7 @@ impl IndexedPlan {
         }
 
         let mut coords = shape.zero_index();
-        let Some((&inner, outer)) = self.axes.as_slice().split_first() else {
+        let Some((&inner, outer)) = self.axes.as_ref().split_first() else {
             return f(init, Sh::index_ref(&coords), self.base_offset);
         };
 
@@ -314,18 +196,15 @@ impl IndexedPlan {
             return fold_inner_loop::<Sh, B, F>(inner, self.base_offset, &mut coords, acc, &mut f);
         }
 
-        let mut outer_steps = OuterSteps::zeros(outer.len());
+        let Some(mut outer_steps) = R::Buffer::try_filled(0_usize, outer.len()) else {
+            return acc;
+        };
         let mut outer_offset = self.base_offset;
 
         loop {
             acc = fold_inner_loop::<Sh, B, F>(inner, outer_offset, &mut coords, acc, &mut f);
 
-            if !advance_outer::<Sh>(
-                outer,
-                outer_steps.as_mut_slice(),
-                &mut coords,
-                &mut outer_offset,
-            ) {
+            if !advance_outer::<Sh>(outer, outer_steps.as_mut(), &mut coords, &mut outer_offset) {
                 return acc;
             }
         }

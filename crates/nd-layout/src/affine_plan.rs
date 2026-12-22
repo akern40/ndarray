@@ -1,19 +1,14 @@
-#[cfg(feature = "alloc")]
-use alloc::vec;
-#[cfg(feature = "alloc")]
-use alloc::vec::Vec;
+use crate::{AxisBacking, AxisBuffer, LanePlan, Layout, Order, Run};
 
-use crate::{LanePlan, Layout, Order, Run};
-
-const INLINE_CAP: usize = 12;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AffineAxis {
     len: usize,
     stride: isize,
 }
 
 impl AffineAxis {
+    const UNIT: Self = Self::new(1, 1);
+
     pub const fn new(len: usize, stride: isize) -> Self {
         Self { len, stride }
     }
@@ -38,134 +33,48 @@ impl AffineAxis {
         }
         isize::try_from(steps).ok()?.checked_mul(self.stride)
     }
-}
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum PlanAxes {
-    Inline {
-        buf: [AffineAxis; INLINE_CAP],
-        len: usize,
-    },
-    #[cfg(feature = "alloc")]
-    Heap(Vec<AffineAxis>),
-}
-
-impl PlanAxes {
-    fn new(capacity: usize) -> Self {
-        #[cfg(feature = "alloc")]
-        if capacity > INLINE_CAP {
-            return Self::Heap(Vec::with_capacity(capacity));
-        }
-        let _ = capacity;
-        Self::Inline {
-            buf: [AffineAxis::new(0, 0); INLINE_CAP],
-            len: 0,
-        }
-    }
-
-    fn push(&mut self, axis: AffineAxis) -> bool {
-        match self {
-            Self::Inline { buf, len } => {
-                if let Some(slot) = buf.get_mut(*len) {
-                    *slot = axis;
-                    *len += 1;
-                    true
-                } else {
-                    #[cfg(feature = "alloc")]
-                    {
-                        let mut heap = Vec::with_capacity(INLINE_CAP + 1);
-                        if let Some(prefix) = buf.get(..*len) {
-                            heap.extend_from_slice(prefix);
-                        }
-                        heap.push(axis);
-                        *self = Self::Heap(heap);
-                        true
-                    }
-                    #[cfg(not(feature = "alloc"))]
-                    {
-                        false
-                    }
-                }
-            }
-            #[cfg(feature = "alloc")]
-            Self::Heap(vec) => {
-                vec.push(axis);
-                true
-            }
-        }
-    }
-
-    fn as_slice(&self) -> &[AffineAxis] {
-        match self {
-            Self::Inline { buf, len } => buf.get(..*len).unwrap_or(&[]),
-            #[cfg(feature = "alloc")]
-            Self::Heap(vec) => vec.as_slice(),
-        }
-    }
-
-    fn as_mut_slice(&mut self) -> &mut [AffineAxis] {
-        match self {
-            Self::Inline { buf, len } => buf.get_mut(..*len).unwrap_or(&mut []),
-            #[cfg(feature = "alloc")]
-            Self::Heap(vec) => vec.as_mut_slice(),
-        }
-    }
-
-    fn truncate(&mut self, new_len: usize) {
-        match self {
-            Self::Inline { len, .. } => {
-                if new_len < *len {
-                    *len = new_len;
-                }
-            }
-            #[cfg(feature = "alloc")]
-            Self::Heap(vec) => vec.truncate(new_len),
-        }
-    }
-
-    fn len(&self) -> usize {
-        match self {
-            Self::Inline { len, .. } => *len,
-            #[cfg(feature = "alloc")]
-            Self::Heap(vec) => vec.len(),
-        }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.len() == 0
+    fn merged_with(self, outer: Self) -> Option<Self> {
+        let contiguous_stride = isize::try_from(self.len).ok()?.checked_mul(self.stride)?;
+        (contiguous_stride == outer.stride)
+            .then_some(())
+            .and_then(|()| self.len.checked_mul(outer.len))
+            .map(|len| Self::new(len, self.stride))
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AffinePlan {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AffinePlan<R: AxisBacking> {
     base_offset: isize,
-    axes: PlanAxes,
+    inner: AffineAxis,
+    outer: R::Buffer<AffineAxis>,
 }
 
-impl AffinePlan {
-    pub const fn empty() -> Self {
+impl<R: AxisBacking> AffinePlan<R> {
+    #[must_use]
+    pub fn empty() -> Self {
         Self {
             base_offset: 0,
-            axes: PlanAxes::Inline {
-                buf: [AffineAxis::new(0, 0); INLINE_CAP],
-                len: 0,
-            },
+            inner: AffineAxis::new(0, 0),
+            outer: R::Buffer::empty_for(0),
         }
     }
 
     pub fn try_from_axes(base_offset: isize, axes: &[AffineAxis]) -> Option<Self> {
-        if axes.is_empty() || axes.iter().any(|axis| axis.is_empty()) {
+        let Some((&inner, rest)) = axes.split_first() else {
+            return Some(Self::empty());
+        };
+        if axes.iter().any(|axis| axis.is_empty()) {
             return Some(Self::empty());
         }
-        let mut stored = PlanAxes::new(axes.len());
-        for &axis in axes {
-            if !stored.push(axis) {
-                return None;
-            }
+        let mut outer = R::Buffer::empty_for(rest.len());
+        for &axis in rest {
+            outer.try_push(axis)?;
         }
         Some(Self {
             base_offset,
-            axes: stored,
+            inner,
+            outer,
         })
     }
 
@@ -173,495 +82,228 @@ impl AffinePlan {
     where
         I: IntoIterator<Item = AffineAxis>,
     {
-        let iter = logical_axes.into_iter();
-        let (lower, _) = iter.size_hint();
-        let mut raw = PlanAxes::new(lower);
+        let mut axes = collect_extended_axes::<R, I>(logical_axes)?;
 
-        for axis in iter {
-            if axis.is_empty() {
-                return Some(Self::empty());
-            }
-            if axis.len() == 1 {
-                continue;
-            }
-            if !raw.push(axis) {
-                return None;
+        let mut base_offset = 0_isize;
+        for axis in axes.as_mut() {
+            if axis.stride < 0 {
+                base_offset = base_offset.checked_add(axis.span()?)?;
+                axis.stride = axis.stride.checked_neg()?;
             }
         }
 
-        let mut base_offset = 0isize;
-        let mut axes = PlanAxes::new(raw.len());
-
-        for &axis in raw.as_slice() {
-            let len = axis.len();
-            let stride = axis.stride();
-            if stride < 0 {
-                let steps = isize::try_from(len - 1).ok()?;
-                let shift = steps.checked_mul(stride)?;
-                base_offset = base_offset.checked_add(shift)?;
-                let pos_stride = stride.checked_neg()?;
-                if !axes.push(AffineAxis::new(len, pos_stride)) {
-                    return None;
-                }
-            } else if !axes.push(AffineAxis::new(len, stride)) {
-                return None;
-            }
-        }
-
-        if axes.is_empty() {
-            if !axes.push(AffineAxis::new(1, 1)) {
-                return None;
-            }
-            return Some(Self { base_offset, axes });
-        }
-
-        axes.as_mut_slice()
-            .sort_unstable_by_key(|a| (a.stride == 0, a.stride));
-        coalesce_axes(&mut axes);
-
-        Some(Self { base_offset, axes })
+        axes.as_mut()
+            .sort_unstable_by_key(|axis| (axis.stride == 0, axis.stride));
+        Some(Self::coalesced(base_offset, axes))
     }
 
     pub fn normalize_ordered<I>(order: Order, logical_axes: I) -> Option<Self>
     where
         I: IntoIterator<Item = AffineAxis>,
     {
-        let iter = logical_axes.into_iter();
-        let (lower, _) = iter.size_hint();
-        let mut axes = PlanAxes::new(lower);
+        let mut axes = collect_extended_axes::<R, I>(logical_axes)?;
+        if order == Order::RowMajor {
+            axes.as_mut().reverse();
+        }
+        Some(Self::coalesced(0, axes))
+    }
 
-        for axis in iter {
-            if axis.is_empty() {
-                return Some(Self::empty());
-            }
-            if axis.len() == 1 {
+    fn coalesced(base_offset: isize, mut axes: R::Buffer<AffineAxis>) -> Self {
+        let slice = axes.as_mut();
+        let mut inner = None;
+        let mut current = slice.first().copied().unwrap_or(AffineAxis::UNIT);
+        let mut kept = 0_usize;
+        for read in 1..slice.len() {
+            let Some(&next) = slice.get(read) else {
+                break;
+            };
+            if let Some(merged) = current.merged_with(next) {
+                current = merged;
                 continue;
             }
-            if !axes.push(axis) {
-                return None;
+            if inner.is_none() {
+                inner = Some(current);
+            } else {
+                if let Some(slot) = slice.get_mut(kept) {
+                    *slot = current;
+                }
+                kept += 1;
             }
+            current = next;
         }
-
-        if axes.is_empty() {
-            if !axes.push(AffineAxis::new(1, 1)) {
-                return None;
+        let inner = if let Some(inner) = inner {
+            if let Some(slot) = slice.get_mut(kept) {
+                *slot = current;
             }
-            return Some(Self {
-                base_offset: 0,
-                axes,
-            });
+            kept += 1;
+            inner
+        } else {
+            current
+        };
+        axes.keep_first(kept);
+        Self {
+            base_offset,
+            inner,
+            outer: axes,
         }
-
-        if order == Order::RowMajor {
-            axes.as_mut_slice().reverse();
-        }
-        coalesce_axes(&mut axes);
-
-        Some(Self {
-            base_offset: 0,
-            axes,
-        })
     }
 
     pub const fn base_offset(&self) -> isize {
         self.base_offset
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.axes.is_empty()
+    pub const fn is_empty(&self) -> bool {
+        self.inner.is_empty()
     }
 
     pub fn ndim(&self) -> usize {
-        self.axes.len()
+        self.axes().count()
     }
 
     pub fn inner(&self) -> Option<AffineAxis> {
-        self.axes.as_slice().first().copied()
+        (!self.is_empty()).then_some(self.inner)
     }
 
     pub fn outer(&self) -> &[AffineAxis] {
-        match self.axes.as_slice().split_first() {
-            Some((_, rest)) => rest,
-            None => &[],
-        }
+        self.outer.as_ref()
     }
 
-    pub fn axes(&self) -> &[AffineAxis] {
-        self.axes.as_slice()
+    pub fn axes(&self) -> impl Iterator<Item = AffineAxis> {
+        self.inner().into_iter().chain(self.outer().iter().copied())
     }
 
     pub fn len(&self) -> Option<usize> {
-        if self.is_empty() {
-            return Some(0);
-        }
-        self.axes
-            .as_slice()
+        self.outer()
             .iter()
-            .try_fold(1_usize, |acc, axis| acc.checked_mul(axis.len))
+            .try_fold(self.inner.len, |acc, axis| acc.checked_mul(axis.len))
     }
 
-    pub fn offsets(&self) -> AffinePlanOffsets<'_> {
+    pub fn offsets(&self) -> AffinePlanOffsets<R> {
+        self.clone().into_offsets()
+    }
+
+    pub fn into_offsets(self) -> AffinePlanOffsets<R> {
         AffinePlanOffsets::new(self)
     }
 
-    pub fn into_offsets(self) -> IntoAffinePlanOffsets {
-        IntoAffinePlanOffsets::new(self)
+    const fn first_run(&self) -> Run {
+        Run {
+            offset: self.base_offset,
+            len: self.inner.len,
+            stride: self.inner.stride,
+        }
     }
+
     #[inline]
     pub fn fold_runs<B, F>(&self, init: B, mut f: F) -> B
     where
         F: FnMut(B, Run) -> B,
     {
-        let Some(inner) = self.inner() else {
+        if self.is_empty() {
+            return init;
+        }
+        let (nearest, rest) = self
+            .outer()
+            .split_first()
+            .map_or((AffineAxis::UNIT, &[][..]), |(&first, rest)| (first, rest));
+        let Some(mut steps) = R::Buffer::try_filled(0_usize, rest.len()) else {
             return init;
         };
-        let outer = self.outer();
-        match outer {
-            [] => {
-                return f(
-                    init,
-                    Run {
-                        offset: self.base_offset,
-                        len: inner.len,
-                        stride: inner.stride,
-                    },
-                );
-            }
-            &[o0] => {
-                let mut acc = init;
-                let mut offset = self.base_offset;
-                for _ in 0..o0.len {
-                    acc = f(
-                        acc,
-                        Run {
-                            offset,
-                            len: inner.len,
-                            stride: inner.stride,
-                        },
-                    );
-                    offset = offset.wrapping_add(o0.stride);
-                }
-                return acc;
-            }
-            &[o0, o1] => {
-                let mut acc = init;
-                let mut off1 = self.base_offset;
-                for _ in 0..o1.len {
-                    let mut off0 = off1;
-                    for _ in 0..o0.len {
-                        acc = f(
-                            acc,
-                            Run {
-                                offset: off0,
-                                len: inner.len,
-                                stride: inner.stride,
-                            },
-                        );
-                        off0 = off0.wrapping_add(o0.stride);
-                    }
-                    off1 = off1.wrapping_add(o1.stride);
-                }
-                return acc;
-            }
-            _ => {}
-        }
-        let mut coords = OuterCoords::zeros(outer.len());
-        let mut outer_offset = self.base_offset;
         let mut acc = init;
+        let mut run = self.first_run();
+        let mut base = run.offset;
         loop {
-            acc = f(
-                acc,
-                Run {
-                    offset: outer_offset,
-                    len: inner.len,
-                    stride: inner.stride,
-                },
-            );
-            let mut advanced = false;
-            for (coord, axis) in coords.as_mut_slice().iter_mut().zip(outer.iter()) {
-                let cur = *coord;
-                if cur + 1 < axis.len {
-                    *coord = cur + 1;
-                    outer_offset = outer_offset.wrapping_add(axis.stride);
-                    advanced = true;
-                    break;
-                }
-                *coord = 0;
-                outer_offset =
-                    outer_offset.wrapping_sub(cur.cast_signed().wrapping_mul(axis.stride));
+            run.offset = base;
+            for _ in 0..nearest.len {
+                acc = f(acc, run);
+                run.offset = run.offset.wrapping_add(nearest.stride);
             }
-            if !advanced {
-                break;
-            }
+            let Some(next) = advance(rest, steps.as_mut(), base) else {
+                return acc;
+            };
+            base = next;
         }
-        acc
     }
 }
 
 pub unsafe trait AffineTraversal: Layout {
-    fn unordered_plan(&self) -> Option<AffinePlan>;
-    fn ordered_plan(&self, order: Order) -> Option<AffinePlan>;
+    fn unordered_plan(&self) -> Option<AffinePlan<Self::NDim>>;
+    fn ordered_plan(&self, order: Order) -> Option<AffinePlan<Self::NDim>>;
 
-    fn lane_plan(&self, _axis: usize) -> Option<LanePlan> {
+    fn lane_plan(&self, _axis: usize) -> Option<LanePlan<Self::NDim>> {
         None
     }
 }
 
-fn coalesce_axes(axes: &mut PlanAxes) {
-    let slice = axes.as_mut_slice();
-    if slice.len() <= 1 {
-        return;
-    }
-
-    let mut write = 0usize;
-    for read in 1..slice.len() {
-        let Some(&prev) = slice.get(write) else {
-            break;
-        };
-        let Some(&next) = slice.get(read) else {
-            break;
-        };
-        let expected = isize::try_from(prev.len)
-            .ok()
-            .and_then(|n| n.checked_mul(prev.stride));
-        if expected == Some(next.stride)
-            && let Some(combined_len) = prev.len.checked_mul(next.len)
-        {
-            if let Some(slot) = slice.get_mut(write) {
-                *slot = AffineAxis::new(combined_len, prev.stride);
-            }
-        } else {
-            write += 1;
-            if let Some(slot) = slice.get_mut(write) {
-                *slot = next;
-            }
+fn collect_extended_axes<R, I>(logical_axes: I) -> Option<R::Buffer<AffineAxis>>
+where
+    R: AxisBacking,
+    I: IntoIterator<Item = AffineAxis>,
+{
+    let axes = logical_axes.into_iter();
+    let mut extended = R::Buffer::empty_for(axes.size_hint().0);
+    for axis in axes {
+        if axis.is_empty() {
+            extended.keep_first(0);
+            extended.try_push(AffineAxis::new(0, 0))?;
+            return Some(extended);
+        }
+        if axis.len > 1 {
+            extended.try_push(axis)?;
         }
     }
-    axes.truncate(write + 1);
+    Some(extended)
+}
+
+#[inline]
+fn advance(axes: &[AffineAxis], steps: &mut [usize], mut offset: isize) -> Option<isize> {
+    for (axis, step) in axes.iter().zip(steps) {
+        let taken = *step;
+        if taken + 1 < axis.len {
+            *step = taken + 1;
+            return Some(offset.wrapping_add(axis.stride));
+        }
+        *step = 0;
+        offset = offset.wrapping_sub(taken.cast_signed().wrapping_mul(axis.stride));
+    }
+    None
 }
 
 #[derive(Clone, Debug)]
-enum OuterCoords {
-    Inline {
-        buf: [usize; INLINE_CAP],
-        len: usize,
-    },
-    #[cfg(feature = "alloc")]
-    Heap(Vec<usize>),
-}
-
-impl OuterCoords {
-    fn zeros(len: usize) -> Self {
-        if len <= INLINE_CAP {
-            Self::Inline {
-                buf: [0; INLINE_CAP],
-                len,
-            }
-        } else {
-            #[cfg(feature = "alloc")]
-            {
-                Self::Heap(vec![0; len])
-            }
-            #[cfg(not(feature = "alloc"))]
-            {
-                Self::Inline {
-                    buf: [0; INLINE_CAP],
-                    len: INLINE_CAP,
-                }
-            }
-        }
-    }
-
-    fn as_slice(&self) -> &[usize] {
-        match self {
-            Self::Inline { buf, len } => buf.get(..*len).unwrap_or(&[]),
-            #[cfg(feature = "alloc")]
-            Self::Heap(vec) => vec.as_slice(),
-        }
-    }
-
-    fn as_mut_slice(&mut self) -> &mut [usize] {
-        match self {
-            Self::Inline { buf, len } => buf.get_mut(..*len).unwrap_or(&mut []),
-            #[cfg(feature = "alloc")]
-            Self::Heap(vec) => vec.as_mut_slice(),
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct AffinePlanOffsets<'a> {
-    plan: &'a AffinePlan,
-    outer_coords: OuterCoords,
+pub struct AffinePlanOffsets<R: AxisBacking> {
+    plan: AffinePlan<R>,
+    steps: R::Buffer<usize>,
     outer_offset: isize,
-    inner_idx: usize,
-    done: bool,
+    run: Run,
 }
 
-impl<'a> AffinePlanOffsets<'a> {
-    fn new(plan: &'a AffinePlan) -> Self {
-        let done = plan.is_empty();
+impl<R: AxisBacking> AffinePlanOffsets<R> {
+    fn new(plan: AffinePlan<R>) -> Self {
+        let run = plan.first_run();
+        let (steps, run) = match R::Buffer::try_filled(0_usize, plan.outer().len()) {
+            Some(steps) => (steps, run),
+            None => (R::Buffer::empty_for(0), Run { len: 0, ..run }),
+        };
         Self {
+            outer_offset: run.offset,
             plan,
-            outer_coords: OuterCoords::zeros(plan.outer().len()),
-            outer_offset: plan.base_offset(),
-            inner_idx: 0,
-            done,
+            steps,
+            run,
         }
     }
 
     #[inline]
-    fn advance_outer(&mut self) -> bool {
-        let outer = self.plan.outer();
-        let coords = self.outer_coords.as_mut_slice();
-        for (coord, axis) in coords.iter_mut().zip(outer.iter()) {
-            *coord += 1;
-            if *coord < axis.len {
-                self.recompute_outer_offset();
-                return true;
-            }
-            *coord = 0;
-        }
-        false
-    }
-
-    #[inline]
-    fn recompute_outer_offset(&mut self) {
-        let mut offset = self.plan.base_offset();
-        for (&coord, axis) in self
-            .outer_coords
-            .as_slice()
-            .iter()
-            .zip(self.plan.outer().iter())
-        {
-            if let Ok(c) = isize::try_from(coord)
-                && let Some(delta) = c.checked_mul(axis.stride)
-                && let Some(next) = offset.checked_add(delta)
-            {
-                offset = next;
-            }
-        }
-        self.outer_offset = offset;
-    }
-}
-
-impl Iterator for AffinePlanOffsets<'_> {
-    type Item = isize;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.done {
+    fn next_run(&mut self) -> Option<()> {
+        if self.plan.is_empty() {
             return None;
         }
-        let inner = self.plan.inner()?;
-        let step = isize::try_from(self.inner_idx).ok()?;
-        let offset = self
-            .outer_offset
-            .checked_add(step.checked_mul(inner.stride)?)?;
-
-        self.inner_idx += 1;
-        if self.inner_idx == inner.len {
-            self.inner_idx = 0;
-            if !self.advance_outer() {
-                self.done = true;
-            }
-        }
-
-        Some(offset)
-    }
-
-    fn fold<B, F>(mut self, mut init: B, mut f: F) -> B
-    where
-        F: FnMut(B, Self::Item) -> B,
-    {
-        if self.done {
-            return init;
-        }
-        let Some(inner) = self.plan.inner() else {
-            return init;
+        let outer = self.plan.outer.as_ref();
+        self.outer_offset = advance(outer, self.steps.as_mut(), self.outer_offset)?;
+        self.run = Run {
+            offset: self.outer_offset,
+            ..self.plan.first_run()
         };
-        let stride = inner.stride;
-        while let Ok(start_step) = isize::try_from(self.inner_idx) {
-            let Some(mut offset) = start_step
-                .checked_mul(stride)
-                .and_then(|d| self.outer_offset.checked_add(d))
-            else {
-                break;
-            };
-            let rem = inner.len.saturating_sub(self.inner_idx);
-            for i in 0..rem {
-                init = f(init, offset);
-                if i + 1 < rem {
-                    let Some(next) = offset.checked_add(stride) else {
-                        return init;
-                    };
-                    offset = next;
-                }
-            }
-            self.inner_idx = 0;
-            if !self.advance_outer() {
-                self.done = true;
-                break;
-            }
-        }
-        init
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct IntoAffinePlanOffsets {
-    plan: AffinePlan,
-    outer_coords: OuterCoords,
-    outer_offset: isize,
-    inner_idx: usize,
-    done: bool,
-}
-
-impl IntoAffinePlanOffsets {
-    fn new(plan: AffinePlan) -> Self {
-        let done = plan.is_empty();
-        let outer_len = plan.outer().len();
-        let outer_offset = plan.base_offset();
-        Self {
-            plan,
-            outer_coords: OuterCoords::zeros(outer_len),
-            outer_offset,
-            inner_idx: 0,
-            done,
-        }
-    }
-
-    #[inline]
-    fn advance_outer(&mut self) -> bool {
-        let outer = self.plan.outer();
-        let coords = self.outer_coords.as_mut_slice();
-        for (coord, axis) in coords.iter_mut().zip(outer.iter()) {
-            *coord += 1;
-            if *coord < axis.len {
-                self.recompute_outer_offset();
-                return true;
-            }
-            *coord = 0;
-        }
-        false
-    }
-
-    #[inline]
-    fn recompute_outer_offset(&mut self) {
-        let mut offset = self.plan.base_offset();
-        for (&coord, axis) in self
-            .outer_coords
-            .as_slice()
-            .iter()
-            .zip(self.plan.outer().iter())
-        {
-            if let Ok(c) = isize::try_from(coord)
-                && let Some(delta) = c.checked_mul(axis.stride)
-                && let Some(next) = offset.checked_add(delta)
-            {
-                offset = next;
-            }
-        }
-        self.outer_offset = offset;
+        Some(())
     }
 
     #[inline]
@@ -669,99 +311,40 @@ impl IntoAffinePlanOffsets {
     where
         F: FnMut(B, Run) -> B,
     {
-        if self.done {
-            return init;
-        }
-        let Some(inner) = self.plan.inner() else {
-            return init;
-        };
-        let stride = inner.stride;
-        while let Ok(start_step) = isize::try_from(self.inner_idx) {
-            let Some(start) = start_step
-                .checked_mul(stride)
-                .and_then(|d| self.outer_offset.checked_add(d))
-            else {
-                break;
-            };
-            let rem = inner.len.saturating_sub(self.inner_idx);
-            if rem > 0 {
-                init = f(
-                    init,
-                    Run {
-                        offset: start,
-                        len: rem,
-                        stride,
-                    },
-                );
+        loop {
+            if self.run.len > 0 {
+                init = f(init, self.run);
             }
-            self.inner_idx = 0;
-            if !self.advance_outer() {
-                self.done = true;
-                break;
+            if self.next_run().is_none() {
+                return init;
             }
         }
-        init
     }
 }
 
-impl Iterator for IntoAffinePlanOffsets {
+impl<R: AxisBacking> Iterator for AffinePlanOffsets<R> {
     type Item = isize;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        if self.done {
-            return None;
+        if self.run.len == 0 {
+            self.next_run()?;
         }
-        let inner = self.plan.inner()?;
-        let step = isize::try_from(self.inner_idx).ok()?;
-        let offset = self
-            .outer_offset
-            .checked_add(step.checked_mul(inner.stride)?)?;
-
-        self.inner_idx += 1;
-        if self.inner_idx == inner.len {
-            self.inner_idx = 0;
-            if !self.advance_outer() {
-                self.done = true;
-            }
-        }
-
+        let offset = self.run.offset;
+        self.run.len -= 1;
+        self.run.offset = offset.wrapping_add(self.run.stride);
         Some(offset)
     }
 
-    fn fold<B, F>(mut self, mut init: B, mut f: F) -> B
+    fn fold<B, F>(self, init: B, mut f: F) -> B
     where
         F: FnMut(B, Self::Item) -> B,
     {
-        if self.done {
-            return init;
-        }
-        let Some(inner) = self.plan.inner() else {
-            return init;
-        };
-        let stride = inner.stride;
-        while let Ok(start_step) = isize::try_from(self.inner_idx) {
-            let Some(mut offset) = start_step
-                .checked_mul(stride)
-                .and_then(|d| self.outer_offset.checked_add(d))
-            else {
-                break;
-            };
-            let rem = inner.len.saturating_sub(self.inner_idx);
-            for i in 0..rem {
-                init = f(init, offset);
-                if i + 1 < rem {
-                    let Some(next) = offset.checked_add(stride) else {
-                        return init;
-                    };
-                    offset = next;
-                }
+        self.fold_runs(init, |mut acc, run| {
+            for step in 0..run.len {
+                acc = f(acc, run.offset_at(step));
             }
-            self.inner_idx = 0;
-            if !self.advance_outer() {
-                self.done = true;
-                break;
-            }
-        }
-        init
+            acc
+        })
     }
 }

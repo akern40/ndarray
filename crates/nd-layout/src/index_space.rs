@@ -3,9 +3,9 @@ use alloc::vec::Vec;
 
 #[cfg(feature = "alloc")]
 use crate::ShapeDyn;
-use crate::{Ranked, Shape, ShapeN};
+use crate::{AxisBacking, Ranked, Shape, ShapeN};
 
-pub trait IndexSpace: Ranked {
+pub trait IndexSpace: Ranked<NDim: AxisBacking> {
     type Shape: Shape<NDim = Self::NDim>;
     type Index: ?Sized;
 

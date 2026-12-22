@@ -1,13 +1,15 @@
 use hegel::{TestCase, generators as gs};
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
-use nd_layout::{AffineAxis, AffinePlan, AffineTraversal, Layout, Order, ShapeN};
+use nd_layout::{
+    AffineAxis, AffinePlan, AffineTraversal, AxisBacking, ConstRank, Layout, Order, ShapeN,
+};
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
 #[cfg(feature = "alloc")]
 use nd_strided::{StridedLayoutDyn, StridesDyn};
 
-fn assert_minimally_coalesced(plan: &AffinePlan) {
-    let axes = plan.axes();
+fn assert_minimally_coalesced<R: AxisBacking>(plan: &AffinePlan<R>) {
+    let axes: Vec<_> = plan.axes().collect();
     for pair in axes.windows(2) {
         let [prev, next] = *pair else { unreachable!() };
         if let Ok(len) = isize::try_from(prev.len())
@@ -50,17 +52,21 @@ fn rank_zero_and_all_unit_layouts_yield_single_zero_offset() {
         unreachable!()
     };
 
-    for plan in [
-        rank0.unordered_plan(),
-        rank0.ordered_plan(Order::RowMajor),
-        units.unordered_plan(),
-        units.ordered_plan(Order::RowMajor),
-    ] {
-        let Some(plan) = plan else { unreachable!() };
-        assert_eq!(plan.base_offset(), 0);
-        assert_eq!(plan.axes(), &[AffineAxis::new(1, 1)]);
-        assert_eq!(plan.offsets().collect::<Vec<_>>(), vec![0]);
+    for order in [None, Some(Order::RowMajor)] {
+        assert_single_zero_offset(&rank0, order);
+        assert_single_zero_offset(&units, order);
     }
+}
+
+fn assert_single_zero_offset<L: AffineTraversal>(layout: &L, order: Option<Order>) {
+    let plan = match order {
+        Some(order) => layout.ordered_plan(order),
+        None => layout.unordered_plan(),
+    };
+    let Some(plan) = plan else { unreachable!() };
+    assert_eq!(plan.base_offset(), 0);
+    assert_eq!(plan.axes().collect::<Vec<_>>(), vec![AffineAxis::new(1, 1)]);
+    assert_eq!(plan.offsets().collect::<Vec<_>>(), vec![0]);
 }
 
 #[test]
@@ -82,9 +88,18 @@ fn contiguous_row_and_col_major_coalesce_to_single_unit_axis() {
         unreachable!()
     };
 
-    assert_eq!(row_unordered.axes(), &[AffineAxis::new(60, 1)]);
-    assert_eq!(row_ordered.axes(), &[AffineAxis::new(60, 1)]);
-    assert_eq!(col_unordered.axes(), &[AffineAxis::new(60, 1)]);
+    assert_eq!(
+        row_unordered.axes().collect::<Vec<_>>(),
+        vec![AffineAxis::new(60, 1)]
+    );
+    assert_eq!(
+        row_ordered.axes().collect::<Vec<_>>(),
+        vec![AffineAxis::new(60, 1)]
+    );
+    assert_eq!(
+        col_unordered.axes().collect::<Vec<_>>(),
+        vec![AffineAxis::new(60, 1)]
+    );
 }
 
 #[test]
@@ -101,14 +116,20 @@ fn negative_strides_flip_in_unordered_and_stay_negative_in_ordered() {
     };
 
     assert_eq!(unordered.base_offset(), -5);
-    assert_eq!(unordered.axes(), &[AffineAxis::new(6, 1)]);
+    assert_eq!(
+        unordered.axes().collect::<Vec<_>>(),
+        vec![AffineAxis::new(6, 1)]
+    );
     assert_eq!(
         unordered.offsets().collect::<Vec<_>>(),
         vec![-5, -4, -3, -2, -1, 0]
     );
 
     assert_eq!(ordered.base_offset(), 0);
-    assert_eq!(ordered.axes(), &[AffineAxis::new(6, -1)]);
+    assert_eq!(
+        ordered.axes().collect::<Vec<_>>(),
+        vec![AffineAxis::new(6, -1)]
+    );
     assert_eq!(
         ordered.offsets().collect::<Vec<_>>(),
         vec![0, -1, -2, -3, -4, -5]
@@ -130,19 +151,21 @@ fn zero_strides_stay_outermost_in_unordered_and_coalesce_together() {
     };
 
     assert_eq!(
-        unordered.axes(),
-        &[AffineAxis::new(4, 1), AffineAxis::new(6, 0)]
+        unordered.axes().collect::<Vec<_>>(),
+        vec![AffineAxis::new(4, 1), AffineAxis::new(6, 0)]
     );
     assert_eq!(
-        ordered.axes(),
-        &[AffineAxis::new(4, 1), AffineAxis::new(6, 0)]
+        ordered.axes().collect::<Vec<_>>(),
+        vec![AffineAxis::new(4, 1), AffineAxis::new(6, 0)]
     );
 }
 
 #[test]
 fn try_from_axes_supports_custom_affine_plans() {
-    let Some(plan) = AffinePlan::try_from_axes(10, &[AffineAxis::new(2, 1), AffineAxis::new(3, 4)])
-    else {
+    let Some(plan) = AffinePlan::<ConstRank<2>>::try_from_axes(
+        10,
+        &[AffineAxis::new(2, 1), AffineAxis::new(3, 4)],
+    ) else {
         unreachable!()
     };
     assert_eq!(
@@ -198,7 +221,7 @@ fn check_layout_plans<L: AffineTraversal>(layout: &L) {
     for axis in unordered.axes() {
         assert!(axis.stride() >= 0);
     }
-    if unordered.axes().iter().any(|a| a.stride() > 0)
+    if unordered.axes().any(|a| a.stride() > 0)
         && let Some(inner) = unordered.inner()
     {
         assert!(inner.stride() > 0);

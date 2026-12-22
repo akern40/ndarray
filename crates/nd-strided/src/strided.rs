@@ -227,7 +227,7 @@ where
     Sh: Shape,
     St: Strides<NDim = Sh::NDim>,
 {
-    fn unordered_plan(&self) -> Option<AffinePlan> {
+    fn unordered_plan(&self) -> Option<AffinePlan<Self::NDim>> {
         AffinePlan::normalize_unordered(
             self.shape
                 .iter_lens()
@@ -236,7 +236,7 @@ where
         )
     }
 
-    fn ordered_plan(&self, order: Order) -> Option<AffinePlan> {
+    fn ordered_plan(&self, order: Order) -> Option<AffinePlan<Self::NDim>> {
         AffinePlan::normalize_ordered(
             order,
             self.shape
@@ -246,7 +246,7 @@ where
         )
     }
 
-    fn lane_plan(&self, axis: usize) -> Option<LanePlan> {
+    fn lane_plan(&self, axis: usize) -> Option<LanePlan<Self::NDim>> {
         let len = self.shape.axis_len(axis)?;
         let stride = self.strides.axis_stride(axis)?;
         let lane = LaneLayout::try_new(len, stride)?;
