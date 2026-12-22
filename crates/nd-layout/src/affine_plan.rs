@@ -9,7 +9,7 @@ pub struct AffineAxis {
 }
 
 impl AffineAxis {
-    const UNIT: Self = Self::new(1, 1);
+    pub(crate) const UNIT: Self = Self::new(1, 1);
 
     pub const fn new(len: usize, stride: isize) -> Self {
         Self { len, stride }
@@ -54,7 +54,7 @@ impl AffineAxis {
     }
 
     #[inline]
-    fn merged_with(self, outer: Self) -> Option<Self> {
+    pub(crate) fn merged_with(self, outer: Self) -> Option<Self> {
         let contiguous_stride = isize::try_from(self.len).ok()?.checked_mul(self.stride)?;
         (contiguous_stride == outer.stride)
             .then_some(())

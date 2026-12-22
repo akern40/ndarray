@@ -133,6 +133,40 @@ fn checked_plan<L: Traverse>(layout: &L, order: Option<Order>) -> Option<AffineP
     (stays_inside && plan.len() == layout.shape().size()).then_some(plan)
 }
 
+#[inline]
+fn coalesced_axis<L: AxisStrides>(layout: &L, order: Option<Order>) -> Option<AffineAxis> {
+    let ndim = layout.shape().ndim();
+    let mut whole = AffineAxis::UNIT;
+    for step in 0..ndim {
+        let axis = match order {
+            Some(Order::ColMajor) => step,
+            Some(Order::RowMajor) | None => ndim - 1 - step,
+        };
+        let axis = stride_axis(layout, axis)?;
+        if axis.len() == 1 {
+            continue;
+        }
+        whole = if whole.len() == 1 {
+            axis
+        } else {
+            whole.merged_with(axis)?
+        };
+    }
+    Some(whole)
+}
+
+#[inline]
+fn single_run<L: AxisStrides>(layout: &L, order: Option<Order>) -> Option<Run> {
+    let axis = coalesced_axis(layout, order)?;
+    let reach = Extent::ORIGIN.with_axis(axis)?;
+    let stays_inside = layout.extent()?.contains(&reach);
+    (stays_inside && layout.shape().size() == Some(axis.len())).then_some(Run {
+        offset: 0,
+        len: axis.len(),
+        stride: axis.stride(),
+    })
+}
+
 pub struct Offsets<L: Layout> {
     source: OffsetSource<L>,
 }
@@ -287,20 +321,26 @@ where
 }
 
 #[inline]
-pub fn fold_runs<L, B, F>(layout: &L, order: Option<Order>, init: B, f: F) -> B
+pub fn fold_runs<L, B, F>(layout: &L, order: Option<Order>, init: B, mut f: F) -> B
 where
     L: Traverse,
     F: FnMut(B, Run) -> B,
 {
+    if let Some(run) = single_run(layout, order) {
+        return f(init, run);
+    }
     fold_plan_runs(checked_plan(layout, order), layout, order, init, f)
 }
 
 #[inline]
-pub fn fold_disjoint_runs<L, B, F>(layout: &L, order: Option<Order>, init: B, f: F) -> B
+pub fn fold_disjoint_runs<L, B, F>(layout: &L, order: Option<Order>, init: B, mut f: F) -> B
 where
     L: Traverse,
     F: FnMut(B, Run) -> B,
 {
+    if let Some(run) = single_run(layout, order).filter(|run| run.stride != 0 || run.len == 1) {
+        return f(init, run);
+    }
     let plan = checked_plan(layout, order).filter(AffinePlan::is_unique);
     fold_plan_runs(plan, layout, order, init, f)
 }
