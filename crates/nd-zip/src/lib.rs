@@ -16,16 +16,14 @@ use nd_iter::{IntoNdIter, NdIter, OrderedNdIter, SplitNdIter, TrustedNdIter};
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
 use nd_layout::{
-    IndexOwned, IndexSpace, Indices, IndicesIter, IterInOrder, Layout, Order, Ranked, Shape,
-    ShapeN, SplitAt,
+    AxisBacking, AxisBuffer, IndexOwned, IndexSpace, Indices, IndicesIter, IterInOrder, Layout,
+    Order, Ranked, Shape, ShapeN, SplitAt,
 };
 use nd_storage::{Cursor, CursorMut};
 
-const INLINE_CAP: usize = 12;
-
 pub unsafe trait Producer: Sized {
     type Item;
-    type Shape: Shape;
+    type Shape: Shape<NDim: AxisBacking>;
     type Cursor: Clone;
     type IntoItems: Iterator<Item = Self::Item>;
 
@@ -489,153 +487,91 @@ impl fmt::Display for ZipError {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct ZipAxis<const K: usize> {
     axis: usize,
     len: usize,
     strides: [isize; K],
 }
 
-#[derive(Clone, Debug)]
-enum AxisStorage<const K: usize> {
-    Inline {
-        axes: [ZipAxis<K>; INLINE_CAP],
-        len: usize,
-    },
-    #[cfg(feature = "alloc")]
-    Heap(Vec<ZipAxis<K>>),
+impl<const K: usize> ZipAxis<K> {
+    const UNIT: Self = Self {
+        axis: 0,
+        len: 1,
+        strides: [0; K],
+    };
 }
 
-impl<const K: usize> AxisStorage<K> {
-    fn as_slice(&self) -> &[ZipAxis<K>] {
-        match self {
-            Self::Inline { axes, len } => axes.get(..*len).unwrap_or(&[]),
-            #[cfg(feature = "alloc")]
-            Self::Heap(axes) => axes.as_slice(),
-        }
-    }
-
-    fn as_mut_slice(&mut self) -> &mut [ZipAxis<K>] {
-        match self {
-            Self::Inline { axes, len } => axes.get_mut(..*len).unwrap_or(&mut []),
-            #[cfg(feature = "alloc")]
-            Self::Heap(axes) => axes.as_mut_slice(),
+impl<const K: usize> Default for ZipAxis<K> {
+    fn default() -> Self {
+        Self {
+            axis: 0,
+            len: 0,
+            strides: [0; K],
         }
     }
 }
 
 #[derive(Clone, Debug)]
-struct ZipPlan<const K: usize> {
-    outer: AxisStorage<K>,
+struct ZipPlan<R: AxisBacking, const K: usize> {
+    outer: R::Buffer<ZipAxis<K>>,
     inner: ZipAxis<K>,
-    is_empty: bool,
 }
 
-impl<const K: usize> ZipPlan<K> {
+impl<R: AxisBacking, const K: usize> ZipPlan<R, K> {
     #[inline]
-    fn build<Sh: Shape, F>(
+    fn build<Sh, F>(
         shape: &Sh,
         allow_coalesce: bool,
         order: Option<Order>,
         mut strides_for_axis: F,
     ) -> Option<Self>
     where
+        Sh: Shape<NDim = R>,
         F: FnMut(usize) -> Option<[isize; K]>,
     {
         let rank = shape.ndim();
         let mut is_empty = false;
-        let mut raw_inline = [ZipAxis {
-            axis: 0,
-            len: 0,
-            strides: [0; K],
-        }; INLINE_CAP];
-        let mut raw_inline_len = 0_usize;
-        #[cfg(feature = "alloc")]
-        let mut raw_heap = Vec::new();
-        let use_heap = rank > INLINE_CAP;
-
-        #[cfg(not(feature = "alloc"))]
-        if use_heap {
-            return None;
-        }
-
+        let mut outer = R::Buffer::empty_for(rank);
         for axis in 0..rank {
             let len = shape.axis_len(axis).unwrap_or(0);
-            if len == 0 {
-                is_empty = true;
-            }
+            is_empty |= len == 0;
             if !allow_coalesce && isize::try_from(len).is_err() {
                 return None;
             }
             let strides = strides_for_axis(axis)?;
             if len > 1 {
-                let entry = ZipAxis { axis, len, strides };
-                if use_heap {
-                    #[cfg(feature = "alloc")]
-                    raw_heap.push(entry);
-                } else if let Some(slot) = raw_inline.get_mut(raw_inline_len) {
-                    *slot = entry;
-                    raw_inline_len += 1;
-                }
+                outer.try_push(ZipAxis { axis, len, strides })?;
             }
         }
 
         if is_empty {
+            outer.keep_first(0);
             return Some(Self {
-                outer: AxisStorage::Inline {
-                    axes: [ZipAxis {
-                        axis: 0,
-                        len: 0,
-                        strides: [0; K],
-                    }; INLINE_CAP],
-                    len: 0,
-                },
-                inner: ZipAxis {
-                    axis: 0,
-                    len: 0,
-                    strides: [0; K],
-                },
-                is_empty: true,
+                outer,
+                inner: ZipAxis::default(),
             });
         }
-
-        let mut storage = if use_heap {
-            #[cfg(feature = "alloc")]
-            {
-                AxisStorage::Heap(raw_heap)
-            }
-            #[cfg(not(feature = "alloc"))]
-            {
-                return None;
-            }
-        } else {
-            AxisStorage::Inline {
-                axes: raw_inline,
-                len: raw_inline_len,
-            }
-        };
 
         let (inner, outer_len) = match order {
             Some(order) => {
                 if order == Order::ColMajor {
-                    storage.as_mut_slice().reverse();
+                    outer.as_mut().reverse();
                 }
-                select_and_coalesce_inner_ordered(&mut storage, allow_coalesce)
+                select_and_coalesce_inner_ordered(outer.as_mut(), allow_coalesce)
             }
-            None => select_and_coalesce_inner_unordered(&mut storage, allow_coalesce),
+            None => select_and_coalesce_inner_unordered(outer.as_mut(), allow_coalesce),
         };
+        outer.keep_first(outer_len);
+        Some(Self { outer, inner })
+    }
 
-        match &mut storage {
-            AxisStorage::Inline { len, .. } => *len = outer_len,
-            #[cfg(feature = "alloc")]
-            AxisStorage::Heap(axes) => axes.truncate(outer_len),
-        }
+    const fn is_empty(&self) -> bool {
+        self.inner.len == 0
+    }
 
-        Some(Self {
-            outer: storage,
-            inner,
-            is_empty: false,
-        })
+    fn zero_coords(&self) -> Option<R::Buffer<usize>> {
+        R::Buffer::try_filled(0, self.outer.as_ref().len())
     }
 
     #[inline]
@@ -643,103 +579,33 @@ impl<const K: usize> ZipPlan<K> {
     where
         F: FnMut(B, [isize; K]) -> B,
     {
-        if self.is_empty {
+        if self.is_empty() {
             return init;
         }
-        let outer = self.outer.as_slice();
         let inner = self.inner;
-        match outer {
-            [] => {
-                let mut offsets = [0_isize; K];
-                for _ in 0..inner.len {
-                    init = f(init, offsets);
-                    for (off, &stride) in offsets.iter_mut().zip(inner.strides.iter()) {
-                        *off = off.wrapping_add(stride);
-                    }
-                }
-                return init;
-            }
-            &[o0] => {
-                let mut base = [0_isize; K];
-                for _ in 0..o0.len {
-                    let mut offsets = base;
-                    for _ in 0..inner.len {
-                        init = f(init, offsets);
-                        for (off, &stride) in offsets.iter_mut().zip(inner.strides.iter()) {
-                            *off = off.wrapping_add(stride);
-                        }
-                    }
-                    for (b, &s) in base.iter_mut().zip(o0.strides.iter()) {
-                        *b = b.wrapping_add(s);
-                    }
-                }
-                return init;
-            }
-            &[o0, o1] => {
-                let mut base1 = [0_isize; K];
-                for _ in 0..o1.len {
-                    let mut base0 = base1;
-                    for _ in 0..o0.len {
-                        let mut offsets = base0;
-                        for _ in 0..inner.len {
-                            init = f(init, offsets);
-                            for (off, &stride) in offsets.iter_mut().zip(inner.strides.iter()) {
-                                *off = off.wrapping_add(stride);
-                            }
-                        }
-                        for (b, &s) in base0.iter_mut().zip(o0.strides.iter()) {
-                            *b = b.wrapping_add(s);
-                        }
-                    }
-                    for (b, &s) in base1.iter_mut().zip(o1.strides.iter()) {
-                        *b = b.wrapping_add(s);
-                    }
-                }
-                return init;
-            }
-            _ => {}
-        }
-
-        let outer_len = outer.len();
-        if outer_len <= INLINE_CAP {
-            let mut coords = [0_usize; INLINE_CAP];
-            let mut base = [0_isize; K];
-            loop {
-                let mut offsets = base;
-                for _ in 0..inner.len {
-                    init = f(init, offsets);
-                    for (off, &stride) in offsets.iter_mut().zip(inner.strides.iter()) {
-                        *off = off.wrapping_add(stride);
-                    }
-                }
-                let Some(coord_slice) = coords.get_mut(..outer_len) else {
-                    break;
-                };
-                if !advance_outer(outer, coord_slice, &mut base) {
-                    break;
-                }
-            }
+        let (nearest, rest) = self
+            .outer
+            .as_ref()
+            .split_last()
+            .map_or((ZipAxis::UNIT, &[][..]), |(&last, rest)| (last, rest));
+        let Some(mut coords) = R::Buffer::try_filled(0_usize, rest.len()) else {
             return init;
-        }
-
-        #[cfg(feature = "alloc")]
-        {
-            let mut coords = alloc::vec![0_usize; outer_len];
-            let mut base = [0_isize; K];
-            loop {
-                let mut offsets = base;
+        };
+        let mut base = [0_isize; K];
+        loop {
+            let mut row = base;
+            for _ in 0..nearest.len {
+                let mut offsets = row;
                 for _ in 0..inner.len {
                     init = f(init, offsets);
-                    for (off, &stride) in offsets.iter_mut().zip(inner.strides.iter()) {
-                        *off = off.wrapping_add(stride);
-                    }
+                    step_offsets(&mut offsets, inner.strides);
                 }
-                if !advance_outer(outer, &mut coords, &mut base) {
-                    break;
-                }
+                step_offsets(&mut row, nearest.strides);
+            }
+            if !advance_outer(rest, coords.as_mut(), &mut base) {
+                return init;
             }
         }
-        init
     }
 
     #[inline]
@@ -748,14 +614,18 @@ impl<const K: usize> ZipPlan<K> {
         Sh: IndexOwned,
         F: FnMut(B, &<Sh as IndexSpace>::Index, [isize; K]) -> ControlFlow<B, B>,
     {
-        if self.is_empty {
+        if self.is_empty() {
             return ControlFlow::Continue(init);
         }
         let mut logical = shape.zero_index();
-        let outer = self.outer.as_slice();
+        let outer = self.outer.as_ref();
         let inner = self.inner;
-        if outer.is_empty() {
-            let mut offsets = [0_isize; K];
+        let Some(mut coords) = self.zero_coords() else {
+            return ControlFlow::Continue(init);
+        };
+        let mut base = [0_isize; K];
+        loop {
+            let mut offsets = base;
             for step in 0..inner.len {
                 if let Some(slot) = Sh::index_as_mut_slice(&mut logical).get_mut(inner.axis) {
                     *slot = step;
@@ -764,83 +634,29 @@ impl<const K: usize> ZipPlan<K> {
                     ControlFlow::Continue(next) => init = next,
                     ControlFlow::Break(done) => return ControlFlow::Break(done),
                 }
-                for (off, &stride) in offsets.iter_mut().zip(inner.strides.iter()) {
-                    *off = off.wrapping_add(stride);
-                }
+                step_offsets(&mut offsets, inner.strides);
             }
-            return ControlFlow::Continue(init);
+            if !advance_outer_indexed::<K, Sh>(outer, coords.as_mut(), &mut logical, &mut base) {
+                return ControlFlow::Continue(init);
+            }
         }
+    }
+}
 
-        let outer_len = outer.len();
-        if outer_len <= INLINE_CAP {
-            let mut coords = [0_usize; INLINE_CAP];
-            let mut base = [0_isize; K];
-            loop {
-                let mut offsets = base;
-                for step in 0..inner.len {
-                    if let Some(slot) = Sh::index_as_mut_slice(&mut logical).get_mut(inner.axis) {
-                        *slot = step;
-                    }
-                    match f(init, Sh::index_ref(&logical), offsets) {
-                        ControlFlow::Continue(next) => init = next,
-                        ControlFlow::Break(done) => return ControlFlow::Break(done),
-                    }
-                    for (off, &stride) in offsets.iter_mut().zip(inner.strides.iter()) {
-                        *off = off.wrapping_add(stride);
-                    }
-                }
-                let Some(coord_slice) = coords.get_mut(..outer_len) else {
-                    break;
-                };
-                if !advance_outer_indexed::<K, Sh>(outer, coord_slice, &mut logical, &mut base) {
-                    break;
-                }
-            }
-            return ControlFlow::Continue(init);
-        }
-
-        #[cfg(feature = "alloc")]
-        {
-            let mut coords = alloc::vec![0_usize; outer_len];
-            let mut base = [0_isize; K];
-            loop {
-                let mut offsets = base;
-                for step in 0..inner.len {
-                    if let Some(slot) = Sh::index_as_mut_slice(&mut logical).get_mut(inner.axis) {
-                        *slot = step;
-                    }
-                    match f(init, Sh::index_ref(&logical), offsets) {
-                        ControlFlow::Continue(next) => init = next,
-                        ControlFlow::Break(done) => return ControlFlow::Break(done),
-                    }
-                    for (off, &stride) in offsets.iter_mut().zip(inner.strides.iter()) {
-                        *off = off.wrapping_add(stride);
-                    }
-                }
-                if !advance_outer_indexed::<K, Sh>(outer, &mut coords, &mut logical, &mut base) {
-                    break;
-                }
-            }
-        }
-        ControlFlow::Continue(init)
+#[inline]
+fn step_offsets<const K: usize>(offsets: &mut [isize; K], strides: [isize; K]) {
+    for (offset, stride) in offsets.iter_mut().zip(strides) {
+        *offset = offset.wrapping_add(stride);
     }
 }
 
 #[inline]
 fn select_and_coalesce_inner_unordered<const K: usize>(
-    storage: &mut AxisStorage<K>,
+    slice: &mut [ZipAxis<K>],
     allow_coalesce: bool,
 ) -> (ZipAxis<K>, usize) {
-    let slice = storage.as_mut_slice();
     let Some(last_idx) = slice.len().checked_sub(1) else {
-        return (
-            ZipAxis {
-                axis: 0,
-                len: 1,
-                strides: [0; K],
-            },
-            0,
-        );
+        return (ZipAxis::UNIT, 0);
     };
 
     let mut best_idx = last_idx;
@@ -855,11 +671,7 @@ fn select_and_coalesce_inner_unordered<const K: usize>(
         }
     }
     slice.swap(best_idx, last_idx);
-    let mut inner = slice.get(last_idx).copied().unwrap_or(ZipAxis {
-        axis: 0,
-        len: 1,
-        strides: [0; K],
-    });
+    let mut inner = slice.get(last_idx).copied().unwrap_or(ZipAxis::UNIT);
 
     let mut outer_len = last_idx;
     if !allow_coalesce {
@@ -868,10 +680,7 @@ fn select_and_coalesce_inner_unordered<const K: usize>(
     let mut merged = true;
     while merged && outer_len > 0 {
         merged = false;
-        let outer_slice = storage
-            .as_mut_slice()
-            .get_mut(..outer_len)
-            .unwrap_or(&mut []);
+        let outer_slice = slice.get_mut(..outer_len).unwrap_or(&mut []);
         let mut match_idx = None;
         for (idx, candidate) in outer_slice.iter().enumerate().rev() {
             if can_coalesce(*candidate, inner) {
@@ -915,36 +724,21 @@ fn axis_sort_key<const K: usize>(strides: [isize; K]) -> (u128, usize) {
 }
 
 fn select_and_coalesce_inner_ordered<const K: usize>(
-    storage: &mut AxisStorage<K>,
+    slice: &mut [ZipAxis<K>],
     allow_coalesce: bool,
 ) -> (ZipAxis<K>, usize) {
-    let slice = storage.as_mut_slice();
     let Some(last_idx) = slice.len().checked_sub(1) else {
-        return (
-            ZipAxis {
-                axis: 0,
-                len: 1,
-                strides: [0; K],
-            },
-            0,
-        );
+        return (ZipAxis::UNIT, 0);
     };
 
-    let mut inner = slice.get(last_idx).copied().unwrap_or(ZipAxis {
-        axis: 0,
-        len: 1,
-        strides: [0; K],
-    });
+    let mut inner = slice.get(last_idx).copied().unwrap_or(ZipAxis::UNIT);
 
     let mut outer_len = last_idx;
     if !allow_coalesce {
         return (inner, outer_len);
     }
     while outer_len > 0 {
-        let outer_slice = storage
-            .as_mut_slice()
-            .get_mut(..outer_len)
-            .unwrap_or(&mut []);
+        let outer_slice = slice.get_mut(..outer_len).unwrap_or(&mut []);
         let idx = outer_len - 1;
         let Some(&candidate) = outer_slice.get(idx) else {
             break;
@@ -1104,45 +898,11 @@ macro_rules! zip_fold_fallback {
 macro_rules! zip_fold_lockstep {
     ($plan:expr, $init:expr, $f:expr; $(($P:ident, $p:ident, $c:ident, $i:tt)),+) => {{
         let mut init = $init;
-        if !$plan.is_empty {
-            let outer = $plan.outer.as_slice();
+        if !$plan.is_empty() {
+            let outer = $plan.outer.as_ref();
             let inner = $plan.inner;
             $(let mut $c = $p.into_cursor();)+
-            if outer.is_empty() {
-                for step_idx in 0..inner.len {
-                    init = $f(
-                        init,
-                        $(unsafe {
-                            $P::read_at_step(
-                                &$c,
-                                inner.axis,
-                                step_idx,
-                                inner.strides.get($i).copied().unwrap_or(0),
-                            )
-                        }),+
-                    );
-                }
-            } else {
-                let outer_len = outer.len();
-                let mut inline_coords = [0_usize; INLINE_CAP];
-                #[cfg(feature = "alloc")]
-                let mut heap_coords = if outer_len > INLINE_CAP {
-                    alloc::vec![0_usize; outer_len]
-                } else {
-                    Vec::new()
-                };
-                let coords: &mut [usize] = if outer_len <= INLINE_CAP {
-                    inline_coords.get_mut(..outer_len).unwrap_or(&mut [])
-                } else {
-                    #[cfg(feature = "alloc")]
-                    {
-                        heap_coords.as_mut_slice()
-                    }
-                    #[cfg(not(feature = "alloc"))]
-                    {
-                        &mut []
-                    }
-                };
+            if let Some(mut coords) = $plan.zero_coords() {
                 loop {
                     for step_idx in 0..inner.len {
                         init = $f(
@@ -1158,7 +918,7 @@ macro_rules! zip_fold_lockstep {
                         );
                     }
                     let mut advanced = false;
-                    for (ax, coord) in outer.iter().zip(coords.iter_mut()).rev() {
+                    for (ax, coord) in outer.iter().zip(coords.as_mut().iter_mut()).rev() {
                         let cur = *coord;
                         if cur + 1 < ax.len {
                             *coord = cur + 1;
@@ -1189,52 +949,12 @@ macro_rules! zip_fold_lockstep {
 macro_rules! zip_try_fold_indexed_lockstep {
     ($plan:expr, $shape:expr, $init:expr, $f:expr; $(($P:ident, $p:ident, $c:ident, $i:tt)),+) => {{
         let mut init = $init;
-        if !$plan.is_empty {
+        if !$plan.is_empty() {
             let mut logical = $shape.zero_index();
-            let outer = $plan.outer.as_slice();
+            let outer = $plan.outer.as_ref();
             let inner = $plan.inner;
             $(let mut $c = $p.into_cursor();)+
-            if outer.is_empty() {
-                for step_idx in 0..inner.len {
-                    if let Some(slot) = <P0::Shape as IndexOwned>::index_as_mut_slice(&mut logical).get_mut(inner.axis) {
-                        *slot = step_idx;
-                    }
-                    let item = (
-                        $(unsafe {
-                            $P::read_at_step(
-                                &$c,
-                                inner.axis,
-                                step_idx,
-                                inner.strides.get($i).copied().unwrap_or(0),
-                            )
-                        },)+
-                    );
-                    match $f(init, <P0::Shape as IndexOwned>::index_ref(&logical), item) {
-                        ControlFlow::Continue(next) => init = next,
-                        ControlFlow::Break(done) => return ControlFlow::Break(done),
-                    }
-                }
-            } else {
-                let outer_len = outer.len();
-                let mut inline_coords = [0_usize; INLINE_CAP];
-                #[cfg(feature = "alloc")]
-                let mut heap_coords = if outer_len > INLINE_CAP {
-                    alloc::vec![0_usize; outer_len]
-                } else {
-                    Vec::new()
-                };
-                let coords: &mut [usize] = if outer_len <= INLINE_CAP {
-                    inline_coords.get_mut(..outer_len).unwrap_or(&mut [])
-                } else {
-                    #[cfg(feature = "alloc")]
-                    {
-                        heap_coords.as_mut_slice()
-                    }
-                    #[cfg(not(feature = "alloc"))]
-                    {
-                        &mut []
-                    }
-                };
+            if let Some(mut coords) = $plan.zero_coords() {
                 loop {
                     for step_idx in 0..inner.len {
                         if let Some(slot) = <P0::Shape as IndexOwned>::index_as_mut_slice(&mut logical).get_mut(inner.axis) {
@@ -1257,7 +977,7 @@ macro_rules! zip_try_fold_indexed_lockstep {
                     }
                     let mut advanced = false;
                     let logical_slice = <P0::Shape as IndexOwned>::index_as_mut_slice(&mut logical);
-                    for (ax, coord) in outer.iter().zip(coords.iter_mut()).rev() {
+                    for (ax, coord) in outer.iter().zip(coords.as_mut().iter_mut()).rev() {
                         let cur = *coord;
                         if cur + 1 < ax.len {
                             let next = cur + 1;
@@ -1376,7 +1096,7 @@ macro_rules! impl_zip_arity {
                 let ($($p,)+) = self.producers;
                 let allow_coalesce = const { $($P::CAN_COALESCE)&&+ };
                 let shape = first_ident!($($p),+).shape();
-                match ZipPlan::<$k>::build(shape, allow_coalesce, order, |axis| {
+                match ZipPlan::<_, $k>::build(shape, allow_coalesce, order, |axis| {
                     Some([$(
                         $p.axis_stride(axis)?
                     ),+])
@@ -1466,7 +1186,7 @@ macro_rules! impl_zip_arity {
                 let ($($p,)+) = self.producers;
                 let allow_coalesce = const { $($P::CAN_COALESCE)&&+ };
                 let shape = first_ident!($($p),+).shape().clone();
-                match ZipPlan::<$k>::build(&shape, false, Some(order), |axis| {
+                match ZipPlan::<_, $k>::build(&shape, false, Some(order), |axis| {
                     Some([$($p.axis_stride(axis)?),+])
                 }) {
                     Some(plan) => {
@@ -1587,7 +1307,7 @@ macro_rules! impl_zip_arity {
                 let ($($p,)+) = self.producers;
                 let allow_coalesce = const { $($P::CAN_COALESCE)&&+ };
                 let shape = first_ident!($($p),+).shape().clone();
-                match ZipPlan::<$k>::build(&shape, false, None, |axis| {
+                match ZipPlan::<_, $k>::build(&shape, false, None, |axis| {
                     Some([$($p.axis_stride(axis)?),+])
                 }) {
                     Some(plan) => {
