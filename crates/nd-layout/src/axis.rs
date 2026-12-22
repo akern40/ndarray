@@ -1,4 +1,6 @@
-use crate::{Layout, Ranked, RemoveShapeAxis, ResizeAxis, Shape};
+use crate::{AxisRange, ConstRank, Layout, Ranked, RemoveShapeAxis, ResizeAxis, ShapeN};
+#[cfg(feature = "alloc")]
+use crate::{DynRank, ShapeDyn};
 
 pub trait ReorderAxes: Layout {
     type Reordered: Layout<NDim = Self::NDim>;
@@ -49,10 +51,10 @@ impl<L> SplitLayouts<L> {
     }
 }
 
-pub trait SliceAxis<S>: Layout {
+pub trait SliceAxis: Layout {
     type Sliced: Layout<NDim = Self::NDim>;
 
-    fn slice_axis(self, axis: usize, slice: S) -> Option<(Self::Sliced, isize)>;
+    fn slice_axis(self, axis: usize, range: AxisRange) -> Option<(Self::Sliced, isize)>;
 }
 
 pub trait SplitAt: Layout {
@@ -97,10 +99,17 @@ pub trait MergeAxes: Layout {
     fn merge_axes(self, take: usize, into: usize) -> Option<Self::Merged>;
 }
 
-pub trait Reshape<S: Shape>: Layout {
-    type Reshaped: Layout<NDim = S::NDim>;
+pub trait Reshape: Layout {
+    type Reshaped<const M: usize>: Layout<NDim = ConstRank<M>>;
 
-    fn reshape(self, target: S) -> Option<Self::Reshaped>;
+    fn reshape<const M: usize>(self, target: ShapeN<M>) -> Option<Self::Reshaped<M>>;
+}
+
+#[cfg(feature = "alloc")]
+pub trait ReshapeDyn: Layout {
+    type Reshaped: Layout<NDim = DynRank>;
+
+    fn reshape_dyn(self, target: ShapeDyn) -> Option<Self::Reshaped>;
 }
 
 pub trait SelectAxis: Ranked {
@@ -132,12 +141,11 @@ impl<T> AxisSelection<T> {
     pub fn into_inner(self) -> T {
         self.target
     }
+}
 
-    pub fn slice<S>(self, slice: S) -> Option<(T::Sliced, isize)>
-    where
-        T: SliceAxis<S>,
-    {
-        self.target.slice_axis(self.axis, slice)
+impl<T: SliceAxis> AxisSelection<T> {
+    pub fn slice<R: Into<AxisRange>>(self, range: R) -> Option<(T::Sliced, isize)> {
+        self.target.slice_axis(self.axis, range.into())
     }
 }
 

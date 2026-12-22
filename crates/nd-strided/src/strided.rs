@@ -1,18 +1,18 @@
-use core::ops::{Range, RangeFrom, RangeFull, RangeInclusive, RangeTo, RangeToInclusive};
+use core::ops::Range;
 
 #[cfg(feature = "alloc")]
 use alloc::vec;
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 
-#[cfg(feature = "alloc")]
-use nd_layout::ShapeDyn;
 use nd_layout::{
-    AffineAxis, AxisChunkPlan, AxisChunks, AxisStrides, AxisWindows, ExactChunks, Extent,
-    IndexAxis, IndexOwned, IndexSpace, InsertAxis, InvertAxis, LaneLayout, Lanes, Layout,
+    AffineAxis, AxisChunkPlan, AxisChunks, AxisRange, AxisStrides, AxisWindows, ExactChunks,
+    Extent, IndexAxis, IndexOwned, IndexSpace, InsertAxis, InvertAxis, LaneLayout, Lanes, Layout,
     MergeAxes, Order, Ranked, ReorderAxes, ReorderShape, Reshape, ResizeAxis, Shape, ShapeN,
     SliceAxis, SplitAt, SplitAxis, SplitLayouts, StepAxis, TilePlan, Traverse, Windows,
 };
+#[cfg(feature = "alloc")]
+use nd_layout::{ReshapeDyn, ShapeDyn};
 
 #[cfg(feature = "alloc")]
 use crate::StridesDyn;
@@ -633,21 +633,6 @@ where
     }
 }
 
-fn normalize_signed_bound(bound: isize, axis_len: usize) -> Option<usize> {
-    if bound >= 0 {
-        let pos = bound.cast_unsigned();
-        (pos <= axis_len).then_some(pos)
-    } else {
-        axis_len.checked_sub(bound.unsigned_abs())
-    }
-}
-
-fn normalize_signed_inclusive_end(bound: isize, axis_len: usize) -> Option<usize> {
-    let pos = normalize_signed_bound(bound, axis_len)?;
-    let end = pos.checked_add(1)?;
-    (end <= axis_len).then_some(end)
-}
-
 fn compute_invert(
     extent: Option<Extent>,
     len: usize,
@@ -751,8 +736,9 @@ fn compute_split_at(
 }
 
 impl<const N: usize> StridedLayoutN<N> {
-    fn slice_axis_bounds(self, axis: usize, start: usize, end: usize) -> Option<(Self, isize)> {
+    fn slice_axis_bounds(self, axis: usize, range: AxisRange) -> Option<(Self, isize)> {
         let axis_len = self.shape.axis_len(axis)?;
+        let Range { start, end } = range.resolve(axis_len)?;
         let stride = self.strides.axis_stride(axis)?;
         let (new_len, extent, translation) =
             compute_slice_range(self.extent, axis_len, stride, start, end)?;
@@ -770,8 +756,9 @@ impl<const N: usize> StridedLayoutN<N> {
 
 #[cfg(feature = "alloc")]
 impl StridedLayoutDyn {
-    fn slice_axis_bounds(mut self, axis: usize, start: usize, end: usize) -> Option<(Self, isize)> {
+    fn slice_axis_bounds(mut self, axis: usize, range: AxisRange) -> Option<(Self, isize)> {
         let axis_len = self.shape.axis_len(axis)?;
+        let Range { start, end } = range.resolve(axis_len)?;
         let stride = self.strides.axis_stride(axis)?;
         let (new_len, extent, translation) =
             compute_slice_range(self.extent, axis_len, stride, start, end)?;
@@ -978,160 +965,22 @@ impl SplitAt for StridedLayoutDyn {
     }
 }
 
-macro_rules! impl_strided_slice_axis {
-    ([$($generics:tt)*], $layout:ty) => {
-        impl<$($generics)*> SliceAxis<RangeFull> for $layout {
-            type Sliced = Self;
+impl<const N: usize> SliceAxis for StridedLayoutN<N> {
+    type Sliced = Self;
 
-            fn slice_axis(self, axis: usize, _slice: RangeFull) -> Option<(Self::Sliced, isize)> {
-                if axis >= self.ndim() {
-                    return None;
-                }
-                Some((self, 0))
-            }
-        }
-
-        impl<$($generics)*> SliceAxis<Range<usize>> for $layout {
-            type Sliced = Self;
-
-            fn slice_axis(self, axis: usize, slice: Range<usize>) -> Option<(Self::Sliced, isize)> {
-                self.slice_axis_bounds(axis, slice.start, slice.end)
-            }
-        }
-
-        impl<$($generics)*> SliceAxis<RangeFrom<usize>> for $layout {
-            type Sliced = Self;
-
-            fn slice_axis(
-                self,
-                axis: usize,
-                slice: RangeFrom<usize>,
-            ) -> Option<(Self::Sliced, isize)> {
-                let axis_len = self.shape.axis_len(axis)?;
-                self.slice_axis_bounds(axis, slice.start, axis_len)
-            }
-        }
-
-        impl<$($generics)*> SliceAxis<RangeTo<usize>> for $layout {
-            type Sliced = Self;
-
-            fn slice_axis(
-                self,
-                axis: usize,
-                slice: RangeTo<usize>,
-            ) -> Option<(Self::Sliced, isize)> {
-                self.slice_axis_bounds(axis, 0, slice.end)
-            }
-        }
-
-        impl<$($generics)*> SliceAxis<RangeInclusive<usize>> for $layout {
-            type Sliced = Self;
-
-            fn slice_axis(
-                self,
-                axis: usize,
-                slice: RangeInclusive<usize>,
-            ) -> Option<(Self::Sliced, isize)> {
-                let start = *slice.start();
-                let end_incl = *slice.end();
-                if start > end_incl {
-                    return None;
-                }
-                let end = end_incl.checked_add(1)?;
-                self.slice_axis_bounds(axis, start, end)
-            }
-        }
-
-        impl<$($generics)*> SliceAxis<RangeToInclusive<usize>> for $layout {
-            type Sliced = Self;
-
-            fn slice_axis(
-                self,
-                axis: usize,
-                slice: RangeToInclusive<usize>,
-            ) -> Option<(Self::Sliced, isize)> {
-                let end = slice.end.checked_add(1)?;
-                self.slice_axis_bounds(axis, 0, end)
-            }
-        }
-
-        impl<$($generics)*> SliceAxis<Range<isize>> for $layout {
-            type Sliced = Self;
-
-            fn slice_axis(self, axis: usize, slice: Range<isize>) -> Option<(Self::Sliced, isize)> {
-                let axis_len = self.shape.axis_len(axis)?;
-                let start = normalize_signed_bound(slice.start, axis_len)?;
-                let end = normalize_signed_bound(slice.end, axis_len)?;
-                self.slice_axis_bounds(axis, start, end)
-            }
-        }
-
-        impl<$($generics)*> SliceAxis<RangeFrom<isize>> for $layout {
-            type Sliced = Self;
-
-            fn slice_axis(
-                self,
-                axis: usize,
-                slice: RangeFrom<isize>,
-            ) -> Option<(Self::Sliced, isize)> {
-                let axis_len = self.shape.axis_len(axis)?;
-                let start = normalize_signed_bound(slice.start, axis_len)?;
-                self.slice_axis_bounds(axis, start, axis_len)
-            }
-        }
-
-        impl<$($generics)*> SliceAxis<RangeTo<isize>> for $layout {
-            type Sliced = Self;
-
-            fn slice_axis(
-                self,
-                axis: usize,
-                slice: RangeTo<isize>,
-            ) -> Option<(Self::Sliced, isize)> {
-                let axis_len = self.shape.axis_len(axis)?;
-                let end = normalize_signed_bound(slice.end, axis_len)?;
-                self.slice_axis_bounds(axis, 0, end)
-            }
-        }
-
-        impl<$($generics)*> SliceAxis<RangeInclusive<isize>> for $layout {
-            type Sliced = Self;
-
-            fn slice_axis(
-                self,
-                axis: usize,
-                slice: RangeInclusive<isize>,
-            ) -> Option<(Self::Sliced, isize)> {
-                let axis_len = self.shape.axis_len(axis)?;
-                let start = normalize_signed_bound(*slice.start(), axis_len)?;
-                let end = normalize_signed_inclusive_end(*slice.end(), axis_len)?;
-                if start >= end {
-                    return None;
-                }
-                self.slice_axis_bounds(axis, start, end)
-            }
-        }
-
-        impl<$($generics)*> SliceAxis<RangeToInclusive<isize>> for $layout {
-            type Sliced = Self;
-
-            fn slice_axis(
-                self,
-                axis: usize,
-                slice: RangeToInclusive<isize>,
-            ) -> Option<(Self::Sliced, isize)> {
-                let axis_len = self.shape.axis_len(axis)?;
-                let end = normalize_signed_inclusive_end(slice.end, axis_len)?;
-                self.slice_axis_bounds(axis, 0, end)
-            }
-        }
-    };
+    fn slice_axis(self, axis: usize, range: AxisRange) -> Option<(Self::Sliced, isize)> {
+        self.slice_axis_bounds(axis, range)
+    }
 }
 
-impl_strided_slice_axis!([const N: usize], StridedLayoutN<N>);
-
 #[cfg(feature = "alloc")]
-impl_strided_slice_axis!([], StridedLayoutDyn);
+impl SliceAxis for StridedLayoutDyn {
+    type Sliced = Self;
+
+    fn slice_axis(self, axis: usize, range: AxisRange) -> Option<(Self::Sliced, isize)> {
+        self.slice_axis_bounds(axis, range)
+    }
+}
 
 impl<const N: usize> SplitAxis for StridedLayoutN<N> {
     type Origins = Self;
@@ -1570,10 +1419,10 @@ impl MergeAxes for StridedLayoutDyn {
     }
 }
 
-impl<const N: usize, const M: usize> Reshape<ShapeN<M>> for StridedLayoutN<N> {
-    type Reshaped = StridedLayoutN<M>;
+impl<const N: usize> Reshape for StridedLayoutN<N> {
+    type Reshaped<const M: usize> = StridedLayoutN<M>;
 
-    fn reshape(self, target: ShapeN<M>) -> Option<Self::Reshaped> {
+    fn reshape<const M: usize>(self, target: ShapeN<M>) -> Option<Self::Reshaped<M>> {
         let src_size = self.shape.size()?;
         let dst_size = target.size()?;
         if src_size != dst_size {
@@ -1602,10 +1451,10 @@ impl<const N: usize, const M: usize> Reshape<ShapeN<M>> for StridedLayoutN<N> {
 }
 
 #[cfg(feature = "alloc")]
-impl<const N: usize> Reshape<ShapeDyn> for StridedLayoutN<N> {
+impl<const N: usize> ReshapeDyn for StridedLayoutN<N> {
     type Reshaped = StridedLayoutDyn;
 
-    fn reshape(self, target: ShapeDyn) -> Option<Self::Reshaped> {
+    fn reshape_dyn(self, target: ShapeDyn) -> Option<Self::Reshaped> {
         let src_size = self.shape.size()?;
         let dst_size = target.size()?;
         if src_size != dst_size {
@@ -1634,10 +1483,10 @@ impl<const N: usize> Reshape<ShapeDyn> for StridedLayoutN<N> {
 }
 
 #[cfg(feature = "alloc")]
-impl<const M: usize> Reshape<ShapeN<M>> for StridedLayoutDyn {
-    type Reshaped = StridedLayoutN<M>;
+impl Reshape for StridedLayoutDyn {
+    type Reshaped<const M: usize> = StridedLayoutN<M>;
 
-    fn reshape(self, target: ShapeN<M>) -> Option<Self::Reshaped> {
+    fn reshape<const M: usize>(self, target: ShapeN<M>) -> Option<Self::Reshaped<M>> {
         let src_size = self.shape.size()?;
         let dst_size = target.size()?;
         if src_size != dst_size {
@@ -1666,10 +1515,10 @@ impl<const M: usize> Reshape<ShapeN<M>> for StridedLayoutDyn {
 }
 
 #[cfg(feature = "alloc")]
-impl Reshape<ShapeDyn> for StridedLayoutDyn {
+impl ReshapeDyn for StridedLayoutDyn {
     type Reshaped = Self;
 
-    fn reshape(self, target: ShapeDyn) -> Option<Self::Reshaped> {
+    fn reshape_dyn(self, target: ShapeDyn) -> Option<Self::Reshaped> {
         let src_size = self.shape.size()?;
         let dst_size = target.size()?;
         if src_size != dst_size {
