@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.0.0](https://github.com/akern40/ndarray/releases/tag/nd-owned-v0.0.0) - 2026-12-22
+
+### Added
+
+- *(nd-core)* [**breaking**] add ArrayRef, ArrayView, ArrayViewMut, and Array
+- *(nd-owned)* add StableStorage and OwnedBuf<T>
+
+### Fixed
+
+- *(nd-core)* fix ArrayViewMut provenance/variance and add Send/Sync
+
+### Other
+
+- apply std must_use policy
+- *(nd-core)* skip O(N) dense validation and add ndarray baselines
