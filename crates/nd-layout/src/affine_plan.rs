@@ -37,12 +37,12 @@ impl AffineAxis {
     }
 
     #[inline]
-    const fn nesting_key(self) -> usize {
+    pub(crate) const fn nesting_key(self) -> usize {
         self.stride.cast_unsigned().wrapping_sub(1)
     }
 
     #[inline]
-    fn reach_beyond(self, reach: usize) -> Option<usize> {
+    pub(crate) fn reach_beyond(self, reach: usize) -> Option<usize> {
         if self.len <= 1 {
             return Some(reach);
         }
@@ -301,7 +301,7 @@ impl<R: AxisBacking> AffinePlan<R> {
     }
 
     #[inline]
-    pub fn fold_runs<B, F>(&self, init: B, mut f: F) -> B
+    pub fn fold_runs<B, F>(&self, init: B, f: F) -> B
     where
         F: FnMut(B, Run) -> B,
     {
@@ -312,23 +312,49 @@ impl<R: AxisBacking> AffinePlan<R> {
             .outer()
             .split_first()
             .map_or((AffineAxis::UNIT, &[][..]), |(&first, rest)| (first, rest));
-        let Some(mut steps) = R::Buffer::try_filled(0_usize, rest.len()) else {
-            return init;
+        walk_runs::<R, _, _>(self.first_run(), nearest, rest, init, f)
+    }
+}
+
+#[inline]
+fn walk_nearest<B, F>(mut run: Run, nearest: AffineAxis, init: B, f: &mut F) -> B
+where
+    F: FnMut(B, Run) -> B,
+{
+    let mut acc = init;
+    for _ in 0..nearest.len {
+        acc = f(acc, run);
+        run.offset = run.offset.wrapping_add(nearest.stride);
+    }
+    acc
+}
+
+#[inline]
+pub(crate) fn walk_runs<R, B, F>(
+    first: Run,
+    nearest: AffineAxis,
+    rest: &[AffineAxis],
+    init: B,
+    mut f: F,
+) -> B
+where
+    R: AxisBacking,
+    F: FnMut(B, Run) -> B,
+{
+    if rest.is_empty() {
+        return walk_nearest(first, nearest, init, &mut f);
+    }
+    let Some(mut steps) = R::Buffer::try_filled(0_usize, rest.len()) else {
+        return init;
+    };
+    let mut acc = init;
+    let mut run = first;
+    loop {
+        acc = walk_nearest(run, nearest, acc, &mut f);
+        let Some(next) = advance(rest, steps.as_mut(), run.offset) else {
+            return acc;
         };
-        let mut acc = init;
-        let mut run = self.first_run();
-        let mut base = run.offset;
-        loop {
-            run.offset = base;
-            for _ in 0..nearest.len {
-                acc = f(acc, run);
-                run.offset = run.offset.wrapping_add(nearest.stride);
-            }
-            let Some(next) = advance(rest, steps.as_mut(), base) else {
-                return acc;
-            };
-            base = next;
-        }
+        run.offset = next;
     }
 }
 

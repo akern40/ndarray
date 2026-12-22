@@ -1729,6 +1729,14 @@ impl<L: AxisStrides> AxisStrides for PlannedLayout<'_, L> {
 
 impl<L: Traverse> Traverse for PlannedLayout<'_, L> {
     #[inline]
+    fn cached_plan(&self, order: Option<Order>) -> Option<&AffinePlan<Self::NDim>> {
+        match order {
+            Some(order) => self.layout.cached_plan(Some(order)),
+            None => self.unord_plan,
+        }
+    }
+
+    #[inline]
     fn unordered_plan(&self) -> Option<AffinePlan<Self::NDim>> {
         self.unord_plan
             .cloned()

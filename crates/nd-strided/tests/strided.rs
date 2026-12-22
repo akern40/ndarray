@@ -5,8 +5,8 @@ use hegel::{TestCase, generators as gs};
 use nd_layout::ShapeDyn;
 use nd_layout::{
     AxisSelection, Extent, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout, MergeAxes,
-    Offsets, Order, ReorderAxes, Reshape, SelectAxis, Shape, ShapeN, SliceAxis, SplitAt, StepAxis,
-    Traverse,
+    Offsets, Order, ReorderAxes, Reshape, Run, SelectAxis, Shape, ShapeN, SliceAxis, SplitAt,
+    StepAxis, Traverse, fold_disjoint_runs, fold_runs,
 };
 #[cfg(feature = "alloc")]
 use nd_strided::StridesDyn;
@@ -233,6 +233,38 @@ fn offsets_match_checked_index_offsets(tc: TestCase) {
             });
         assert_eq!(folded, expected);
     }
+}
+
+#[hegel::test]
+fn run_folds_visit_every_offset_once(tc: TestCase) {
+    let shape = ShapeN::<3>::new(tc.draw(gs::arrays(gs::integers::<usize>().max_value(3))));
+    let strides: [isize; 3] = tc.draw(gs::arrays(
+        gs::integers::<isize>().min_value(-9).max_value(9),
+    ));
+    let Some(layout) = StridedLayout::try_new(shape, StridesN::new(strides)) else {
+        unreachable!()
+    };
+    let visit = |mut offsets: Vec<isize>, run: Run| {
+        offsets.extend((0..run.len).map(|step| run.offset_at(step)));
+        offsets
+    };
+
+    for order in [Order::RowMajor, Order::ColMajor] {
+        let expected: Vec<isize> = Offsets::new(&layout, order).collect();
+        let folded = fold_runs(&layout, Some(order), Vec::new(), visit);
+        let disjoint = fold_disjoint_runs(&layout, Some(order), Vec::new(), visit);
+        assert_eq!(folded, expected);
+        assert_eq!(disjoint, expected);
+    }
+
+    let mut expected: Vec<isize> = Offsets::new(&layout, Order::RowMajor).collect();
+    expected.sort_unstable();
+    let mut folded = fold_runs(&layout, None, Vec::new(), visit);
+    let mut disjoint = fold_disjoint_runs(&layout, None, Vec::new(), visit);
+    folded.sort_unstable();
+    disjoint.sort_unstable();
+    assert_eq!(folded, expected);
+    assert_eq!(disjoint, expected);
 }
 
 #[hegel::test]

@@ -10,6 +10,7 @@ pub struct LaneLayout {
 }
 
 impl LaneLayout {
+    #[inline]
     pub fn try_new(len: usize, stride: isize) -> Option<Self> {
         if len > 1 {
             let steps = isize::try_from(len - 1).ok()?;
@@ -21,14 +22,17 @@ impl LaneLayout {
         })
     }
 
+    #[inline]
     pub const fn len(self) -> usize {
         self.shape.as_array()[0]
     }
 
+    #[inline]
     pub const fn is_empty(self) -> bool {
         self.len() == 0
     }
 
+    #[inline]
     pub const fn stride(self) -> isize {
         self.stride
     }
@@ -37,6 +41,7 @@ impl LaneLayout {
 impl Ranked for LaneLayout {
     type NDim = ConstRank<1>;
 
+    #[inline]
     fn ndim(&self) -> usize {
         1
     }
@@ -46,16 +51,19 @@ impl IndexSpace for LaneLayout {
     type Shape = ShapeN<1>;
     type Index = [usize; 1];
 
+    #[inline]
     fn shape(&self) -> &Self::Shape {
         &self.shape
     }
 
+    #[inline]
     fn contains(&self, index: &Self::Index) -> bool {
         index[0] < self.len()
     }
 }
 
 unsafe impl Layout for LaneLayout {
+    #[inline]
     fn offset(&self, index: &Self::Index) -> Option<isize> {
         if index[0] >= self.len() {
             return None;
@@ -63,10 +71,12 @@ unsafe impl Layout for LaneLayout {
         isize::try_from(index[0]).ok()?.checked_mul(self.stride)
     }
 
+    #[inline]
     fn offset_unchecked(&self, index: &Self::Index) -> isize {
         self.offset(index).unwrap_or(0)
     }
 
+    #[inline]
     fn extent(&self) -> Option<Extent> {
         let len = self.len();
         if len == 0 {
@@ -75,12 +85,14 @@ unsafe impl Layout for LaneLayout {
         Extent::ORIGIN.with_axis(AffineAxis::new(len, self.stride))
     }
 
+    #[inline]
     fn is_unique(&self) -> bool {
         self.len() <= 1 || self.stride != 0
     }
 }
 
 impl AxisStrides for LaneLayout {
+    #[inline]
     fn axis_stride(&self, axis: usize) -> Option<isize> {
         (axis == 0).then_some(self.stride)
     }
@@ -94,6 +106,7 @@ unsafe impl Lanes for LaneLayout {
     type Outer = Self;
     type Lane = Self;
 
+    #[inline]
     fn lanes_plan(&self, axis: usize) -> Option<TilePlan<Self::Outer, Self::Lane>> {
         if axis != 0 {
             return None;
@@ -165,6 +178,7 @@ mod kani_proofs {
 
     #[kani::proof]
     #[kani::unwind(6)]
+    #[inline]
     fn lane_layout_offsets_stay_within_bounds_and_uniqueness_holds() {
         let len: usize = kani::any();
         let stride: isize = kani::any();
@@ -215,6 +229,7 @@ mod kani_proofs {
 
     #[kani::proof]
     #[kani::unwind(6)]
+    #[inline]
     fn lane_layout_step_axis_and_axis_windows_stay_within_bounds() {
         let len: usize = kani::any();
         let stride: isize = kani::any();

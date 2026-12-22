@@ -1,9 +1,10 @@
 use core::fmt;
 use core::iter::FusedIterator;
 
+use crate::affine_plan::walk_runs;
 use crate::{
-    AffineAxis, AffinePlan, AffinePlanOffsets, Extent, IndexOwned, IndexSpace, LaneLayout,
-    LanePlan, Layout, Order, Ranked, Run, Shape,
+    AffineAxis, AffinePlan, AffinePlanOffsets, AxisBacking, AxisBuffer, Extent, IndexOwned,
+    IndexSpace, LaneLayout, LanePlan, Layout, Order, Ranked, Run, Shape,
 };
 
 pub trait AxisStrides: Layout {
@@ -13,6 +14,11 @@ pub trait AxisStrides: Layout {
 }
 
 pub trait Traverse: AxisStrides {
+    #[inline]
+    fn cached_plan(&self, _order: Option<Order>) -> Option<&AffinePlan<Self::NDim>> {
+        None
+    }
+
     #[inline]
     fn unordered_plan(&self) -> Option<AffinePlan<Self::NDim>> {
         AffinePlan::try_normalize_unordered(stride_axes(self).rev())
@@ -104,6 +110,11 @@ impl<L: AxisStrides> AxisStrides for &L {
 
 impl<L: Traverse> Traverse for &L {
     #[inline]
+    fn cached_plan(&self, order: Option<Order>) -> Option<&AffinePlan<Self::NDim>> {
+        (**self).cached_plan(order)
+    }
+
+    #[inline]
     fn unordered_plan(&self) -> Option<AffinePlan<Self::NDim>> {
         (**self).unordered_plan()
     }
@@ -120,51 +131,218 @@ impl<L: Traverse> Traverse for &L {
 }
 
 #[inline]
-fn checked_plan<L: Traverse>(layout: &L, order: Option<Order>) -> Option<AffinePlan<L::NDim>> {
-    let plan = match order {
-        Some(order) => layout.ordered_plan(order),
-        None => layout.unordered_plan(),
-    }?;
+fn describes<L: Layout>(plan: &AffinePlan<L::NDim>, layout: &L) -> bool {
     let stays_inside = match (plan.extent(), layout.extent()) {
         (None, _) => true,
         (Some(child), Some(parent)) => parent.contains(&child),
         (Some(_), None) => false,
     };
-    (stays_inside && plan.len() == layout.shape().size()).then_some(plan)
+    stays_inside && plan.len() == layout.shape().size()
 }
 
 #[inline]
-fn coalesced_axis<L: AxisStrides>(layout: &L, order: Option<Order>) -> Option<AffineAxis> {
-    let ndim = layout.shape().ndim();
-    let mut whole = AffineAxis::UNIT;
-    for step in 0..ndim {
-        let axis = match order {
-            Some(Order::ColMajor) => step,
-            Some(Order::RowMajor) | None => ndim - 1 - step,
-        };
-        let axis = stride_axis(layout, axis)?;
-        if axis.len() == 1 {
-            continue;
+fn checked_plan<L: Traverse>(layout: &L, order: Option<Order>) -> Option<AffinePlan<L::NDim>> {
+    let plan = match order {
+        Some(order) => layout.ordered_plan(order),
+        None => layout.unordered_plan(),
+    }?;
+    describes(&plan, layout).then_some(plan)
+}
+
+#[derive(Clone, Copy)]
+enum Visit {
+    Exactly(Order),
+    AnyFrom(Order),
+}
+
+impl Visit {
+    #[inline]
+    const fn order(self) -> Order {
+        match self {
+            Self::Exactly(order) | Self::AnyFrom(order) => order,
         }
-        whole = if whole.len() == 1 {
-            axis
-        } else {
-            whole.merged_with(axis)?
-        };
     }
-    Some(whole)
+}
+
+struct AxisGroups<'l, L> {
+    layout: &'l L,
+    visit: Visit,
+    step: usize,
+    ndim: usize,
+    reach: Extent,
+    size: usize,
+}
+
+struct NotDirect;
+
+struct AxisGroup {
+    axis: AffineAxis,
+    following: Option<AffineAxis>,
+}
+
+impl<'l, L: AxisStrides> AxisGroups<'l, L> {
+    #[inline]
+    fn new(layout: &'l L, visit: Visit) -> Self {
+        Self {
+            layout,
+            visit,
+            step: 0,
+            ndim: layout.shape().ndim(),
+            reach: Extent::ORIGIN,
+            size: 1,
+        }
+    }
+
+    #[inline]
+    fn next_axis(&mut self) -> Result<Option<AffineAxis>, NotDirect> {
+        while self.step < self.ndim {
+            let axis = match self.visit.order() {
+                Order::ColMajor => self.step,
+                Order::RowMajor => self.ndim - 1 - self.step,
+            };
+            self.step += 1;
+            let axis = stride_axis(self.layout, axis).ok_or(NotDirect)?;
+            if axis.len() == 1 {
+                continue;
+            }
+            self.reach = self.reach.with_axis(axis).ok_or(NotDirect)?;
+            self.size = self.size.checked_mul(axis.len()).ok_or(NotDirect)?;
+            if matches!(self.visit, Visit::AnyFrom(_)) && axis.stride() < 0 {
+                return Err(NotDirect);
+            }
+            return Ok(Some(axis));
+        }
+        Ok(None)
+    }
+
+    #[inline]
+    fn group_from(&mut self, first: AffineAxis) -> Option<AxisGroup> {
+        let mut group = first;
+        while let Some(axis) = self.next_axis().ok()? {
+            if matches!(self.visit, Visit::AnyFrom(_)) && axis.nesting_key() < group.nesting_key() {
+                return None;
+            }
+            match group.merged_with(axis) {
+                Some(merged) => group = merged,
+                None => {
+                    return Some(AxisGroup {
+                        axis: group,
+                        following: Some(axis),
+                    });
+                }
+            }
+        }
+        Some(AxisGroup {
+            axis: group,
+            following: None,
+        })
+    }
+
+    #[inline]
+    fn next_group(&mut self, first: Option<AffineAxis>) -> Option<AxisGroup> {
+        match first {
+            Some(first) => self.group_from(first),
+            None => Some(AxisGroup {
+                axis: AffineAxis::UNIT,
+                following: None,
+            }),
+        }
+    }
+
+    #[inline]
+    fn covers_layout(&self) -> bool {
+        self.layout
+            .extent()
+            .is_some_and(|extent| extent.contains(&self.reach))
+            && self.layout.shape().size() == Some(self.size)
+    }
 }
 
 #[inline]
-fn single_run<L: AxisStrides>(layout: &L, order: Option<Order>) -> Option<Run> {
-    let axis = coalesced_axis(layout, order)?;
-    let reach = Extent::ORIGIN.with_axis(axis)?;
-    let stays_inside = layout.extent()?.contains(&reach);
-    (stays_inside && layout.shape().size() == Some(axis.len())).then_some(Run {
+fn are_nested(inner: AffineAxis, nearest: AffineAxis, rest: &[AffineAxis]) -> bool {
+    inner
+        .reach_beyond(0)
+        .and_then(|reach| nearest.reach_beyond(reach))
+        .and_then(|reach| {
+            rest.iter()
+                .try_fold(reach, |reach, axis| axis.reach_beyond(reach))
+        })
+        .is_some()
+}
+
+#[inline]
+fn try_fold_direct<L, B, F>(
+    layout: &L,
+    visit: Visit,
+    access: Access,
+    init: B,
+    f: &mut F,
+) -> Result<B, B>
+where
+    L: AxisStrides,
+    F: FnMut(B, Run) -> B,
+{
+    let mut groups = AxisGroups::new(layout, visit);
+    let Ok(first) = groups.next_axis() else {
+        return Err(init);
+    };
+    let Some(inner) = groups.next_group(first) else {
+        return Err(init);
+    };
+    let Some(nearest) = groups.next_group(inner.following) else {
+        return Err(init);
+    };
+    let mut rest = <L::NDim as AxisBacking>::Buffer::<AffineAxis>::empty_for(0);
+    let mut following = nearest.following;
+    while following.is_some() {
+        let Some(group) = groups.next_group(following) else {
+            return Err(init);
+        };
+        if rest.try_push(group.axis).is_none() {
+            return Err(init);
+        }
+        following = group.following;
+    }
+    let (inner, nearest, rest) = (inner.axis, nearest.axis, rest.as_ref());
+    let is_allowed = match access {
+        Access::Repeatable => true,
+        Access::Disjoint => are_nested(inner, nearest, rest),
+    };
+    if !groups.covers_layout() || !is_allowed {
+        return Err(init);
+    }
+    let first = Run {
         offset: 0,
-        len: axis.len(),
-        stride: axis.stride(),
-    })
+        len: inner.len(),
+        stride: inner.stride(),
+    };
+    Ok(walk_runs::<L::NDim, _, _>(first, nearest, rest, init, f))
+}
+
+#[derive(Clone, Copy)]
+enum Access {
+    Repeatable,
+    Disjoint,
+}
+
+#[inline]
+fn fold_direct<L, B, F>(
+    layout: &L,
+    order: Option<Order>,
+    access: Access,
+    init: B,
+    f: &mut F,
+) -> Result<B, B>
+where
+    L: AxisStrides,
+    F: FnMut(B, Run) -> B,
+{
+    match order {
+        Some(order) => try_fold_direct(layout, Visit::Exactly(order), access, init, f),
+        None => try_fold_direct(layout, Visit::AnyFrom(Order::RowMajor), access, init, f).or_else(
+            |init| try_fold_direct(layout, Visit::AnyFrom(Order::ColMajor), access, init, f),
+        ),
+    }
 }
 
 pub struct Offsets<L: Layout> {
@@ -326,9 +504,15 @@ where
     L: Traverse,
     F: FnMut(B, Run) -> B,
 {
-    if let Some(run) = single_run(layout, order) {
-        return f(init, run);
+    if let Some(plan) = layout.cached_plan(order)
+        && describes(plan, layout)
+    {
+        return plan.fold_runs(init, f);
     }
+    let init = match fold_direct(layout, order, Access::Repeatable, init, &mut f) {
+        Ok(folded) => return folded,
+        Err(init) => init,
+    };
     fold_plan_runs(checked_plan(layout, order), layout, order, init, f)
 }
 
@@ -338,9 +522,16 @@ where
     L: Traverse,
     F: FnMut(B, Run) -> B,
 {
-    if let Some(run) = single_run(layout, order).filter(|run| run.stride != 0 || run.len == 1) {
-        return f(init, run);
+    if let Some(plan) = layout.cached_plan(order)
+        && describes(plan, layout)
+        && plan.is_unique()
+    {
+        return plan.fold_runs(init, f);
     }
+    let init = match fold_direct(layout, order, Access::Disjoint, init, &mut f) {
+        Ok(folded) => return folded,
+        Err(init) => init,
+    };
     let plan = checked_plan(layout, order).filter(AffinePlan::is_unique);
     fold_plan_runs(plan, layout, order, init, f)
 }
