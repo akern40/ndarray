@@ -53,11 +53,6 @@ pub unsafe trait CursorStorage: Storage {
 
     fn cursor_len(&self) -> usize;
 
-    #[inline]
-    fn is_dense(&self) -> bool {
-        false
-    }
-
     unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor;
 }
 
@@ -181,11 +176,6 @@ unsafe impl<T> CursorStorage for &[T] {
     }
 
     #[inline]
-    fn is_dense(&self) -> bool {
-        true
-    }
-
-    #[inline]
     unsafe fn cursor_at(&self, pos: usize) -> Self::Cursor {
         let base = NonNull::from(*self).cast::<T>();
         let ptr = unsafe { base.add(pos) };
@@ -199,11 +189,6 @@ unsafe impl<T> CursorStorage for &mut [T] {
     #[inline]
     fn cursor_len(&self) -> usize {
         self.len()
-    }
-
-    #[inline]
-    fn is_dense(&self) -> bool {
-        true
     }
 
     #[inline]

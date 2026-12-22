@@ -45,11 +45,12 @@ fn owned_buf_handles_empty_zst_and_displace_bounds() {
     assert!(empty.is_empty());
     assert_eq!(empty.displace(0, 0), Some(0));
     assert_eq!(empty.displace(0, 1), None);
-    assert!(!empty.contains_position(0));
+    assert_eq!(empty.cursor_len(), 0);
 
     let zst = OwnedBuf::from(vec![(); 5]);
     assert_eq!(zst.len(), 5);
-    assert!(zst.contains_position(4));
-    assert!(!zst.contains_position(5));
+    assert_eq!(zst.cursor_len(), 5);
+    assert_eq!(zst.displace(4, 1), Some(5));
+    assert_eq!(zst.displace(5, 1), None);
     assert_eq!(zst.into_vec().len(), 5);
 }
