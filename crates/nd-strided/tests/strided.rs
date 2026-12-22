@@ -2,9 +2,9 @@ use std::collections::HashSet;
 
 use hegel::{TestCase, generators as gs};
 use nd_layout::{
-    AxisRange, AxisSelection, Extent, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout,
-    MergeAxes, Offsets, Order, ReorderAxes, Reshape, Run, SelectAxis, Shape, ShapeN, SliceAxis,
-    SplitAt, StepAxis, Traverse, fold_disjoint_runs, fold_runs,
+    AxisRange, AxisSelection, Extent, InBounds, IndexAxis, IndexSpace, InsertAxis, InvertAxis,
+    Layout, MergeAxes, Offsets, Order, ReorderAxes, Reshape, Run, SelectAxis, Shape, ShapeN,
+    SliceAxis, SplitAt, StepAxis, Traverse, fold_disjoint_runs, fold_runs,
 };
 #[cfg(feature = "alloc")]
 use nd_layout::{ReshapeDyn, ShapeDyn};
@@ -53,6 +53,113 @@ impl<const N: usize> Iterator for RowMajorIndices<'_, N> {
         Some(current)
     }
 }
+
+fn moved<L>(placed: InBounds<isize, L>) -> (L, isize) {
+    let (translation, layout) = placed.into_parts();
+    (layout, translation)
+}
+
+fn still<L>(placed: InBounds<isize, L>) -> L {
+    let (translation, layout) = placed.into_parts();
+    assert_eq!(translation, 0);
+    layout
+}
+
+trait Unplaced: Layout + Sized {
+    fn reverse_axes(self) -> <Self as ReorderAxes>::Reordered
+    where
+        Self: ReorderAxes,
+    {
+        InBounds::unplaced(self)
+            .reverse_axes()
+            .map_or_else(|| unreachable!(), still)
+    }
+
+    fn swap_axes(self, first: usize, second: usize) -> Option<<Self as ReorderAxes>::Reordered>
+    where
+        Self: ReorderAxes,
+    {
+        InBounds::unplaced(self).swap_axes(first, second).map(still)
+    }
+
+    fn permute_axes(self, order: &[usize]) -> Option<<Self as ReorderAxes>::Reordered>
+    where
+        Self: ReorderAxes,
+    {
+        InBounds::unplaced(self).permute_axes(order).map(still)
+    }
+
+    fn invert_axis(self, axis: usize) -> Option<(<Self as InvertAxis>::Inverted, isize)>
+    where
+        Self: InvertAxis,
+    {
+        InBounds::unplaced(self).invert_axis(axis).map(moved)
+    }
+
+    fn slice_axis(
+        self,
+        axis: usize,
+        range: AxisRange,
+    ) -> Option<(<Self as SliceAxis>::Sliced, isize)>
+    where
+        Self: SliceAxis,
+    {
+        InBounds::unplaced(self).slice_axis(axis, range).map(moved)
+    }
+
+    fn step_axis(self, axis: usize, step: isize) -> Option<(<Self as StepAxis>::Stepped, isize)>
+    where
+        Self: StepAxis,
+    {
+        InBounds::unplaced(self).step_axis(axis, step).map(moved)
+    }
+
+    fn index_axis(self, axis: usize, index: usize) -> Option<(<Self as IndexAxis>::Indexed, isize)>
+    where
+        Self: IndexAxis,
+    {
+        InBounds::unplaced(self).index_axis(axis, index).map(moved)
+    }
+
+    fn insert_axis(self, axis: usize) -> Option<<Self as InsertAxis>::Inserted>
+    where
+        Self: InsertAxis,
+    {
+        InBounds::unplaced(self).insert_axis(axis).map(still)
+    }
+
+    fn merge_axes(self, take: usize, into: usize) -> Option<<Self as MergeAxes>::Merged>
+    where
+        Self: MergeAxes,
+    {
+        InBounds::unplaced(self).merge_axes(take, into).map(still)
+    }
+
+    fn split_at(self, axis: usize, index: usize) -> Option<(Self::Part, Self::Part)>
+    where
+        Self: SplitAt,
+    {
+        let (left, right) = InBounds::unplaced(self).split_at(axis, index)?;
+        Some((left.into_inner(), right.into_inner()))
+    }
+
+    fn reshape<const M: usize>(self, target: ShapeN<M>) -> Option<Self::Reshaped<M>>
+    where
+        Self: Reshape,
+    {
+        InBounds::unplaced(self).reshape(target).map(still)
+    }
+
+    #[cfg(feature = "alloc")]
+    fn reshape_dyn(self, target: ShapeDyn) -> Option<<Self as ReshapeDyn>::Reshaped>
+    where
+        Self: ReshapeDyn,
+    {
+        InBounds::unplaced(self).reshape_dyn(target).map(still)
+    }
+}
+
+impl<L: Layout> Unplaced for L {}
 
 fn small_shape(tc: &TestCase) -> ShapeN<2> {
     ShapeN::new(tc.draw(gs::arrays(gs::integers::<usize>().max_value(3))))
@@ -245,7 +352,7 @@ fn run_folds_visit_every_offset_once(tc: TestCase) {
         unreachable!()
     };
     let visit = |mut offsets: Vec<isize>, run: Run| {
-        offsets.extend((0..run.len).map(|step| run.offset_at(step)));
+        offsets.extend(run.offsets());
         offsets
     };
 
@@ -604,7 +711,10 @@ fn invert_axis_preserves_absolute_positions(tc: TestCase) {
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
-        let inverted = layout.axis(axis).and_then(AxisSelection::invert);
+        let inverted = InBounds::unplaced(layout)
+            .axis(axis)
+            .and_then(AxisSelection::invert)
+            .map(moved);
         assert!(inverted.is_some());
         if let Some(inverted) = inverted {
             let (inverted, translation) = inverted;
@@ -639,7 +749,10 @@ fn invert_axis_preserves_absolute_positions(tc: TestCase) {
             }
             assert_eq!(inverted.extent(), enumerated_extent);
 
-            let twice = inverted.axis(axis).and_then(AxisSelection::invert);
+            let twice = InBounds::unplaced(inverted)
+                .axis(axis)
+                .and_then(AxisSelection::invert)
+                .map(moved);
             assert!(twice.is_some());
             if let Some((twice, reverse_translation)) = twice {
                 assert_eq!(twice, layout);
@@ -659,14 +772,15 @@ fn reverse_and_invert_obey_permutation_algebra(tc: TestCase) {
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
-        let invert_after_reverse = layout
-            .reverse_axes()
+        let invert_after_reverse = InBounds::unplaced(layout.reverse_axes())
             .axis(axis)
-            .and_then(AxisSelection::invert);
+            .and_then(AxisSelection::invert)
+            .map(moved);
 
-        let invert_before_reverse = layout
+        let invert_before_reverse = InBounds::unplaced(layout)
             .axis(1 - axis)
             .and_then(AxisSelection::invert)
+            .map(moved)
             .map(|(inverted, translation)| (inverted.reverse_axes(), translation));
 
         assert_eq!(invert_after_reverse, invert_before_reverse);
@@ -693,11 +807,18 @@ fn slice_and_step_axis_preserve_absolute_positions_and_bounds(tc: TestCase) {
     let Some(layout) = StridedLayout::try_new(shape, strides) else {
         unreachable!()
     };
-    let Some((sliced, slice_translation)) = layout.axis(axis).and_then(|sel| sel.slice(start..end))
+    let Some((sliced, slice_translation)) = InBounds::unplaced(layout)
+        .axis(axis)
+        .and_then(|sel| sel.slice(start..end))
+        .map(moved)
     else {
         unreachable!()
     };
-    let Some((stepped, step_translation)) = sliced.axis(axis).and_then(|sel| sel.step(step)) else {
+    let Some((stepped, step_translation)) = InBounds::unplaced(sliced)
+        .axis(axis)
+        .and_then(|sel| sel.step(step))
+        .map(moved)
+    else {
         unreachable!()
     };
     let total_translation = slice_translation + step_translation;
@@ -831,10 +952,15 @@ fn split_at_partitions_axis_with_exact_bounds(tc: TestCase) {
         unreachable!()
     };
 
-    let Some(split_layouts) = layout.axis(axis).and_then(|sel| sel.split_at(split)) else {
+    let Some((left, right)) = InBounds::unplaced(layout)
+        .axis(axis)
+        .and_then(|sel| sel.split_at(split))
+    else {
         unreachable!()
     };
-    let (left, right, right_translation) = split_layouts.into_parts();
+    let (right, right_translation) = moved(right);
+    let (left, left_translation) = moved(left);
+    assert_eq!(left_translation, 0);
 
     assert_eq!(left.shape().axis_len(axis), Some(split));
     assert_eq!(right.shape().axis_len(axis), Some(axis_len - split));
@@ -951,7 +1077,10 @@ fn invert_axis_uses_fluent_axis_selection() {
     let layout = StridedLayout::try_new(ShapeN::new([2, 3]), StridesN::new([3, 1]));
     assert!(layout.is_some());
     if let Some(layout) = layout {
-        let inverted = layout.axis(1).and_then(AxisSelection::invert);
+        let inverted = InBounds::unplaced(layout)
+            .axis(1)
+            .and_then(AxisSelection::invert)
+            .map(moved);
         assert!(inverted.is_some());
         if let Some(inverted) = inverted {
             let (inverted, translation) = inverted;
@@ -987,7 +1116,10 @@ fn invert_axis_is_identity_for_unit_axes() {
     let layout = StridedLayout::try_new(ShapeN::new([1, 3]), StridesN::new([99, 1]));
     assert!(layout.is_some());
     if let Some(layout) = layout {
-        let inverted = layout.axis(0).and_then(AxisSelection::invert);
+        let inverted = InBounds::unplaced(layout)
+            .axis(0)
+            .and_then(AxisSelection::invert)
+            .map(moved);
         assert!(inverted.is_some());
         if let Some(inverted) = inverted {
             assert_eq!(inverted, (layout, 0));
@@ -1001,7 +1133,10 @@ fn invert_axis_is_identity_for_empty_layouts() {
         StridedLayout::try_new(ShapeN::new([0, 3]), StridesN::new([isize::MIN, isize::MAX]));
     assert!(layout.is_some());
     if let Some(layout) = layout {
-        let inverted = layout.axis(1).and_then(AxisSelection::invert);
+        let inverted = InBounds::unplaced(layout)
+            .axis(1)
+            .and_then(AxisSelection::invert)
+            .map(moved);
         assert!(inverted.is_some());
         if let Some(inverted) = inverted {
             assert_eq!(inverted, (layout, 0));
@@ -1068,7 +1203,10 @@ fn index_axis_preserves_absolute_positions_and_bounds(tc: TestCase) {
         unreachable!()
     };
     assert_eq!(
-        layout.axis(axis).and_then(|sel| sel.index(coord)),
+        InBounds::unplaced(layout)
+            .axis(axis)
+            .and_then(|sel| sel.index(coord))
+            .map(moved),
         Some((indexed, translation))
     );
 
@@ -1154,7 +1292,10 @@ fn merge_axes_preserves_offsets_when_compatible(tc: TestCase) {
         unreachable!()
     };
     assert_eq!(
-        layout.axis(1).and_then(|sel| sel.merge_into(2)),
+        InBounds::unplaced(layout)
+            .axis(1)
+            .and_then(|sel| sel.merge_into(2))
+            .map(InBounds::into_inner),
         Some(merged)
     );
     assert_eq!(merged.shape().as_array(), &[len0, len1 * len2]);

@@ -90,8 +90,7 @@ where
 impl<'a, O: StableStorage, L: Layout> CowArray<'a, O, L> {
     #[inline]
     pub fn from_view(view: ArrayView<'a, O::Cursor, L>) -> Self {
-        let (cursor, layout) = view.into_parts();
-        let parts = unsafe { RawArrayParts::new(cursor, layout) };
+        let parts = unsafe { RawArrayParts::from_view(view) };
         Self {
             parts,
             owner: CowOwner::Borrowed(PhantomData),
@@ -100,9 +99,7 @@ impl<'a, O: StableStorage, L: Layout> CowArray<'a, O, L> {
 
     #[inline]
     pub fn from_owned(array: Array<O, L>) -> Self {
-        let cursor = array.cursor();
-        let (owner, layout) = array.into_parts();
-        let parts = unsafe { RawArrayParts::new(cursor, layout) };
+        let (owner, parts) = unsafe { array.into_raw_parts() };
         Self {
             parts,
             owner: CowOwner::Owned(owner),
@@ -125,11 +122,7 @@ impl<O: ToOwnedArray<L>, L: Layout> CowArray<'_, O, L> {
         if self.is_owned() {
             return;
         }
-        let array = O::to_owned_array(self.parts.as_array_ref());
-        let cursor = array.cursor();
-        let (owner, layout) = array.into_parts();
-        self.owner = CowOwner::Owned(owner);
-        unsafe { self.parts.set_parts(cursor, layout) };
+        *self = Self::from_owned(O::to_owned_array(self.parts.as_array_ref()));
     }
 
     pub fn into_owned(self) -> Array<O, L> {

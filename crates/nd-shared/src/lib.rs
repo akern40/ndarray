@@ -5,10 +5,9 @@ extern crate alloc;
 use alloc::rc::Rc;
 use alloc::sync::Arc;
 use core::fmt;
-use core::mem;
 use core::ops::{Deref, DerefMut};
 
-use nd_core::{Array, ArrayRef, RawArrayParts, validate_cursor_storage_layout};
+use nd_core::{Array, ArrayRef, RawArrayParts};
 use nd_layout::{IndexSpace, Layout, Ranked};
 use nd_storage::{CursorMut, CursorStorageMut, StableStorage};
 
@@ -41,9 +40,7 @@ impl<O: StableStorage, L: Layout> ArcArray<O, L> {
         if !layout.is_unique() {
             return None;
         }
-        validate_cursor_storage_layout(&*owner, &layout, zero_position)?;
-        let cursor = unsafe { owner.cursor_at(zero_position) };
-        let parts = unsafe { RawArrayParts::new(cursor, layout) };
+        let parts = unsafe { RawArrayParts::from_storage(&*owner, layout, zero_position) }?;
         Some(Self {
             parts,
             owner,
@@ -100,10 +97,9 @@ impl<O: StableStorage + Clone, L: Layout> ArcArray<O, L> {
             return;
         }
         let cloned = Arc::new((*self.owner).clone());
-        let cursor = unsafe { cloned.cursor_at(self.zero_position) };
-        let old = mem::replace(&mut self.owner, cloned);
-        unsafe { self.parts.set_cursor(cursor) };
-        drop(old);
+        let moved = unsafe { self.parts.move_to_storage(&*cloned, self.zero_position) };
+        assert!(moved.is_some(), "cloned storage does not fit the layout");
+        self.owner = cloned;
     }
 }
 
@@ -187,9 +183,7 @@ impl<O: StableStorage, L: Layout> RcArray<O, L> {
         if !layout.is_unique() {
             return None;
         }
-        validate_cursor_storage_layout(&*owner, &layout, zero_position)?;
-        let cursor = unsafe { owner.cursor_at(zero_position) };
-        let parts = unsafe { RawArrayParts::new(cursor, layout) };
+        let parts = unsafe { RawArrayParts::from_storage(&*owner, layout, zero_position) }?;
         Some(Self {
             parts,
             owner,
@@ -246,10 +240,9 @@ impl<O: StableStorage + Clone, L: Layout> RcArray<O, L> {
             return;
         }
         let cloned = Rc::new((*self.owner).clone());
-        let cursor = unsafe { cloned.cursor_at(self.zero_position) };
-        let old = mem::replace(&mut self.owner, cloned);
-        unsafe { self.parts.set_cursor(cursor) };
-        drop(old);
+        let moved = unsafe { self.parts.move_to_storage(&*cloned, self.zero_position) };
+        assert!(moved.is_some(), "cloned storage does not fit the layout");
+        self.owner = cloned;
     }
 }
 

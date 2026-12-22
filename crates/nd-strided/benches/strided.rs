@@ -1,10 +1,7 @@
 use divan::Bencher;
-use nd_layout::{
-    AxisRange, IndexAxis, InsertAxis, InvertAxis, Layout, MergeAxes, Offsets, Order, ReorderAxes,
-    Reshape, ShapeN, SliceAxis, SplitAt, StepAxis, Traverse,
-};
 #[cfg(feature = "alloc")]
-use nd_layout::{ReshapeDyn, ShapeDyn};
+use nd_layout::ShapeDyn;
+use nd_layout::{AxisRange, InBounds, Layout, Offsets, Order, ShapeN, Traverse};
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
 #[cfg(feature = "alloc")]
 use nd_strided::{StridedLayoutDyn, StridesDyn};
@@ -89,14 +86,21 @@ fn fixed_4d_is_unique(bencher: Bencher<'_, '_>) {
 
 #[divan::bench]
 fn fixed_4d_is_unique_transposed(bencher: Bencher<'_, '_>) {
-    let layout = fixed_layout_4d().reverse_axes();
+    let Some(layout) = InBounds::unplaced(fixed_layout_4d()).reverse_axes() else {
+        unreachable!()
+    };
+    let layout = layout.into_inner();
     bench_with(bencher, || layout, |layout| layout.is_unique());
 }
 
 #[divan::bench]
 fn fixed_4d_reverse_axes(bencher: Bencher<'_, '_>) {
     let layout = fixed_layout_4d();
-    bench_with(bencher, || layout, ReorderAxes::reverse_axes);
+    bench_with(
+        bencher,
+        || InBounds::unplaced(layout),
+        InBounds::reverse_axes,
+    );
 }
 
 #[divan::bench]
@@ -105,7 +109,7 @@ fn fixed_4d_swap_axes(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout, 1_usize, 3_usize),
-        |(layout, a, b)| layout.swap_axes(a, b),
+        |(layout, a, b)| InBounds::unplaced(layout).swap_axes(a, b),
     );
 }
 
@@ -115,7 +119,7 @@ fn fixed_4d_permute_axes(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout, PERM_4D),
-        |(layout, order)| layout.permute_axes(&order),
+        |(layout, order)| InBounds::unplaced(layout).permute_axes(&order),
     );
 }
 
@@ -125,7 +129,7 @@ fn fixed_4d_invert_axis(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout, 2_usize),
-        |(layout, axis)| layout.invert_axis(axis),
+        |(layout, axis)| InBounds::unplaced(layout).invert_axis(axis),
     );
 }
 
@@ -135,7 +139,7 @@ fn fixed_4d_slice_axis_range(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout, 2_usize, 4_usize..28),
-        |(layout, axis, range)| layout.slice_axis(axis, AxisRange::from(range)),
+        |(layout, axis, range)| InBounds::unplaced(layout).slice_axis(axis, AxisRange::from(range)),
     );
 }
 
@@ -145,7 +149,7 @@ fn fixed_4d_slice_axis_signed(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout, 2_usize, -28_isize..-4),
-        |(layout, axis, range)| layout.slice_axis(axis, AxisRange::from(range)),
+        |(layout, axis, range)| InBounds::unplaced(layout).slice_axis(axis, AxisRange::from(range)),
     );
 }
 
@@ -155,7 +159,7 @@ fn fixed_4d_step_axis_positive(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout, 2_usize, 2_isize),
-        |(layout, axis, step)| layout.step_axis(axis, step),
+        |(layout, axis, step)| InBounds::unplaced(layout).step_axis(axis, step),
     );
 }
 
@@ -165,7 +169,7 @@ fn fixed_4d_step_axis_negative(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout, 2_usize, -2_isize),
-        |(layout, axis, step)| layout.step_axis(axis, step),
+        |(layout, axis, step)| InBounds::unplaced(layout).step_axis(axis, step),
     );
 }
 
@@ -175,7 +179,7 @@ fn fixed_4d_split_at(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout, 2_usize, 16_usize),
-        |(layout, axis, mid)| layout.split_at(axis, mid),
+        |(layout, axis, mid)| InBounds::unplaced(layout).split_at(axis, mid),
     );
 }
 
@@ -232,7 +236,7 @@ fn dyn_4d_permute_axes(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout.clone(), PERM_4D),
-        |(layout, order)| layout.permute_axes(&order),
+        |(layout, order)| InBounds::unplaced(layout).permute_axes(&order),
     );
 }
 
@@ -243,7 +247,7 @@ fn dyn_4d_invert_axis(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout.clone(), 2_usize),
-        |(layout, axis)| layout.invert_axis(axis),
+        |(layout, axis)| InBounds::unplaced(layout).invert_axis(axis),
     );
 }
 
@@ -254,7 +258,7 @@ fn dyn_4d_slice_axis(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout.clone(), 2_usize, -28_isize..-4),
-        |(layout, axis, range)| layout.slice_axis(axis, AxisRange::from(range)),
+        |(layout, axis, range)| InBounds::unplaced(layout).slice_axis(axis, AxisRange::from(range)),
     );
 }
 
@@ -280,7 +284,7 @@ fn fixed_4d_index_axis(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout, 2_usize, 13_usize),
-        |(layout, axis, index)| layout.index_axis(axis, index),
+        |(layout, axis, index)| InBounds::unplaced(layout).index_axis(axis, index),
     );
 }
 
@@ -290,7 +294,7 @@ fn fixed_4d_insert_axis(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout, 2_usize),
-        |(layout, axis)| layout.insert_axis(axis),
+        |(layout, axis)| InBounds::unplaced(layout).insert_axis(axis),
     );
 }
 
@@ -300,7 +304,7 @@ fn fixed_4d_merge_axes(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout, 1_usize, 2_usize),
-        |(layout, take, into)| layout.merge_axes(take, into),
+        |(layout, take, into)| InBounds::unplaced(layout).merge_axes(take, into),
     );
 }
 
@@ -311,7 +315,7 @@ fn fixed_4d_to_2d_reshape(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout, target),
-        |(layout, target)| layout.reshape(target),
+        |(layout, target)| InBounds::unplaced(layout).reshape(target),
     );
 }
 
@@ -322,7 +326,7 @@ fn dyn_4d_index_axis(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout.clone(), 2_usize, 13_usize),
-        |(layout, axis, index)| layout.index_axis(axis, index),
+        |(layout, axis, index)| InBounds::unplaced(layout).index_axis(axis, index),
     );
 }
 
@@ -333,7 +337,7 @@ fn dyn_4d_insert_axis(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout.clone(), 2_usize),
-        |(layout, axis)| layout.insert_axis(axis),
+        |(layout, axis)| InBounds::unplaced(layout).insert_axis(axis),
     );
 }
 
@@ -344,7 +348,7 @@ fn dyn_4d_merge_axes(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout.clone(), 1_usize, 2_usize),
-        |(layout, take, into)| layout.merge_axes(take, into),
+        |(layout, take, into)| InBounds::unplaced(layout).merge_axes(take, into),
     );
 }
 
@@ -356,7 +360,7 @@ fn dyn_4d_to_2d_reshape(bencher: Bencher<'_, '_>) {
     bench_with(
         bencher,
         || (layout.clone(), target.clone()),
-        |(layout, target)| layout.reshape_dyn(target),
+        |(layout, target)| InBounds::unplaced(layout).reshape_dyn(target),
     );
 }
 

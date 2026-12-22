@@ -8,7 +8,7 @@ use nd_core::{
     Array, ArrayView, ArrayViewMut, AxisChunksIter, AxisChunksIterMut, AxisIter, AxisIterMut,
     OffsetIterMut, TileIter, TileIterMut, WindowsMut,
 };
-use nd_layout::{IndexSpace, InvertAxis, LaneLayout, Order, ShapeN};
+use nd_layout::{IndexSpace, LaneLayout, Order, ShapeN};
 use nd_owned::OwnedBuf;
 use nd_storage::PtrCursor;
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
@@ -77,7 +77,10 @@ fn axis_iter_and_axis_iter_mut_cover_rows_and_cols_both_directions() {
 #[test]
 fn lanes_and_lanes_mut_work_with_negative_strides() {
     let layout = StridedLayoutN::contiguous(ShapeN::new([2, 3]), Order::RowMajor).unwrap();
-    let (rev_layout, delta) = layout.invert_axis(1).unwrap();
+    let (delta, rev_layout) = nd_layout::InBounds::unplaced(layout)
+        .invert_axis(1)
+        .unwrap()
+        .into_parts();
     let zero = usize::try_from(delta).unwrap();
     let mut data = [1_i32, 2, 3, 4, 5, 6];
 
@@ -140,7 +143,10 @@ fn axis_iter_lanes_and_iter_mut_fold_match_elements_across_orders(tc: TestCase) 
     };
     let base = StridedLayoutN::contiguous(ShapeN::new([d0, d1, d2]), order).unwrap();
     let (layout, zero) = if do_invert {
-        let (inv, delta) = base.invert_axis(invert_axis).unwrap();
+        let (delta, inv) = nd_layout::InBounds::unplaced(base)
+            .invert_axis(invert_axis)
+            .unwrap()
+            .into_parts();
         (inv, usize::try_from(delta).unwrap())
     } else {
         (base, 0)
@@ -272,7 +278,10 @@ fn chunks_windows_and_axis_chunks_fold_match_elements(tc: TestCase) {
     };
     let base = StridedLayoutN::contiguous(ShapeN::new([d0, d1]), order).unwrap();
     let (layout, zero) = if do_invert {
-        let (inv, delta) = base.invert_axis(axis).unwrap();
+        let (delta, inv) = nd_layout::InBounds::unplaced(base)
+            .invert_axis(axis)
+            .unwrap()
+            .into_parts();
         (inv, usize::try_from(delta).unwrap())
     } else {
         (base, 0)
@@ -554,7 +563,10 @@ fn indexed_iter_and_windows_match_direct_coords(tc: TestCase) {
     let mut layout = StridedLayoutN::contiguous(ShapeN::new([d0, d1]), order).unwrap();
     let mut origin = 0_usize;
     if invert_0 {
-        let (inv, delta) = layout.invert_axis(0).unwrap();
+        let (delta, inv) = nd_layout::InBounds::unplaced(layout)
+            .invert_axis(0)
+            .unwrap()
+            .into_parts();
         layout = inv;
         origin = origin.checked_add_signed(delta).unwrap();
     }

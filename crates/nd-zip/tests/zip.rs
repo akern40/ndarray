@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use hegel::{TestCase, generators as gs};
 use nd_bits::BitSlice;
 use nd_core::{Array, ArrayView, ArrayViewMut};
-use nd_layout::{InvertAxis, Layout, Order, ShapeN};
+use nd_layout::{Layout, Order, ShapeN};
 use nd_owned::OwnedBuf;
 use nd_strided::{StridedLayout, StridedLayoutN, StridesN};
 use nd_zip::Zip;
@@ -90,7 +90,10 @@ fn zip_matches_indexed_sum_across_mixed_orders_and_inversions(tc: TestCase) {
     let la = StridedLayoutN::contiguous(ShapeN::new([d0, d1]), Order::RowMajor).unwrap();
     let lb_base = StridedLayoutN::contiguous(ShapeN::new([d0, d1]), Order::ColMajor).unwrap();
     let (lb, b_zero) = if invert_b {
-        let (inv, delta) = lb_base.invert_axis(0).unwrap();
+        let (delta, inv) = nd_layout::InBounds::unplaced(lb_base)
+            .invert_axis(0)
+            .unwrap()
+            .into_parts();
         (inv, usize::try_from(delta).unwrap())
     } else {
         (lb_base, 0)
@@ -507,7 +510,7 @@ fn zip_tile_producers_and_indices_match_reference(tc: TestCase) {
 
 #[test]
 fn zip_indices_lockstep_handles_rank0_unit_3d_inverted_and_split() {
-    use nd_layout::{Indices, SelectAxis};
+    use nd_layout::Indices;
 
     let scalar = [42_i32];
     let l0 = StridedLayoutN::contiguous(ShapeN::new([]), Order::RowMajor).unwrap();
@@ -530,12 +533,11 @@ fn zip_indices_lockstep_handles_rank0_unit_3d_inverted_and_split() {
     assert_eq!(ru, 42);
 
     let data: Vec<i32> = (0..24).collect();
-    let (l3, origin) = StridedLayoutN::contiguous(ShapeN::new([2, 3, 4]), Order::ColMajor)
+    let base3 = StridedLayoutN::contiguous(ShapeN::new([2, 3, 4]), Order::ColMajor).unwrap();
+    let (origin, l3) = nd_layout::InBounds::unplaced(base3)
+        .invert_axis(1)
         .unwrap()
-        .axis(1)
-        .unwrap()
-        .invert()
-        .unwrap();
+        .into_parts();
     let v3 = ArrayView::try_from_slice(&data, l3, origin.cast_unsigned()).unwrap();
     let zip3 = Zip::from(Indices::new(ShapeN::new([2, 3, 4]))).and(v3);
     let (left, right) = zip3.split_at(2, 2);

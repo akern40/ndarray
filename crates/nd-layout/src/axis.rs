@@ -1,21 +1,36 @@
-use crate::{AxisRange, ConstRank, Layout, Ranked, RemoveShapeAxis, ResizeAxis, ShapeN};
+use crate::{
+    AxisRange, ConstRank, InBounds, InBoundsTiles, LaneLayout, Layout, Ranked, RemoveShapeAxis,
+    ResizeAxis, ShapeN, Translate,
+};
 #[cfg(feature = "alloc")]
 use crate::{DynRank, ShapeDyn};
 
-pub trait ReorderAxes: Layout {
+pub type InBoundsPair<P, L, R> = (InBounds<P, L>, InBounds<P, R>);
+
+pub trait ReorderAxes: Layout + Sized {
     type Reordered: Layout<NDim = Self::NDim>;
 
-    fn reverse_axes(self) -> Self::Reordered;
+    fn reverse_axes<P: Translate>(this: InBounds<P, Self>) -> Option<InBounds<P, Self::Reordered>>;
 
-    fn swap_axes(self, first: usize, second: usize) -> Option<Self::Reordered>;
+    fn swap_axes<P: Translate>(
+        this: InBounds<P, Self>,
+        first: usize,
+        second: usize,
+    ) -> Option<InBounds<P, Self::Reordered>>;
 
-    fn permute_axes(self, order: &[usize]) -> Option<Self::Reordered>;
+    fn permute_axes<P: Translate>(
+        this: InBounds<P, Self>,
+        order: &[usize],
+    ) -> Option<InBounds<P, Self::Reordered>>;
 }
 
-pub trait InvertAxis: Layout {
+pub trait InvertAxis: Layout + Sized {
     type Inverted: Layout<NDim = Self::NDim>;
 
-    fn invert_axis(self, axis: usize) -> Option<(Self::Inverted, isize)>;
+    fn invert_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+    ) -> Option<InBounds<P, Self::Inverted>>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,65 +66,100 @@ impl<L> SplitLayouts<L> {
     }
 }
 
-pub trait SliceAxis: Layout {
+pub trait SliceAxis: Layout + Sized {
     type Sliced: Layout<NDim = Self::NDim>;
 
-    fn slice_axis(self, axis: usize, range: AxisRange) -> Option<(Self::Sliced, isize)>;
+    fn slice_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+        range: AxisRange,
+    ) -> Option<InBounds<P, Self::Sliced>>;
 }
 
-pub trait SplitAt: Layout {
+pub trait SplitAt: Layout + Sized {
     type Part: Layout<NDim = Self::NDim>;
 
-    fn split_at(self, axis: usize, index: usize) -> Option<SplitLayouts<Self::Part>>;
+    fn split_at<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+        index: usize,
+    ) -> Option<InBoundsPair<P, Self::Part, Self::Part>>;
 }
 
-pub unsafe trait StepAxis: Layout {
+pub trait StepAxis: Layout + Sized {
     type Stepped: Layout<NDim = Self::NDim>;
 
-    fn step_axis(self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)>;
+    fn step_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+        step: isize,
+    ) -> Option<InBounds<P, Self::Stepped>>;
 }
 
-pub trait SplitAxis: Layout {
+pub trait SplitAxis: Layout + Sized {
     type Origins: Layout;
     type Body: Layout;
 
-    fn split_axis(self, axis: usize) -> Option<(Self::Origins, Self::Body)>;
+    fn split_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+    ) -> Option<InBoundsPair<P, Self::Origins, Self::Body>>;
 }
 
-pub unsafe trait IndexAxis: Layout {
+pub trait IndexAxis: Layout + Sized {
     type Indexed: Layout;
 
-    fn index_axis(self, axis: usize, index: usize) -> Option<(Self::Indexed, isize)>;
+    fn index_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+        index: usize,
+    ) -> Option<InBounds<P, Self::Indexed>>;
 
     #[inline]
-    fn axis_uniform_step(&self, _axis: usize) -> Option<(Self::Indexed, isize)> {
+    fn axis_plan<P: Translate>(
+        _this: &InBounds<P, Self>,
+        _axis: usize,
+    ) -> Option<InBoundsTiles<P, LaneLayout, Self::Indexed>> {
         None
     }
 }
 
-pub trait InsertAxis: Layout {
+pub trait InsertAxis: Layout + Sized {
     type Inserted: Layout;
 
-    fn insert_axis(self, axis: usize) -> Option<Self::Inserted>;
+    fn insert_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+    ) -> Option<InBounds<P, Self::Inserted>>;
 }
 
-pub trait MergeAxes: Layout {
+pub trait MergeAxes: Layout + Sized {
     type Merged: Layout;
 
-    fn merge_axes(self, take: usize, into: usize) -> Option<Self::Merged>;
+    fn merge_axes<P: Translate>(
+        this: InBounds<P, Self>,
+        take: usize,
+        into: usize,
+    ) -> Option<InBounds<P, Self::Merged>>;
 }
 
-pub trait Reshape: Layout {
+pub trait Reshape: Layout + Sized {
     type Reshaped<const M: usize>: Layout<NDim = ConstRank<M>>;
 
-    fn reshape<const M: usize>(self, target: ShapeN<M>) -> Option<Self::Reshaped<M>>;
+    fn reshape<P: Translate, const M: usize>(
+        this: InBounds<P, Self>,
+        target: ShapeN<M>,
+    ) -> Option<InBounds<P, Self::Reshaped<M>>>;
 }
 
 #[cfg(feature = "alloc")]
-pub trait ReshapeDyn: Layout {
+pub trait ReshapeDyn: Layout + Sized {
     type Reshaped: Layout<NDim = DynRank>;
 
-    fn reshape_dyn(self, target: ShapeDyn) -> Option<Self::Reshaped>;
+    fn reshape_dyn<P: Translate>(
+        this: InBounds<P, Self>,
+        target: ShapeDyn,
+    ) -> Option<InBounds<P, Self::Reshaped>>;
 }
 
 pub trait SelectAxis: Ranked {
@@ -143,45 +193,45 @@ impl<T> AxisSelection<T> {
     }
 }
 
-impl<T: SliceAxis> AxisSelection<T> {
-    pub fn slice<R: Into<AxisRange>>(self, range: R) -> Option<(T::Sliced, isize)> {
-        self.target.slice_axis(self.axis, range.into())
+impl<P: Translate, T: SliceAxis> AxisSelection<InBounds<P, T>> {
+    pub fn slice<R: Into<AxisRange>>(self, range: R) -> Option<InBounds<P, T::Sliced>> {
+        T::slice_axis(self.target, self.axis, range.into())
     }
 }
 
-impl<T: InvertAxis> AxisSelection<T> {
-    pub fn invert(self) -> Option<(T::Inverted, isize)> {
-        self.target.invert_axis(self.axis)
+impl<P: Translate, T: InvertAxis> AxisSelection<InBounds<P, T>> {
+    pub fn invert(self) -> Option<InBounds<P, T::Inverted>> {
+        T::invert_axis(self.target, self.axis)
     }
 }
 
-impl<T: SplitAt> AxisSelection<T> {
-    pub fn split_at(self, index: usize) -> Option<SplitLayouts<T::Part>> {
-        self.target.split_at(self.axis, index)
+impl<P: Translate, T: StepAxis> AxisSelection<InBounds<P, T>> {
+    pub fn step(self, step: isize) -> Option<InBounds<P, T::Stepped>> {
+        T::step_axis(self.target, self.axis, step)
     }
 }
 
-impl<T: StepAxis> AxisSelection<T> {
-    pub fn step(self, step: isize) -> Option<(T::Stepped, isize)> {
-        self.target.step_axis(self.axis, step)
+impl<P: Translate, T: IndexAxis> AxisSelection<InBounds<P, T>> {
+    pub fn index(self, index: usize) -> Option<InBounds<P, T::Indexed>> {
+        T::index_axis(self.target, self.axis, index)
     }
 }
 
-impl<T: SplitAxis> AxisSelection<T> {
-    pub fn split(self) -> Option<(T::Origins, T::Body)> {
-        self.target.split_axis(self.axis)
+impl<P: Translate, T: MergeAxes> AxisSelection<InBounds<P, T>> {
+    pub fn merge_into(self, into: usize) -> Option<InBounds<P, T::Merged>> {
+        T::merge_axes(self.target, self.axis, into)
     }
 }
 
-impl<T: IndexAxis> AxisSelection<T> {
-    pub fn index(self, index: usize) -> Option<(T::Indexed, isize)> {
-        self.target.index_axis(self.axis, index)
+impl<P: Translate, T: SplitAt> AxisSelection<InBounds<P, T>> {
+    pub fn split_at(self, index: usize) -> Option<InBoundsPair<P, T::Part, T::Part>> {
+        T::split_at(self.target, self.axis, index)
     }
 }
 
-impl<T: MergeAxes> AxisSelection<T> {
-    pub fn merge_into(self, into: usize) -> Option<T::Merged> {
-        self.target.merge_axes(self.axis, into)
+impl<P: Translate, T: SplitAxis> AxisSelection<InBounds<P, T>> {
+    pub fn split(self) -> Option<InBoundsPair<P, T::Origins, T::Body>> {
+        T::split_axis(self.target, self.axis)
     }
 }
 

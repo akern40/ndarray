@@ -1,15 +1,16 @@
 use core::fmt;
 use core::iter::FusedIterator;
-use core::marker::PhantomData;
 use core::mem;
 
 use nd_layout::{
-    AxisChunkPlan, AxisChunks, AxisStrides, AxisWindows, IndexAxis, Indices, IterInOrder, Lanes,
-    Layout, Offsets, Order, Shape, StepAxis, Traverse, fold_disjoint_runs, fold_runs,
+    AxisChunkPlan, AxisChunks, AxisStrides, AxisWindows, Extent, InBounds, IndexAxis, Indices,
+    IterInOrder, Lanes, Layout, Offsets, Order, Shape, SplitAt, StepAxis, TilePlan, Traverse,
+    fold_disjoint_runs, fold_runs,
 };
 use nd_storage::{Cursor, CursorMut};
 
-use crate::{ArrayRef, ArrayView, ArrayViewMut, Indexed};
+use crate::placed::{Exclusive, Placed, Shared, split_outer, step_outer};
+use crate::{ArrayRef, ArrayView, ArrayViewMut, Indexed, Pair};
 
 enum TileState<OuterL: Layout> {
     Fresh(OuterL),
@@ -97,8 +98,10 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
     where
         L: Lanes,
     {
-        let (outer, lane) = self.array.layout().lanes_plan(self.axis)?.into_parts();
-        Some(Tiles::new(self.array.cursor(), outer, lane))
+        let plan = self
+            .array
+            .shared_plan(|array| array.lanes_plan(self.axis))?;
+        Some(Tiles::new(plan))
     }
 
     #[inline]
@@ -122,9 +125,8 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
     {
         let plan = self
             .array
-            .layout()
-            .axis_chunks_plan(self.axis, chunk_size)?;
-        Some(AxisChunksIter::new(self.array.cursor(), plan))
+            .shared_plan(|array| array.axis_chunks_plan(self.axis, chunk_size))?;
+        Some(AxisChunksIter::new(plan))
     }
 
     #[inline]
@@ -146,12 +148,10 @@ impl<'a, C: Cursor, L: Layout> AxisView<'a, C, L> {
     where
         L: AxisWindows,
     {
-        let (outer, inner) = self
+        let plan = self
             .array
-            .layout()
-            .axis_windows_plan(self.axis, window_size)?
-            .into_parts();
-        Some(Tiles::new(self.array.cursor(), outer, inner))
+            .shared_plan(|array| array.axis_windows_plan(self.axis, window_size))?;
+        Some(Tiles::new(plan))
     }
 
     #[inline]
@@ -220,8 +220,9 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
     where
         L: Lanes,
     {
-        let (outer, lane) = self.array.layout().lanes_plan(self.axis)?.into_parts();
-        Some(unsafe { TilesMut::new(self.array.cursor(), outer, lane) })
+        let axis = self.axis;
+        let plan = self.array.exclusive_plan(|array| array.lanes_plan(axis))?;
+        Some(TilesMut::new(plan))
     }
 
     #[inline]
@@ -243,11 +244,11 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
     where
         L: AxisChunks,
     {
+        let axis = self.axis;
         let plan = self
             .array
-            .layout()
-            .axis_chunks_plan(self.axis, chunk_size)?;
-        Some(unsafe { AxisChunksIterMut::new(self.array.cursor(), plan) })
+            .exclusive_plan(|array| array.axis_chunks_plan(axis, chunk_size))?;
+        Some(AxisChunksIterMut::new(plan))
     }
 
     #[inline]
@@ -269,12 +270,11 @@ impl<'a, C: CursorMut, L: Layout> AxisViewMut<'a, C, L> {
     where
         L: AxisWindows,
     {
-        let (outer, inner) = self
+        let axis = self.axis;
+        let plan = self
             .array
-            .layout()
-            .axis_windows_plan(self.axis, window_size)?
-            .into_parts();
-        Some(unsafe { WindowsMut::new(self.array.cursor(), outer, inner, Order::RowMajor) })
+            .exclusive_plan(|array| array.axis_windows_plan(axis, window_size))?;
+        Some(WindowsMut::new(plan, Order::RowMajor))
     }
 
     #[inline]
@@ -302,33 +302,17 @@ impl<C: CursorMut, L: Layout> fmt::Debug for AxisViewMut<'_, C, L> {
 }
 
 pub struct AxisIter<'a, C: Cursor, L: IndexAxis> {
-    cursor: C,
-    layout: &'a L,
+    array: &'a ArrayRef<C, L>,
     axis: usize,
     front: usize,
     back: usize,
 }
 
-unsafe impl<C: Cursor, L: IndexAxis> Send for AxisIter<'_, C, L>
-where
-    C::Elem: Sync,
-    L: Sync,
-{
-}
-
-unsafe impl<C: Cursor, L: IndexAxis> Sync for AxisIter<'_, C, L>
-where
-    C::Elem: Sync,
-    L: Sync,
-{
-}
-
 impl<'a, C: Cursor, L: IndexAxis> AxisIter<'a, C, L> {
     #[inline]
-    pub(crate) fn new_with_len(array: &'a ArrayRef<C, L>, axis: usize, len: usize) -> Self {
+    pub(crate) const fn new_with_len(array: &'a ArrayRef<C, L>, axis: usize, len: usize) -> Self {
         Self {
-            cursor: array.cursor(),
-            layout: array.layout(),
+            array,
             axis,
             front: 0,
             back: len,
@@ -345,22 +329,29 @@ impl<C: Cursor, L: IndexAxis> fmt::Debug for AxisIter<'_, C, L> {
     }
 }
 
+impl<'a, C: Cursor, L: IndexAxis + Clone> AxisIter<'a, C, L> {
+    #[inline]
+    fn view_at(&self, index: usize) -> Option<ArrayView<'a, C, L::Indexed>> {
+        self.array
+            .shared_plan(|array| array.as_ref().cloned().index_axis(self.axis, index))
+            .map(ArrayView::from)
+    }
+}
+
 impl<'a, C: Cursor, L: IndexAxis + Clone> Iterator for AxisIter<'a, C, L>
 where
     L::Indexed: Clone,
 {
     type Item = ArrayView<'a, C, L::Indexed>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         if self.front >= self.back {
             return None;
         }
         let index = self.front;
         self.front += 1;
-        let (sub_layout, offset) = self.layout.clone().index_axis(self.axis, index)?;
-        let mut cursor = self.cursor;
-        unsafe { cursor.advance(offset) };
-        Some(unsafe { ArrayView::from_raw_parts(cursor, sub_layout) })
+        self.view_at(index)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -376,30 +367,20 @@ where
         if self.front >= self.back {
             return init;
         }
-        if let Some((sub_layout, stride)) = self.layout.axis_uniform_step(self.axis)
-            && let Ok(start_idx) = isize::try_from(self.front)
-            && let Some(start_offset) = start_idx.checked_mul(stride)
-        {
-            let mut cursor = self.cursor;
-            unsafe { cursor.advance(start_offset) };
-            let count = self.back - self.front;
-            for i in 0..count {
-                let view = unsafe { ArrayView::from_raw_parts(cursor, sub_layout.clone()) };
-                init = f(init, view);
-                if i + 1 < count {
-                    unsafe { cursor.advance(stride) };
-                }
-            }
-            return init;
-        }
+        let plan = self.array.shared_plan(|array| array.axis_plan(self.axis));
         for index in self.front..self.back {
-            let Some((sub_layout, offset)) = self.layout.clone().index_axis(self.axis, index)
-            else {
+            let view = match &plan {
+                Some(plan) => plan
+                    .inner()
+                    .outer()
+                    .offset(&[index])
+                    .and_then(|offset| plan.tile_at(offset))
+                    .map(ArrayView::from),
+                None => self.view_at(index),
+            };
+            let Some(view) = view else {
                 break;
             };
-            let mut cursor = self.cursor;
-            unsafe { cursor.advance(offset) };
-            let view = unsafe { ArrayView::from_raw_parts(cursor, sub_layout) };
             init = f(init, view);
         }
         init
@@ -415,10 +396,7 @@ where
             return None;
         }
         self.back -= 1;
-        let (sub_layout, offset) = self.layout.clone().index_axis(self.axis, self.back)?;
-        let mut cursor = self.cursor;
-        unsafe { cursor.advance(offset) };
-        Some(unsafe { ArrayView::from_raw_parts(cursor, sub_layout) })
+        self.view_at(self.back)
     }
 }
 
@@ -430,41 +408,36 @@ impl<C: Cursor, L: IndexAxis + Clone> ExactSizeIterator for AxisIter<'_, C, L> w
 impl<C: Cursor, L: IndexAxis + Clone> FusedIterator for AxisIter<'_, C, L> where L::Indexed: Clone {}
 
 pub struct AxisIterMut<'a, C: CursorMut, L: IndexAxis> {
-    cursor: C,
-    layout: &'a L,
+    array: Exclusive<'a, C, &'a L>,
     axis: usize,
     front: usize,
     back: usize,
-    _marker: PhantomData<&'a mut C>,
-}
-
-unsafe impl<C: CursorMut, L: IndexAxis> Send for AxisIterMut<'_, C, L>
-where
-    C::Elem: Send,
-    L: Sync,
-{
-}
-
-unsafe impl<C: CursorMut, L: IndexAxis> Sync for AxisIterMut<'_, C, L>
-where
-    C::Elem: Sync,
-    L: Sync,
-{
 }
 
 impl<'a, C: CursorMut, L: IndexAxis> AxisIterMut<'a, C, L> {
     #[inline]
-    pub(crate) fn new_with_len(array: &'a mut ArrayRef<C, L>, axis: usize, len: usize) -> Self {
-        let cursor = array.cursor();
-        let layout = array.layout();
+    pub(crate) const fn new_with_len(
+        array: &'a mut ArrayRef<C, L>,
+        axis: usize,
+        len: usize,
+    ) -> Self {
         Self {
-            cursor,
-            layout,
+            array: array.exclusive_layout(),
             axis,
             front: 0,
             back: len,
-            _marker: PhantomData,
         }
+    }
+}
+
+impl<'a, C: CursorMut, L: IndexAxis + Clone> AxisIterMut<'a, C, L> {
+    #[inline]
+    fn view_at(&self, index: usize) -> Option<ArrayViewMut<'a, C, L::Indexed>> {
+        let part = unsafe {
+            self.array
+                .part_unchecked(|array| array.cloned().index_axis(self.axis, index))
+        };
+        part.map(ArrayViewMut::from)
     }
 }
 
@@ -483,16 +456,14 @@ where
 {
     type Item = ArrayViewMut<'a, C, L::Indexed>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         if self.front >= self.back {
             return None;
         }
         let index = self.front;
         self.front += 1;
-        let (sub_layout, offset) = self.layout.clone().index_axis(self.axis, index)?;
-        let mut cursor = self.cursor;
-        unsafe { cursor.advance(offset) };
-        Some(unsafe { ArrayViewMut::from_raw_parts(cursor, sub_layout) })
+        self.view_at(index)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -508,30 +479,23 @@ where
         if self.front >= self.back {
             return init;
         }
-        if let Some((sub_layout, stride)) = self.layout.axis_uniform_step(self.axis)
-            && let Ok(start_idx) = isize::try_from(self.front)
-            && let Some(start_offset) = start_idx.checked_mul(stride)
-        {
-            let mut cursor = self.cursor;
-            unsafe { cursor.advance(start_offset) };
-            let count = self.back - self.front;
-            for i in 0..count {
-                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, sub_layout.clone()) };
-                init = f(init, view);
-                if i + 1 < count {
-                    unsafe { cursor.advance(stride) };
-                }
-            }
-            return init;
-        }
+        let plan = unsafe {
+            self.array
+                .part_unchecked(|array| array.cloned().axis_plan(self.axis))
+        };
         for index in self.front..self.back {
-            let Some((sub_layout, offset)) = self.layout.clone().index_axis(self.axis, index)
-            else {
+            let view = match &plan {
+                Some(plan) => plan
+                    .inner()
+                    .outer()
+                    .offset(&[index])
+                    .and_then(|offset| unsafe { plan.tile_unchecked(offset) })
+                    .map(ArrayViewMut::from),
+                None => self.view_at(index),
+            };
+            let Some(view) = view else {
                 break;
             };
-            let mut cursor = self.cursor;
-            unsafe { cursor.advance(offset) };
-            let view = unsafe { ArrayViewMut::from_raw_parts(cursor, sub_layout) };
             init = f(init, view);
         }
         init
@@ -547,10 +511,7 @@ where
             return None;
         }
         self.back -= 1;
-        let (sub_layout, offset) = self.layout.clone().index_axis(self.axis, self.back)?;
-        let mut cursor = self.cursor;
-        unsafe { cursor.advance(offset) };
-        Some(unsafe { ArrayViewMut::from_raw_parts(cursor, sub_layout) })
+        self.view_at(self.back)
     }
 }
 
@@ -564,54 +525,19 @@ impl<C: CursorMut, L: IndexAxis + Clone> FusedIterator for AxisIterMut<'_, C, L>
 {
 }
 
-unsafe fn step_tile_outer<C: Cursor, OuterL: StepAxis<Stepped = OuterL>>(
-    mut cursor: C,
-    mut outer: OuterL,
-    steps: &[isize],
-) -> Option<(C, OuterL)> {
-    if steps.len() != outer.ndim() {
-        return None;
-    }
-    for (axis, &step) in steps.iter().enumerate() {
-        let (stepped, translation) = outer.step_axis(axis, step)?;
-        unsafe { cursor.advance(translation) };
-        outer = stepped;
-    }
-    Some((cursor, outer))
-}
-
 pub struct Tiles<'a, C: Cursor, OuterL: Layout, InnerL: Layout> {
-    cursor: C,
-    outer: OuterL,
-    inner: InnerL,
-    _marker: PhantomData<&'a C>,
-}
-
-unsafe impl<C: Cursor, OuterL: Layout, InnerL: Layout> Send for Tiles<'_, C, OuterL, InnerL>
-where
-    C::Elem: Sync,
-    OuterL: Send,
-    InnerL: Send,
-{
-}
-
-unsafe impl<C: Cursor, OuterL: Layout, InnerL: Layout> Sync for Tiles<'_, C, OuterL, InnerL>
-where
-    C::Elem: Sync,
-    OuterL: Sync,
-    InnerL: Sync,
-{
+    plan: Shared<'a, C, TilePlan<OuterL, InnerL>>,
 }
 
 impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL> {
     #[inline]
-    pub(crate) const fn new(cursor: C, outer: OuterL, inner: InnerL) -> Self {
-        Self {
-            cursor,
-            outer,
-            inner,
-            _marker: PhantomData,
-        }
+    pub(crate) const fn new(plan: Shared<'a, C, TilePlan<OuterL, InnerL>>) -> Self {
+        Self { plan }
+    }
+
+    #[inline]
+    pub(crate) fn into_plan(self) -> Shared<'a, C, TilePlan<OuterL, InnerL>> {
+        self.plan
     }
 
     #[inline]
@@ -623,10 +549,10 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
     where
         OuterL: StepAxis,
     {
-        let (stepped, translation) = self.outer.step_axis(axis, step)?;
-        let mut cursor = self.cursor;
-        unsafe { cursor.advance(translation) };
-        Some(Tiles::new(cursor, stepped, self.inner))
+        let plan = self
+            .plan
+            .narrow(|plan| plan.try_map_outer(|outer| outer.step_axis(axis, step)))?;
+        Some(Tiles::new(plan))
     }
 
     #[inline]
@@ -635,7 +561,7 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
     where
         OuterL: StepAxis,
     {
-        let ndim = self.outer.ndim();
+        let ndim = self.outer().ndim();
         let Some(tiles) = self.try_step_axis(axis, step) else {
             panic_invalid_axis_step(axis, step, ndim);
         };
@@ -647,8 +573,8 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
     where
         OuterL: StepAxis<Stepped = OuterL>,
     {
-        let (cursor, outer) = unsafe { step_tile_outer(self.cursor, self.outer, steps) }?;
-        Some(Self::new(cursor, outer, self.inner))
+        let plan = self.plan.narrow(|plan| step_outer(plan, steps))?;
+        Some(Self::new(plan))
     }
 
     #[inline]
@@ -658,7 +584,7 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
     where
         OuterL: StepAxis<Stepped = OuterL>,
     {
-        let ndim = self.outer.ndim();
+        let ndim = self.outer().ndim();
         let Some(tiles) = self.try_step(steps) else {
             panic_invalid_tile_steps(steps, ndim);
         };
@@ -667,12 +593,12 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
 
     #[inline]
     pub fn shape(&self) -> &OuterL::Shape {
-        self.outer.shape()
+        self.outer().shape()
     }
 
     #[inline]
     pub const fn outer(&self) -> &OuterL {
-        &self.outer
+        self.plan.inner().outer()
     }
 
     #[inline]
@@ -680,22 +606,26 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
     where
         OuterL: AxisStrides,
     {
-        self.outer.axis_stride(axis)
+        self.outer().axis_stride(axis)
     }
 
     #[inline]
     pub fn is_unique(&self) -> bool {
-        self.outer.is_unique()
+        self.outer().is_unique()
     }
 
     #[inline]
     pub fn into_raw_parts(self) -> (C, OuterL, InnerL) {
-        (self.cursor, self.outer, self.inner)
+        let (origin, plan) = self.plan.into_placed().into_parts();
+        let (outer, inner) = plan.into_parts();
+        (origin.cursor(), outer, inner)
     }
 
     #[inline]
     pub const unsafe fn from_raw_parts(cursor: C, outer: OuterL, inner: InnerL) -> Self {
-        Self::new(cursor, outer, inner)
+        let plan = TilePlan::new(outer, inner);
+        let placed = unsafe { InBounds::new_unchecked(Placed::new(cursor), plan) };
+        Self::new(unsafe { Shared::new(placed) })
     }
 
     #[inline]
@@ -704,11 +634,20 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> Tiles<'a, C, OuterL, InnerL>
         OuterL::Shape: Clone,
         Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
     {
-        let indices = Indices::from(self.outer.shape().clone()).iter_in(order);
-        Indexed::new(
-            TileIter::new(self.cursor, self.outer, self.inner, order),
-            indices,
-        )
+        let indices = Indices::from(self.outer().shape().clone()).iter_in(order);
+        Indexed::new(TileIter::new(self.plan, order), indices)
+    }
+}
+
+impl<'a, C: Cursor, OuterL: SplitAt, InnerL: Layout + Clone> Tiles<'a, C, OuterL, InnerL> {
+    #[inline]
+    pub fn try_split_at(
+        self,
+        axis: usize,
+        index: usize,
+    ) -> Option<Pair<Tiles<'a, C, OuterL::Part, InnerL>>> {
+        let (left, right) = self.plan.split(|plan| split_outer(plan, axis, index))?;
+        Some((Tiles::new(left), Tiles::new(right)))
     }
 }
 
@@ -721,48 +660,27 @@ impl<C: Cursor, OuterL: Layout, InnerL: Layout> fmt::Debug for Tiles<'_, C, Oute
 impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout + Clone> Tiles<'a, C, OuterL, InnerL> {
     #[inline]
     pub fn into_iter_in(self, order: Order) -> TileIter<'a, C, OuterL, InnerL> {
-        TileIter::new(self.cursor, self.outer, self.inner, order)
+        TileIter::new(self.plan, order)
     }
 }
 
 pub struct TileIter<'a, C: Cursor, OuterL: Layout, InnerL: Layout> {
-    cursor: C,
+    tiles: Shared<'a, C, TilePlan<Option<Extent>, InnerL>>,
     outer: TileState<OuterL>,
-    inner: InnerL,
     remaining: Option<usize>,
     order: Order,
-    _marker: PhantomData<&'a C>,
 }
 
-unsafe impl<C: Cursor, OuterL: Layout, InnerL: Layout> Send for TileIter<'_, C, OuterL, InnerL>
-where
-    C::Elem: Sync,
-    OuterL: Send,
-    Offsets<OuterL>: Send,
-    InnerL: Send,
-{
-}
-
-unsafe impl<C: Cursor, OuterL: Layout, InnerL: Layout> Sync for TileIter<'_, C, OuterL, InnerL>
-where
-    C::Elem: Sync,
-    OuterL: Sync,
-    Offsets<OuterL>: Sync,
-    InnerL: Sync,
-{
-}
-
-impl<C: Cursor, OuterL: Layout, InnerL: Layout> TileIter<'_, C, OuterL, InnerL> {
+impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout> TileIter<'a, C, OuterL, InnerL> {
     #[inline]
-    pub(crate) fn new(cursor: C, outer: OuterL, inner: InnerL, order: Order) -> Self {
+    pub(crate) fn new(plan: Shared<'a, C, TilePlan<OuterL, InnerL>>, order: Order) -> Self {
+        let (tiles, outer) = plan.into_spanned();
         let remaining = outer.shape().size();
         Self {
-            cursor,
+            tiles,
             outer: TileState::Fresh(outer),
-            inner,
             remaining,
             order,
-            _marker: PhantomData,
         }
     }
 }
@@ -785,9 +703,7 @@ impl<'a, C: Cursor, OuterL: Traverse, InnerL: Layout + Clone> Iterator
         if let Some(rem) = &mut self.remaining {
             *rem = rem.saturating_sub(1);
         }
-        let mut cursor = self.cursor;
-        unsafe { cursor.advance(offset) };
-        Some(unsafe { ArrayView::from_raw_parts(cursor, self.inner.clone()) })
+        self.tiles.tile_at(offset).map(ArrayView::from)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -799,28 +715,21 @@ impl<'a, C: Cursor, OuterL: Traverse, InnerL: Layout + Clone> Iterator
     where
         F: FnMut(B, Self::Item) -> B,
     {
-        let base = self.cursor;
-        let inner = self.inner;
-        let order = self.order;
+        let tiles = self.tiles;
         match self.outer {
-            TileState::Fresh(outer) => fold_runs(&outer, Some(order), init, |mut acc, run| {
-                let mut cursor = base;
-                unsafe { cursor.advance(run.offset) };
-                for i in 0..run.len {
-                    let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
-                    acc = f(acc, view);
-                    if i + 1 < run.len {
-                        unsafe { cursor.advance(run.stride) };
-                    }
-                }
-                acc
+            TileState::Fresh(outer) => fold_runs(&outer, Some(self.order), init, |acc, run| {
+                run.offsets()
+                    .fold(acc, |acc, offset| match tiles.tile_at(offset) {
+                        Some(tile) => f(acc, ArrayView::from(tile)),
+                        None => acc,
+                    })
             }),
-            TileState::Iterating(offsets) => offsets.fold(init, |acc, offset| {
-                let mut cursor = base;
-                unsafe { cursor.advance(offset) };
-                let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
-                f(acc, view)
-            }),
+            TileState::Iterating(offsets) => {
+                offsets.fold(init, |acc, offset| match tiles.tile_at(offset) {
+                    Some(tile) => f(acc, ArrayView::from(tile)),
+                    None => acc,
+                })
+            }
             TileState::Done => init,
         }
     }
@@ -832,37 +741,18 @@ impl<C: Cursor, OuterL: Traverse, InnerL: Layout + Clone> FusedIterator
 }
 
 pub struct TilesMut<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> {
-    cursor: C,
-    outer: OuterL,
-    inner: InnerL,
-    _marker: PhantomData<&'a mut C>,
-}
-
-unsafe impl<C: CursorMut, OuterL: Layout, InnerL: Layout> Send for TilesMut<'_, C, OuterL, InnerL>
-where
-    C::Elem: Send,
-    OuterL: Send,
-    InnerL: Send,
-{
-}
-
-unsafe impl<C: CursorMut, OuterL: Layout, InnerL: Layout> Sync for TilesMut<'_, C, OuterL, InnerL>
-where
-    C::Elem: Sync,
-    OuterL: Sync,
-    InnerL: Sync,
-{
+    plan: Exclusive<'a, C, TilePlan<OuterL, InnerL>>,
 }
 
 impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, InnerL> {
     #[inline]
-    pub(crate) const unsafe fn new(cursor: C, outer: OuterL, inner: InnerL) -> Self {
-        Self {
-            cursor,
-            outer,
-            inner,
-            _marker: PhantomData,
-        }
+    pub(crate) const fn new(plan: Exclusive<'a, C, TilePlan<OuterL, InnerL>>) -> Self {
+        Self { plan }
+    }
+
+    #[inline]
+    pub(crate) fn into_plan(self) -> Exclusive<'a, C, TilePlan<OuterL, InnerL>> {
+        self.plan
     }
 
     #[inline]
@@ -874,10 +764,10 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
     where
         OuterL: StepAxis,
     {
-        let (stepped, translation) = self.outer.step_axis(axis, step)?;
-        let mut cursor = self.cursor;
-        unsafe { cursor.advance(translation) };
-        Some(unsafe { TilesMut::new(cursor, stepped, self.inner) })
+        let plan = self
+            .plan
+            .narrow(|plan| plan.try_map_outer(|outer| outer.step_axis(axis, step)))?;
+        Some(TilesMut::new(plan))
     }
 
     #[inline]
@@ -886,7 +776,7 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
     where
         OuterL: StepAxis,
     {
-        let ndim = self.outer.ndim();
+        let ndim = self.outer().ndim();
         let Some(tiles) = self.try_step_axis(axis, step) else {
             panic_invalid_axis_step(axis, step, ndim);
         };
@@ -898,8 +788,8 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
     where
         OuterL: StepAxis<Stepped = OuterL>,
     {
-        let (cursor, outer) = unsafe { step_tile_outer(self.cursor, self.outer, steps) }?;
-        Some(unsafe { Self::new(cursor, outer, self.inner) })
+        let plan = self.plan.narrow(|plan| step_outer(plan, steps))?;
+        Some(Self::new(plan))
     }
 
     #[inline]
@@ -909,7 +799,7 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
     where
         OuterL: StepAxis<Stepped = OuterL>,
     {
-        let ndim = self.outer.ndim();
+        let ndim = self.outer().ndim();
         let Some(tiles) = self.try_step(steps) else {
             panic_invalid_tile_steps(steps, ndim);
         };
@@ -918,12 +808,12 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
 
     #[inline]
     pub fn shape(&self) -> &OuterL::Shape {
-        self.outer.shape()
+        self.outer().shape()
     }
 
     #[inline]
     pub const fn outer(&self) -> &OuterL {
-        &self.outer
+        self.plan.inner().outer()
     }
 
     #[inline]
@@ -931,22 +821,26 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
     where
         OuterL: AxisStrides,
     {
-        self.outer.axis_stride(axis)
+        self.outer().axis_stride(axis)
     }
 
     #[inline]
     pub fn is_unique(&self) -> bool {
-        self.outer.is_unique()
+        self.outer().is_unique()
     }
 
     #[inline]
     pub fn into_raw_parts(self) -> (C, OuterL, InnerL) {
-        (self.cursor, self.outer, self.inner)
+        let (origin, plan) = self.plan.into_placed().into_parts();
+        let (outer, inner) = plan.into_parts();
+        (origin.cursor(), outer, inner)
     }
 
     #[inline]
     pub const unsafe fn from_raw_parts(cursor: C, outer: OuterL, inner: InnerL) -> Self {
-        unsafe { Self::new(cursor, outer, inner) }
+        let plan = TilePlan::new(outer, inner);
+        let placed = unsafe { InBounds::new_unchecked(Placed::new(cursor), plan) };
+        Self::new(unsafe { Exclusive::new(placed) })
     }
 
     #[inline]
@@ -955,9 +849,23 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TilesMut<'a, C, OuterL, I
         OuterL::Shape: Clone,
         Indices<OuterL::Shape>: From<OuterL::Shape> + IterInOrder<OuterL::Shape>,
     {
-        let indices = Indices::from(self.outer.shape().clone()).iter_in(order);
-        let iter = unsafe { TileIterMut::new(self.cursor, self.outer, self.inner, order) };
-        Indexed::new(iter, indices)
+        let indices = Indices::from(self.outer().shape().clone()).iter_in(order);
+        Indexed::new(TileIterMut::new(self.plan, order), indices)
+    }
+}
+
+impl<'a, C: CursorMut, OuterL: SplitAt, InnerL: Layout + Clone> TilesMut<'a, C, OuterL, InnerL> {
+    #[inline]
+    pub fn try_split_at(
+        self,
+        axis: usize,
+        index: usize,
+    ) -> Option<Pair<TilesMut<'a, C, OuterL::Part, InnerL>>> {
+        let (left, right) = unsafe {
+            self.plan
+                .split_unchecked(|plan| split_outer(plan, axis, index))
+        }?;
+        Some((TilesMut::new(left), TilesMut::new(right)))
     }
 }
 
@@ -970,50 +878,27 @@ impl<C: CursorMut, OuterL: Layout, InnerL: Layout> fmt::Debug for TilesMut<'_, C
 impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout + Clone> TilesMut<'a, C, OuterL, InnerL> {
     #[inline]
     pub fn into_iter_in(self, order: Order) -> TileIterMut<'a, C, OuterL, InnerL> {
-        unsafe { TileIterMut::new(self.cursor, self.outer, self.inner, order) }
+        TileIterMut::new(self.plan, order)
     }
 }
 
 pub struct TileIterMut<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> {
-    cursor: C,
+    tiles: Exclusive<'a, C, TilePlan<Option<Extent>, InnerL>>,
     outer: TileState<OuterL>,
-    inner: InnerL,
     remaining: Option<usize>,
     order: Order,
-    _marker: PhantomData<&'a mut C>,
 }
 
-unsafe impl<C: CursorMut, OuterL: Layout, InnerL: Layout> Send
-    for TileIterMut<'_, C, OuterL, InnerL>
-where
-    C::Elem: Send,
-    OuterL: Send,
-    Offsets<OuterL>: Send,
-    InnerL: Send,
-{
-}
-
-unsafe impl<C: CursorMut, OuterL: Layout, InnerL: Layout> Sync
-    for TileIterMut<'_, C, OuterL, InnerL>
-where
-    C::Elem: Sync,
-    OuterL: Sync,
-    Offsets<OuterL>: Sync,
-    InnerL: Sync,
-{
-}
-
-impl<C: CursorMut, OuterL: Layout, InnerL: Layout> TileIterMut<'_, C, OuterL, InnerL> {
+impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> TileIterMut<'a, C, OuterL, InnerL> {
     #[inline]
-    pub(crate) unsafe fn new(cursor: C, outer: OuterL, inner: InnerL, order: Order) -> Self {
+    pub(crate) fn new(plan: Exclusive<'a, C, TilePlan<OuterL, InnerL>>, order: Order) -> Self {
+        let (tiles, outer) = plan.into_spanned();
         let remaining = outer.shape().size();
         Self {
-            cursor,
+            tiles,
             outer: TileState::Fresh(outer),
-            inner,
             remaining,
             order,
-            _marker: PhantomData,
         }
     }
 }
@@ -1038,9 +923,8 @@ impl<'a, C: CursorMut, OuterL: Traverse, InnerL: Layout + Clone> Iterator
         if let Some(rem) = &mut self.remaining {
             *rem = rem.saturating_sub(1);
         }
-        let mut cursor = self.cursor;
-        unsafe { cursor.advance(offset) };
-        Some(unsafe { ArrayViewMut::from_raw_parts(cursor, self.inner.clone()) })
+        let tile = unsafe { self.tiles.tile_unchecked(offset) };
+        tile.map(ArrayViewMut::from)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -1052,29 +936,23 @@ impl<'a, C: CursorMut, OuterL: Traverse, InnerL: Layout + Clone> Iterator
     where
         F: FnMut(B, Self::Item) -> B,
     {
-        let base = self.cursor;
-        let inner = self.inner;
-        let order = self.order;
+        let tiles = self.tiles;
         match self.outer {
             TileState::Fresh(outer) => {
-                fold_disjoint_runs(&outer, Some(order), init, |mut acc, run| {
-                    let mut cursor = base;
-                    unsafe { cursor.advance(run.offset) };
-                    for i in 0..run.len {
-                        let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
-                        acc = f(acc, view);
-                        if i + 1 < run.len {
-                            unsafe { cursor.advance(run.stride) };
+                fold_disjoint_runs(&outer, Some(self.order), init, |acc, run| {
+                    run.offsets().fold(acc, |acc, offset| {
+                        match unsafe { tiles.tile_unchecked(offset) } {
+                            Some(tile) => f(acc, ArrayViewMut::from(tile)),
+                            None => acc,
                         }
-                    }
-                    acc
+                    })
                 })
             }
             TileState::Iterating(offsets) => offsets.fold(init, |acc, offset| {
-                let mut cursor = base;
-                unsafe { cursor.advance(offset) };
-                let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
-                f(acc, view)
+                match unsafe { tiles.tile_unchecked(offset) } {
+                    Some(tile) => f(acc, ArrayViewMut::from(tile)),
+                    None => acc,
+                }
             }),
             TileState::Done => init,
         }
@@ -1087,44 +965,31 @@ impl<C: CursorMut, OuterL: Traverse, InnerL: Layout + Clone> FusedIterator
 }
 
 pub struct WindowsMut<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> {
-    cursor: C,
+    tiles: Exclusive<'a, C, TilePlan<Option<Extent>, InnerL>>,
     outer: TileState<OuterL>,
-    inner: InnerL,
     remaining: Option<usize>,
     order: Order,
-    _marker: PhantomData<&'a mut C>,
-}
-
-unsafe impl<C: CursorMut, OuterL: Layout, InnerL: Layout> Send for WindowsMut<'_, C, OuterL, InnerL>
-where
-    C::Elem: Send,
-    OuterL: Send,
-    Offsets<OuterL>: Send,
-    InnerL: Send,
-{
-}
-
-unsafe impl<C: CursorMut, OuterL: Layout, InnerL: Layout> Sync for WindowsMut<'_, C, OuterL, InnerL>
-where
-    C::Elem: Sync,
-    OuterL: Sync,
-    Offsets<OuterL>: Sync,
-    InnerL: Sync,
-{
 }
 
 impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL, InnerL> {
     #[inline]
-    pub(crate) unsafe fn new(cursor: C, outer: OuterL, inner: InnerL, order: Order) -> Self {
+    pub(crate) fn new(plan: Exclusive<'a, C, TilePlan<OuterL, InnerL>>, order: Order) -> Self {
+        let (tiles, outer) = plan.into_spanned();
         let remaining = outer.shape().size();
         Self {
-            cursor,
+            tiles,
             outer: TileState::Fresh(outer),
-            inner,
             remaining,
             order,
-            _marker: PhantomData,
         }
+    }
+
+    #[inline]
+    fn into_fresh(self) -> Option<Exclusive<'a, C, TilePlan<OuterL, InnerL>>> {
+        let TileState::Fresh(outer) = self.outer else {
+            return None;
+        };
+        unsafe { self.tiles.with_outer(outer) }
     }
 
     #[inline]
@@ -1136,13 +1001,11 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
     where
         OuterL: StepAxis,
     {
-        let TileState::Fresh(outer) = self.outer else {
-            return None;
-        };
-        let (stepped, translation) = outer.step_axis(axis, step)?;
-        let mut cursor = self.cursor;
-        unsafe { cursor.advance(translation) };
-        Some(unsafe { WindowsMut::new(cursor, stepped, self.inner, self.order) })
+        let order = self.order;
+        let plan = self
+            .into_fresh()?
+            .narrow(|plan| plan.try_map_outer(|outer| outer.step_axis(axis, step)))?;
+        Some(WindowsMut::new(plan, order))
     }
 
     #[inline]
@@ -1151,16 +1014,14 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
     where
         OuterL: StepAxis,
     {
-        let TileState::Fresh(outer) = self.outer else {
+        let TileState::Fresh(outer) = &self.outer else {
             panic_windows_mut_consumed("step_axis");
         };
         let ndim = outer.ndim();
-        let Some((stepped, translation)) = outer.step_axis(axis, step) else {
+        let Some(windows) = self.try_step_axis(axis, step) else {
             panic_invalid_axis_step(axis, step, ndim);
         };
-        let mut cursor = self.cursor;
-        unsafe { cursor.advance(translation) };
-        unsafe { WindowsMut::new(cursor, stepped, self.inner, self.order) }
+        windows
     }
 
     #[inline]
@@ -1168,11 +1029,9 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
     where
         OuterL: StepAxis<Stepped = OuterL>,
     {
-        let TileState::Fresh(outer) = self.outer else {
-            return None;
-        };
-        let (cursor, outer) = unsafe { step_tile_outer(self.cursor, outer, steps) }?;
-        Some(unsafe { Self::new(cursor, outer, self.inner, self.order) })
+        let order = self.order;
+        let plan = self.into_fresh()?.narrow(|plan| step_outer(plan, steps))?;
+        Some(Self::new(plan, order))
     }
 
     #[inline]
@@ -1182,14 +1041,14 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
     where
         OuterL: StepAxis<Stepped = OuterL>,
     {
-        let TileState::Fresh(outer) = self.outer else {
+        let TileState::Fresh(outer) = &self.outer else {
             panic_windows_mut_consumed("step");
         };
         let ndim = outer.ndim();
-        let Some((cursor, outer)) = (unsafe { step_tile_outer(self.cursor, outer, steps) }) else {
+        let Some(windows) = self.try_step(steps) else {
             panic_invalid_tile_steps(steps, ndim);
         };
-        unsafe { Self::new(cursor, outer, self.inner, self.order) }
+        windows
     }
 
     pub const fn remaining(&self) -> Option<usize> {
@@ -1205,9 +1064,8 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
         if let Some(rem) = &mut self.remaining {
             *rem = rem.saturating_sub(1);
         }
-        let mut cursor = self.cursor;
-        unsafe { cursor.advance(offset) };
-        Some(unsafe { ArrayViewMut::from_raw_parts(cursor, self.inner.clone()) })
+        let tile = unsafe { self.tiles.tile_unchecked(offset) };
+        tile.map(ArrayViewMut::from)
     }
 
     #[inline]
@@ -1217,31 +1075,19 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
         F: FnMut(ArrayViewMut<'_, C, InnerL>),
         OuterL: Traverse,
     {
-        let base = self.cursor;
-        let inner = &self.inner;
-        let order = self.order;
+        let tiles = &self.tiles;
+        let mut visit = |offset| {
+            if let Some(tile) = unsafe { tiles.tile_unchecked(offset) } {
+                f(ArrayViewMut::from(tile));
+            }
+        };
         match mem::replace(&mut self.outer, TileState::Done) {
             TileState::Fresh(outer) => {
-                fold_disjoint_runs(&outer, Some(order), (), |(), run| {
-                    let mut cursor = base;
-                    unsafe { cursor.advance(run.offset) };
-                    for i in 0..run.len {
-                        let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
-                        f(view);
-                        if i + 1 < run.len {
-                            unsafe { cursor.advance(run.stride) };
-                        }
-                    }
+                fold_disjoint_runs(&outer, Some(self.order), (), |(), run| {
+                    run.offsets().for_each(&mut visit);
                 });
             }
-            TileState::Iterating(offsets) => {
-                offsets.fold((), |(), offset| {
-                    let mut cursor = base;
-                    unsafe { cursor.advance(offset) };
-                    let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
-                    f(view);
-                });
-            }
+            TileState::Iterating(offsets) => offsets.for_each(visit),
             TileState::Done => {}
         }
         self.remaining = Some(0);
@@ -1259,37 +1105,28 @@ impl<C: CursorMut, OuterL: Layout, InnerL: Layout> fmt::Debug
 }
 
 pub struct AxisChunksIter<'a, C: Cursor, L: Layout> {
-    cursor: C,
-    plan: AxisChunkPlan<L>,
+    plan: Shared<'a, C, AxisChunkPlan<L>>,
     front: usize,
     back: usize,
-    _marker: PhantomData<&'a C>,
 }
 
-unsafe impl<C: Cursor, L: Layout> Send for AxisChunksIter<'_, C, L>
-where
-    C::Elem: Sync,
-    L: Send,
-{
-}
-
-unsafe impl<C: Cursor, L: Layout> Sync for AxisChunksIter<'_, C, L>
-where
-    C::Elem: Sync,
-    L: Sync,
-{
-}
-
-impl<C: Cursor, L: Layout> AxisChunksIter<'_, C, L> {
-    pub(crate) const fn new(cursor: C, plan: AxisChunkPlan<L>) -> Self {
-        let back = plan.len();
+impl<'a, C: Cursor, L: Layout> AxisChunksIter<'a, C, L> {
+    pub(crate) const fn new(plan: Shared<'a, C, AxisChunkPlan<L>>) -> Self {
+        let back = plan.inner().len();
         Self {
-            cursor,
             plan,
             front: 0,
             back,
-            _marker: PhantomData,
         }
+    }
+
+    #[inline]
+    fn view_at(&self, index: usize) -> Option<ArrayView<'a, C, L>>
+    where
+        L: Clone,
+    {
+        let chunk = self.plan.chunk_at(index)?;
+        Some(ArrayView::from(chunk))
     }
 }
 
@@ -1310,10 +1147,7 @@ impl<'a, C: Cursor, L: Layout + Clone> Iterator for AxisChunksIter<'a, C, L> {
         }
         let index = self.front;
         self.front += 1;
-        let (chunk_layout, offset) = self.plan.chunk_at(index)?;
-        let mut cursor = self.cursor;
-        unsafe { cursor.advance(offset) };
-        Some(unsafe { ArrayView::from_raw_parts(cursor, chunk_layout.clone()) })
+        self.view_at(index)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -1326,12 +1160,9 @@ impl<'a, C: Cursor, L: Layout + Clone> Iterator for AxisChunksIter<'a, C, L> {
         F: FnMut(B, Self::Item) -> B,
     {
         for index in self.front..self.back {
-            let Some((chunk_layout, offset)) = self.plan.chunk_at(index) else {
+            let Some(view) = self.view_at(index) else {
                 break;
             };
-            let mut cursor = self.cursor;
-            unsafe { cursor.advance(offset) };
-            let view = unsafe { ArrayView::from_raw_parts(cursor, chunk_layout.clone()) };
             init = f(init, view);
         }
         init
@@ -1344,10 +1175,7 @@ impl<C: Cursor, L: Layout + Clone> DoubleEndedIterator for AxisChunksIter<'_, C,
             return None;
         }
         self.back -= 1;
-        let (chunk_layout, offset) = self.plan.chunk_at(self.back)?;
-        let mut cursor = self.cursor;
-        unsafe { cursor.advance(offset) };
-        Some(unsafe { ArrayView::from_raw_parts(cursor, chunk_layout.clone()) })
+        self.view_at(self.back)
     }
 }
 
@@ -1356,37 +1184,28 @@ impl<C: Cursor, L: Layout + Clone> ExactSizeIterator for AxisChunksIter<'_, C, L
 impl<C: Cursor, L: Layout + Clone> FusedIterator for AxisChunksIter<'_, C, L> {}
 
 pub struct AxisChunksIterMut<'a, C: CursorMut, L: Layout> {
-    cursor: C,
-    plan: AxisChunkPlan<L>,
+    plan: Exclusive<'a, C, AxisChunkPlan<L>>,
     front: usize,
     back: usize,
-    _marker: PhantomData<&'a mut C>,
 }
 
-unsafe impl<C: CursorMut, L: Layout> Send for AxisChunksIterMut<'_, C, L>
-where
-    C::Elem: Send,
-    L: Send,
-{
-}
-
-unsafe impl<C: CursorMut, L: Layout> Sync for AxisChunksIterMut<'_, C, L>
-where
-    C::Elem: Sync,
-    L: Sync,
-{
-}
-
-impl<C: CursorMut, L: Layout> AxisChunksIterMut<'_, C, L> {
-    pub(crate) const unsafe fn new(cursor: C, plan: AxisChunkPlan<L>) -> Self {
-        let back = plan.len();
+impl<'a, C: CursorMut, L: Layout> AxisChunksIterMut<'a, C, L> {
+    pub(crate) const fn new(plan: Exclusive<'a, C, AxisChunkPlan<L>>) -> Self {
+        let back = plan.inner().len();
         Self {
-            cursor,
             plan,
             front: 0,
             back,
-            _marker: PhantomData,
         }
+    }
+
+    #[inline]
+    fn view_at(&self, index: usize) -> Option<ArrayViewMut<'a, C, L>>
+    where
+        L: Clone,
+    {
+        let chunk = unsafe { self.plan.chunk_unchecked(index) }?;
+        Some(ArrayViewMut::from(chunk))
     }
 }
 
@@ -1407,10 +1226,7 @@ impl<'a, C: CursorMut, L: Layout + Clone> Iterator for AxisChunksIterMut<'a, C, 
         }
         let index = self.front;
         self.front += 1;
-        let (chunk_layout, offset) = self.plan.chunk_at(index)?;
-        let mut cursor = self.cursor;
-        unsafe { cursor.advance(offset) };
-        Some(unsafe { ArrayViewMut::from_raw_parts(cursor, chunk_layout.clone()) })
+        self.view_at(index)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -1423,12 +1239,9 @@ impl<'a, C: CursorMut, L: Layout + Clone> Iterator for AxisChunksIterMut<'a, C, 
         F: FnMut(B, Self::Item) -> B,
     {
         for index in self.front..self.back {
-            let Some((chunk_layout, offset)) = self.plan.chunk_at(index) else {
+            let Some(view) = self.view_at(index) else {
                 break;
             };
-            let mut cursor = self.cursor;
-            unsafe { cursor.advance(offset) };
-            let view = unsafe { ArrayViewMut::from_raw_parts(cursor, chunk_layout.clone()) };
             init = f(init, view);
         }
         init
@@ -1441,10 +1254,7 @@ impl<C: CursorMut, L: Layout + Clone> DoubleEndedIterator for AxisChunksIterMut<
             return None;
         }
         self.back -= 1;
-        let (chunk_layout, offset) = self.plan.chunk_at(self.back)?;
-        let mut cursor = self.cursor;
-        unsafe { cursor.advance(offset) };
-        Some(unsafe { ArrayViewMut::from_raw_parts(cursor, chunk_layout.clone()) })
+        self.view_at(self.back)
     }
 }
 
@@ -1571,9 +1381,12 @@ mod kani_proofs {
         let Some(mut view) = ArrayViewMut::try_from_slice(&mut buf, layout, zero) else {
             return;
         };
-        let cursor = view.cursor();
-        let plan = AxisChunkPlan::new(1, layout, 0, None);
-        let chunks = unsafe { crate::AxisChunksIterMut::new(cursor, plan) };
+        let plan = view
+            .exclusive_plan(|array| {
+                array.try_derive(|&layout| Some((AxisChunkPlan::new(1, layout, 0, None), 0)))
+            })
+            .expect("single chunk covers its parent");
+        let chunks = crate::AxisChunksIterMut::new(plan);
         chunks.fold((), |(), mut chunk| {
             if let Some(cell) = chunk.get_mut(&[0]) {
                 *cell = cell.wrapping_add(1);

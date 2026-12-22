@@ -1,6 +1,8 @@
 use core::cmp::Ordering;
 
-use crate::{AffineAxis, Bounded, ConstRank, Extent, Layout, Shape};
+use crate::{
+    AffineAxis, Bounded, ConstRank, Extent, InBounds, InBoundsTiles, Layout, Shape, Translate,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TilePlan<OuterL, InnerL> {
@@ -139,44 +141,51 @@ impl<SubL> AxisChunkPlan<SubL> {
     }
 }
 
-pub unsafe trait Lanes: Layout + Sized {
+pub trait Lanes: Layout + Sized {
     type Outer: Layout;
     type Lane: Layout<NDim = ConstRank<1>>;
 
-    fn lanes_plan(&self, axis: usize) -> Option<TilePlan<Self::Outer, Self::Lane>>;
+    fn lanes_plan<P: Translate>(
+        this: &InBounds<P, Self>,
+        axis: usize,
+    ) -> Option<InBoundsTiles<P, Self::Outer, Self::Lane>>;
 }
 
-pub unsafe trait ExactChunks: Layout + Sized {
+pub trait ExactChunks: Layout + Sized {
     type Outer: Layout;
     type Chunk: Layout;
 
-    fn exact_chunks_plan(
-        &self,
+    fn exact_chunks_plan<P: Translate>(
+        this: &InBounds<P, Self>,
         chunk_shape: &Self::Shape,
-    ) -> Option<TilePlan<Self::Outer, Self::Chunk>>;
+    ) -> Option<InBoundsTiles<P, Self::Outer, Self::Chunk>>;
 }
 
-pub unsafe trait Windows: Layout + Sized {
+pub trait Windows: Layout + Sized {
     type Outer: Layout;
     type Window: Layout;
 
-    fn windows_plan(
-        &self,
+    fn windows_plan<P: Translate>(
+        this: &InBounds<P, Self>,
         window_shape: &Self::Shape,
-    ) -> Option<TilePlan<Self::Outer, Self::Window>>;
+    ) -> Option<InBoundsTiles<P, Self::Outer, Self::Window>>;
 }
 
-pub unsafe trait AxisChunks: Layout + Sized {
-    fn axis_chunks_plan(&self, axis: usize, chunk_size: usize) -> Option<AxisChunkPlan<Self>>;
+pub trait AxisChunks: Layout + Sized {
+    fn axis_chunks_plan<P: Translate>(
+        this: &InBounds<P, Self>,
+        axis: usize,
+        chunk_size: usize,
+    ) -> Option<InBounds<P, AxisChunkPlan<Self>>>;
 }
 
-pub unsafe trait AxisWindows: Layout + Sized {
+pub trait AxisWindows: Layout + Sized {
     type Outer: Layout;
     type Window: Layout;
 
-    fn axis_windows_plan(
-        &self,
+    fn axis_windows_plan<P: Translate>(
+        this: &InBounds<P, Self>,
         axis: usize,
         window_size: usize,
-    ) -> Option<TilePlan<Self::Outer, Self::Window>>;
+    ) -> Option<InBoundsTiles<P, Self::Outer, Self::Window>>;
 }

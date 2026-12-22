@@ -1,6 +1,6 @@
 use crate::{
-    AffineAxis, AffinePlan, AxisStrides, AxisWindows, ConstRank, Extent, IndexSpace, Lanes, Layout,
-    Ranked, ShapeN, StepAxis, TilePlan, Traverse,
+    AffineAxis, AffinePlan, AxisStrides, AxisWindows, ConstRank, Extent, InBounds, InBoundsTiles,
+    IndexSpace, Lanes, Layout, Ranked, ShapeN, StepAxis, TilePlan, Translate, Traverse,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -102,72 +102,85 @@ impl Traverse for LaneLayout {}
 
 pub type LanePlan<R> = TilePlan<AffinePlan<R>, LaneLayout>;
 
-unsafe impl Lanes for LaneLayout {
+impl Lanes for LaneLayout {
     type Outer = Self;
     type Lane = Self;
 
     #[inline]
-    fn lanes_plan(&self, axis: usize) -> Option<TilePlan<Self::Outer, Self::Lane>> {
-        if axis != 0 {
-            return None;
-        }
-        let outer = Self::try_new(1, 0)?;
-        Some(TilePlan::new(outer, *self))
+    fn lanes_plan<P: Translate>(
+        this: &InBounds<P, Self>,
+        axis: usize,
+    ) -> Option<InBoundsTiles<P, Self::Outer, Self::Lane>> {
+        this.try_derive(|layout| {
+            if axis != 0 {
+                return None;
+            }
+            let outer = Self::try_new(1, 0)?;
+            Some((TilePlan::new(outer, *layout), 0))
+        })
     }
 }
 
-unsafe impl StepAxis for LaneLayout {
+impl StepAxis for LaneLayout {
     type Stepped = Self;
 
     #[inline]
-    fn step_axis(self, axis: usize, step: isize) -> Option<(Self::Stepped, isize)> {
-        if axis != 0 || step == 0 {
-            return None;
-        }
-        let len = self.len();
-        let abs_step = step.unsigned_abs();
-        let new_len = if len == 0 {
-            0
-        } else if abs_step == 1 {
-            len
-        } else {
-            len.div_ceil(abs_step)
-        };
-        if new_len == 0 {
-            return Some((Self::try_new(0, self.stride)?, 0));
-        }
-        let first = if step > 0 { 0 } else { len - 1 };
-        let translation = isize::try_from(first).ok()?.checked_mul(self.stride)?;
-        let new_stride = if new_len <= 1 {
-            self.stride
-        } else {
-            self.stride.checked_mul(step)?
-        };
-        Some((Self::try_new(new_len, new_stride)?, translation))
+    fn step_axis<P: Translate>(
+        this: InBounds<P, Self>,
+        axis: usize,
+        step: isize,
+    ) -> Option<InBounds<P, Self::Stepped>> {
+        this.try_map(|layout| {
+            if axis != 0 || step == 0 {
+                return None;
+            }
+            let len = layout.len();
+            let abs_step = step.unsigned_abs();
+            let new_len = if len == 0 {
+                0
+            } else if abs_step == 1 {
+                len
+            } else {
+                len.div_ceil(abs_step)
+            };
+            if new_len == 0 {
+                return Some((Self::try_new(0, layout.stride)?, 0));
+            }
+            let first = if step > 0 { 0 } else { len - 1 };
+            let translation = isize::try_from(first).ok()?.checked_mul(layout.stride)?;
+            let new_stride = if new_len <= 1 {
+                layout.stride
+            } else {
+                layout.stride.checked_mul(step)?
+            };
+            Some((Self::try_new(new_len, new_stride)?, translation))
+        })
     }
 }
 
-unsafe impl AxisWindows for LaneLayout {
+impl AxisWindows for LaneLayout {
     type Outer = Self;
     type Window = Self;
 
     #[inline]
-    fn axis_windows_plan(
-        &self,
+    fn axis_windows_plan<P: Translate>(
+        this: &InBounds<P, Self>,
         axis: usize,
         window_size: usize,
-    ) -> Option<TilePlan<Self::Outer, Self::Window>> {
-        if axis != 0 || window_size == 0 {
-            return None;
-        }
-        let len = self.len();
-        if window_size > len {
-            let outer = Self::try_new(0, 0)?;
-            return Some(TilePlan::new(outer, *self));
-        }
-        let outer = Self::try_new(len - window_size + 1, self.stride)?;
-        let inner = Self::try_new(window_size, self.stride)?;
-        Some(TilePlan::new(outer, inner))
+    ) -> Option<InBoundsTiles<P, Self::Outer, Self::Window>> {
+        this.try_derive(|layout| {
+            if axis != 0 || window_size == 0 {
+                return None;
+            }
+            let len = layout.len();
+            if window_size > len {
+                let outer = Self::try_new(0, 0)?;
+                return Some((TilePlan::new(outer, *layout), 0));
+            }
+            let outer = Self::try_new(len - window_size + 1, layout.stride)?;
+            let inner = Self::try_new(window_size, layout.stride)?;
+            Some((TilePlan::new(outer, inner), 0))
+        })
     }
 }
 
@@ -242,7 +255,8 @@ mod kani_proofs {
 
         let step: isize = kani::any();
         kani::assume((-4..=4).contains(&step));
-        if let Some((stepped, translation)) = layout.step_axis(0, step) {
+        if let Some(stepped) = InBounds::unplaced(layout).step_axis(0, step) {
+            let (translation, stepped) = stepped.into_parts();
             if stepped.len() > 0 {
                 let Extent {
                     min: min_off,
@@ -267,7 +281,10 @@ mod kani_proofs {
 
         let win: usize = kani::any();
         kani::assume(win <= 5);
-        if let Some(plan) = layout.axis_windows_plan(0, win) {
+        if let Some(plan) = InBounds::unplaced(layout)
+            .axis_windows_plan(0, win)
+            .map(InBounds::into_inner)
+        {
             if plan.outer().len() > 0 {
                 let Extent {
                     min: min_off,
