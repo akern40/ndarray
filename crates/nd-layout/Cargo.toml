@@ -8,7 +8,7 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-alloc = []
+alloc = ["dep:smallvec"]
 
 [dev-dependencies]
 hegeltest.workspace = true
@@ -20,3 +20,6 @@ harness = false
 
 [lints]
 workspace = true
+
+[dependencies]
+smallvec = { version = "=2.0.0-rc.2", optional = true }

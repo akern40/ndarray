@@ -424,6 +424,7 @@ version = "0.0.0"
 dependencies = [
  "codspeed-divan-compat",
  "hegeltest",
+ "smallvec 2.0.0-rc.2",
 ]
 
 [[package]]
@@ -560,7 +561,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "redox_syscall",
- "smallvec",
+ "smallvec 1.16.6",
  "windows-link",
 ]
 
@@ -765,6 +766,12 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+
+[[package]]
+name = "smallvec"
+version = "2.0.0-rc.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a784416d9915883ea3a13b38e8a049baa8cfc666ff1f20e46e3878cabccc74c"
 
 [[package]]
 name = "static_assertions"
