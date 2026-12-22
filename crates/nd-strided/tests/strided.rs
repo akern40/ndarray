@@ -4,7 +4,7 @@ use hegel::{TestCase, generators as gs};
 #[cfg(feature = "alloc")]
 use nd_layout::ShapeDyn;
 use nd_layout::{
-    AxisSelection, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout, MergeAxes, Order,
+    AxisSelection, Extent, IndexAxis, IndexSpace, InsertAxis, InvertAxis, Layout, MergeAxes, Order,
     ReorderAxes, Reshape, SelectAxis, Shape, ShapeN, SliceAxis, SplitAt, StepAxis,
 };
 #[cfg(feature = "alloc")]
@@ -116,7 +116,7 @@ fn reverse_axes_preserves_layout_algebra(tc: TestCase) {
             &reversed(shape.into_array())
         );
         assert_eq!(reversed_layout.strides().as_array(), &reversed(strides));
-        assert_eq!(reversed_layout.offset_bounds(), layout.offset_bounds());
+        assert_eq!(reversed_layout.extent(), layout.extent());
         assert_eq!(reversed_layout.is_unique(), layout.is_unique());
         assert_eq!(reversed_layout.reverse_axes(), layout);
 
@@ -145,7 +145,7 @@ fn swap_axes_preserves_layout_algebra(tc: TestCase) {
     let Some(swapped) = layout.swap_axes(first, second) else {
         unreachable!()
     };
-    assert_eq!(swapped.offset_bounds(), layout.offset_bounds());
+    assert_eq!(swapped.extent(), layout.extent());
     assert_eq!(swapped.is_unique(), layout.is_unique());
     assert_eq!(swapped.swap_axes(first, second), Some(layout));
 
@@ -181,7 +181,7 @@ fn permute_axes_preserves_layout_algebra(tc: TestCase) {
     let Some(permuted) = layout.permute_axes(&order) else {
         unreachable!()
     };
-    assert_eq!(permuted.offset_bounds(), layout.offset_bounds());
+    assert_eq!(permuted.extent(), layout.extent());
     assert_eq!(permuted.is_unique(), layout.is_unique());
 
     for index in RowMajorIndices::new(permuted.shape()) {
@@ -232,7 +232,7 @@ fn offsets_match_checked_index_offsets(tc: TestCase) {
 }
 
 #[hegel::test]
-fn offset_bounds_match_enumerated_offsets(tc: TestCase) {
+fn extent_matches_enumerated_offsets(tc: TestCase) {
     let shape = small_shape(&tc);
     tc.assume(shape.iter_lens().all(|len| len > 0));
     let strides = small_strides(&tc);
@@ -240,20 +240,22 @@ fn offset_bounds_match_enumerated_offsets(tc: TestCase) {
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
-        let mut enumerated_bounds: Option<(isize, isize)> = None;
+        let mut enumerated_extent: Option<Extent> = None;
         for index in RowMajorIndices::new(layout.shape()) {
             let offset = layout.offset(&index);
             assert!(offset.is_some());
             if let Some(offset) = offset {
-                enumerated_bounds = match enumerated_bounds {
-                    Some((min, max)) => Some((min.min(offset), max.max(offset))),
-                    None => Some((offset, offset)),
+                let point = Extent {
+                    min: offset,
+                    max: offset,
                 };
+                enumerated_extent =
+                    Some(enumerated_extent.map_or(point, |extent| extent.hull(point)));
             }
         }
 
-        assert_eq!(layout.offset_bounds(), enumerated_bounds);
-        if let Some((min, max)) = layout.offset_bounds() {
+        assert_eq!(layout.extent(), enumerated_extent);
+        if let Some(Extent { min, max }) = layout.extent() {
             for index in RowMajorIndices::new(layout.shape()) {
                 let offset = layout.offset(&index);
                 assert!(offset.is_some());
@@ -353,7 +355,7 @@ fn empty_layout_has_no_bounds_or_indices() {
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
-        assert_eq!(layout.offset_bounds(), None);
+        assert_eq!(layout.extent(), None);
         assert_eq!(RowMajorIndices::new(layout.shape()).count(), 0);
         assert_eq!(layout.offset(&[0, 0]), None);
         assert!(layout.is_unique());
@@ -366,7 +368,7 @@ fn rank_zero_layout_has_zero_offset() {
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
-        assert_eq!(layout.offset_bounds(), Some((0, 0)));
+        assert_eq!(layout.extent(), Some(Extent { min: 0, max: 0 }));
         assert_eq!(layout.offset(&[]), Some(0));
         assert_eq!(layout.offset_unchecked(&[]), 0);
         assert!(layout.is_unique());
@@ -379,7 +381,7 @@ fn negative_strides_have_signed_bounds() {
 
     assert!(layout.is_some());
     if let Some(layout) = layout {
-        assert_eq!(layout.offset_bounds(), Some((-4, 1)));
+        assert_eq!(layout.extent(), Some(Extent { min: -4, max: 1 }));
         assert_eq!(layout.offset(&[2, 1]), Some(-3));
     }
 }
@@ -410,10 +412,22 @@ fn construction_accepts_boundary_strides() {
     assert!(positive.is_some());
     assert!(negative.is_some());
     if let Some(layout) = positive {
-        assert_eq!(layout.offset_bounds(), Some((0, isize::MAX)));
+        assert_eq!(
+            layout.extent(),
+            Some(Extent {
+                min: 0,
+                max: isize::MAX
+            })
+        );
     }
     if let Some(layout) = negative {
-        assert_eq!(layout.offset_bounds(), Some((isize::MIN, 0)));
+        assert_eq!(
+            layout.extent(),
+            Some(Extent {
+                min: isize::MIN,
+                max: 0
+            })
+        );
     }
 }
 
@@ -527,7 +541,7 @@ fn reverse_axes_reverses_empty_layout_geometry() {
         let reversed_layout = layout.reverse_axes();
         assert_eq!(reversed_layout.shape().as_array(), &[3, 0]);
         assert_eq!(reversed_layout.strides().as_array(), &[7, 5]);
-        assert_eq!(reversed_layout.offset_bounds(), None);
+        assert_eq!(reversed_layout.extent(), None);
         assert_eq!(RowMajorIndices::new(reversed_layout.shape()).count(), 0);
         assert_eq!(reversed_layout.reverse_axes(), layout);
     }
@@ -563,7 +577,7 @@ fn invert_axis_preserves_absolute_positions(tc: TestCase) {
             let Some(axis_len) = shape.axis_len(axis) else {
                 unreachable!()
             };
-            let mut enumerated_bounds: Option<(isize, isize)> = None;
+            let mut enumerated_extent: Option<Extent> = None;
             for index in RowMajorIndices::new(inverted.shape()) {
                 let mut original_index = index;
                 if let Some(coord) = original_index.get_mut(axis) {
@@ -578,15 +592,15 @@ fn invert_axis_preserves_absolute_positions(tc: TestCase) {
                     (inverted_offset, original_offset)
                 {
                     assert_eq!(translation + inverted_offset, original_offset);
-                    enumerated_bounds = match enumerated_bounds {
-                        Some((min, max)) => {
-                            Some((min.min(inverted_offset), max.max(inverted_offset)))
-                        }
-                        None => Some((inverted_offset, inverted_offset)),
+                    let point = Extent {
+                        min: inverted_offset,
+                        max: inverted_offset,
                     };
+                    enumerated_extent =
+                        Some(enumerated_extent.map_or(point, |extent| extent.hull(point)));
                 }
             }
-            assert_eq!(inverted.offset_bounds(), enumerated_bounds);
+            assert_eq!(inverted.extent(), enumerated_extent);
 
             let twice = inverted.axis(axis).and_then(AxisSelection::invert);
             assert!(twice.is_some());
@@ -651,7 +665,7 @@ fn slice_and_step_axis_preserve_absolute_positions_and_bounds(tc: TestCase) {
     };
     let total_translation = slice_translation + step_translation;
 
-    let mut enumerated_bounds: Option<(isize, isize)> = None;
+    let mut enumerated_extent: Option<Extent> = None;
     for index in RowMajorIndices::new(stepped.shape()) {
         let Some(&coord) = index.get(axis) else {
             unreachable!()
@@ -674,12 +688,13 @@ fn slice_and_step_axis_preserve_absolute_positions_and_bounds(tc: TestCase) {
         };
         assert_eq!(total_translation + stepped_offset, original_offset);
 
-        enumerated_bounds = match enumerated_bounds {
-            Some((min, max)) => Some((min.min(stepped_offset), max.max(stepped_offset))),
-            None => Some((stepped_offset, stepped_offset)),
+        let point = Extent {
+            min: stepped_offset,
+            max: stepped_offset,
         };
+        enumerated_extent = Some(enumerated_extent.map_or(point, |extent| extent.hull(point)));
     }
-    assert_eq!(stepped.offset_bounds(), enumerated_bounds);
+    assert_eq!(stepped.extent(), enumerated_extent);
 }
 
 #[hegel::test]
@@ -817,7 +832,7 @@ fn dynamic_strided_layout_matches_fixed_rank(tc: TestCase) {
         unreachable!()
     };
 
-    assert_eq!(dynamic.offset_bounds(), fixed.offset_bounds());
+    assert_eq!(dynamic.extent(), fixed.extent());
     assert_eq!(dynamic.is_unique(), fixed.is_unique());
     assert_eq!(
         dynamic.forward_contiguous_len(),
@@ -863,8 +878,8 @@ fn dynamic_strided_layout_rejects_mismatched_ranks() {
     assert!(StridedLayout::try_new(ShapeDyn::new(&[2, 3]), StridesDyn::new(&[1])).is_none());
 }
 
-fn reordered_bounds<L: ReorderAxes>(layout: L) -> Option<(isize, isize)> {
-    layout.reverse_axes().offset_bounds()
+fn reordered_extent<L: ReorderAxes>(layout: L) -> Option<Extent> {
+    layout.reverse_axes().extent()
 }
 
 #[test]
@@ -873,7 +888,7 @@ fn reorder_axes_preserves_layout_trait_without_extra_bounds() {
     else {
         unreachable!()
     };
-    assert_eq!(reordered_bounds(layout), Some((0, 23)));
+    assert_eq!(reordered_extent(layout), Some(Extent { min: 0, max: 23 }));
     assert_eq!(layout.permute_axes(&[0, 0, 1]), None);
     assert_eq!(layout.permute_axes(&[0, 1]), None);
     assert_eq!(layout.permute_axes(&[0, 1, 3]), None);
@@ -886,7 +901,10 @@ fn reorder_axes_preserves_layout_trait_without_extra_bounds() {
         else {
             unreachable!()
         };
-        assert_eq!(reordered_bounds(dyn_layout), Some((0, 23)));
+        assert_eq!(
+            reordered_extent(dyn_layout),
+            Some(Extent { min: 0, max: 23 })
+        );
     }
 }
 
@@ -901,7 +919,7 @@ fn invert_axis_uses_fluent_axis_selection() {
             let (inverted, translation) = inverted;
             assert_eq!(translation, 2);
             assert_eq!(inverted.strides().as_array(), &[3, -1]);
-            assert_eq!(inverted.offset_bounds(), Some((-2, 3)));
+            assert_eq!(inverted.extent(), Some(Extent { min: -2, max: 3 }));
             assert_eq!(inverted.offset(&[0, 0]), Some(0));
             assert_eq!(inverted.offset(&[1, 2]), Some(1));
         }
@@ -1016,7 +1034,7 @@ fn index_axis_preserves_absolute_positions_and_bounds(tc: TestCase) {
     let Some(rebuilt) = StridedLayout::try_new(*indexed.shape(), *indexed.strides()) else {
         unreachable!()
     };
-    assert_eq!(indexed.offset_bounds(), rebuilt.offset_bounds());
+    assert_eq!(indexed.extent(), rebuilt.extent());
 
     for sub_index in RowMajorIndices::new(indexed.shape()) {
         let mut full_index = [0; 3];
@@ -1059,7 +1077,7 @@ fn insert_axis_preserves_offsets_and_round_trips_with_index_axis(tc: TestCase) {
     };
     assert_eq!(inserted.shape().axis_len(axis), Some(1));
     assert_eq!(inserted.strides().axis_stride(axis), Some(0));
-    assert_eq!(inserted.offset_bounds(), layout.offset_bounds());
+    assert_eq!(inserted.extent(), layout.extent());
     assert_eq!(
         inserted.offsets(Order::RowMajor).collect::<Vec<_>>(),
         layout.offsets(Order::RowMajor).collect::<Vec<_>>()
@@ -1099,7 +1117,7 @@ fn merge_axes_preserves_offsets_when_compatible(tc: TestCase) {
         Some(merged)
     );
     assert_eq!(merged.shape().as_array(), &[len0, len1 * len2]);
-    assert_eq!(merged.offset_bounds(), layout.offset_bounds());
+    assert_eq!(merged.extent(), layout.extent());
     assert_eq!(
         merged.offsets(Order::RowMajor).collect::<Vec<_>>(),
         layout.offsets(Order::RowMajor).collect::<Vec<_>>()
@@ -1136,7 +1154,7 @@ fn reshape_preserves_offset_sequence_and_bounds(tc: TestCase) {
     let Some(reshaped) = layout.reshape(target) else {
         unreachable!()
     };
-    assert_eq!(reshaped.offset_bounds(), layout.offset_bounds());
+    assert_eq!(reshaped.extent(), layout.extent());
     assert_eq!(
         reshaped.offsets(Order::RowMajor).collect::<Vec<_>>(),
         layout.offsets(Order::RowMajor).collect::<Vec<_>>()
@@ -1193,7 +1211,7 @@ fn rank_changing_edge_cases_and_rank_12_ceiling() {
     let Some(empty_reshaped) = empty.reshape(ShapeN::new([0, 3, 4])) else {
         unreachable!()
     };
-    assert_eq!(empty_reshaped.offset_bounds(), None);
+    assert_eq!(empty_reshaped.extent(), None);
 }
 
 #[hegel::test]
@@ -1241,14 +1259,20 @@ fn contiguous_layout_boundary_and_overflow_cases() {
     let Some(r0) = nd_strided::StridedLayoutN::row_major([]) else {
         unreachable!()
     };
-    assert_eq!(r0.offset_bounds(), Some((0, 0)));
+    assert_eq!(r0.extent(), Some(Extent { min: 0, max: 0 }));
     assert_eq!(nd_strided::StridedLayoutN::col_major([]), Some(r0));
 
     let half_max = (isize::MAX as usize / 2) + 1;
     let Some(boundary_row) = nd_strided::StridedLayoutN::row_major([2, half_max]) else {
         unreachable!()
     };
-    assert_eq!(boundary_row.offset_bounds(), Some((0, isize::MAX)));
+    assert_eq!(
+        boundary_row.extent(),
+        Some(Extent {
+            min: 0,
+            max: isize::MAX
+        })
+    );
     assert_eq!(
         nd_strided::StridedLayoutN::row_major([2, half_max + 1]),
         None
@@ -1258,7 +1282,13 @@ fn contiguous_layout_boundary_and_overflow_cases() {
     let Some(boundary_col) = nd_strided::StridedLayoutN::col_major([half_max, 2]) else {
         unreachable!()
     };
-    assert_eq!(boundary_col.offset_bounds(), Some((0, isize::MAX)));
+    assert_eq!(
+        boundary_col.extent(),
+        Some(Extent {
+            min: 0,
+            max: isize::MAX
+        })
+    );
     assert_eq!(
         nd_strided::StridedLayoutN::col_major([half_max + 1, 2]),
         None
@@ -1267,6 +1297,6 @@ fn contiguous_layout_boundary_and_overflow_cases() {
     let Some(empty) = nd_strided::StridedLayoutN::row_major([0, 3]) else {
         unreachable!()
     };
-    assert_eq!(empty.offset_bounds(), None);
+    assert_eq!(empty.extent(), None);
     assert_eq!(empty.strides().as_array(), &[3, 1]);
 }

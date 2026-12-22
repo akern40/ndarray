@@ -792,20 +792,18 @@ impl<'a, C: Cursor, OuterL: Layout, InnerL: Layout + Clone> Iterator
         let inner = self.inner;
         let order = self.order;
         match self.outer {
-            TileState::Fresh(outer) => {
-                outer.fold_ordered_runs(order, init, |mut acc, start_offset, run_len, stride| {
-                    let mut cursor = base;
-                    unsafe { cursor.advance(start_offset) };
-                    for i in 0..run_len {
-                        let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
-                        acc = f(acc, view);
-                        if i + 1 < run_len {
-                            unsafe { cursor.advance(stride) };
-                        }
+            TileState::Fresh(outer) => outer.fold_ordered_runs(order, init, |mut acc, run| {
+                let mut cursor = base;
+                unsafe { cursor.advance(run.offset) };
+                for i in 0..run.len {
+                    let view = unsafe { ArrayView::from_raw_parts(cursor, inner.clone()) };
+                    acc = f(acc, view);
+                    if i + 1 < run.len {
+                        unsafe { cursor.advance(run.stride) };
                     }
-                    acc
-                })
-            }
+                }
+                acc
+            }),
             TileState::Iterating(offsets) => offsets.fold(init, |acc, offset| {
                 let mut cursor = base;
                 unsafe { cursor.advance(offset) };
@@ -1039,20 +1037,18 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout + Clone> Iterator
         let inner = self.inner;
         let order = self.order;
         match self.outer {
-            TileState::Fresh(outer) => {
-                outer.fold_ordered_runs(order, init, |mut acc, start_offset, run_len, stride| {
-                    let mut cursor = base;
-                    unsafe { cursor.advance(start_offset) };
-                    for i in 0..run_len {
-                        let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
-                        acc = f(acc, view);
-                        if i + 1 < run_len {
-                            unsafe { cursor.advance(stride) };
-                        }
+            TileState::Fresh(outer) => outer.fold_ordered_runs(order, init, |mut acc, run| {
+                let mut cursor = base;
+                unsafe { cursor.advance(run.offset) };
+                for i in 0..run.len {
+                    let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
+                    acc = f(acc, view);
+                    if i + 1 < run.len {
+                        unsafe { cursor.advance(run.stride) };
                     }
-                    acc
-                })
-            }
+                }
+                acc
+            }),
             TileState::Iterating(offsets) => offsets.fold(init, |acc, offset| {
                 let mut cursor = base;
                 unsafe { cursor.advance(offset) };
@@ -1203,14 +1199,14 @@ impl<'a, C: CursorMut, OuterL: Layout, InnerL: Layout> WindowsMut<'a, C, OuterL,
         let order = self.order;
         match mem::replace(&mut self.outer, TileState::Done) {
             TileState::Fresh(outer) => {
-                outer.fold_ordered_runs(order, (), |(), start_offset, run_len, stride| {
+                outer.fold_ordered_runs(order, (), |(), run| {
                     let mut cursor = base;
-                    unsafe { cursor.advance(start_offset) };
-                    for i in 0..run_len {
+                    unsafe { cursor.advance(run.offset) };
+                    for i in 0..run.len {
                         let view = unsafe { ArrayViewMut::from_raw_parts(cursor, inner.clone()) };
                         f(view);
-                        if i + 1 < run_len {
-                            unsafe { cursor.advance(stride) };
+                        if i + 1 < run.len {
+                            unsafe { cursor.advance(run.stride) };
                         }
                     }
                 });
@@ -1475,7 +1471,7 @@ fn panic_windows_mut_consumed(op: &str) -> ! {
 
 #[cfg(kani)]
 mod kani_proofs {
-    use nd_layout::LaneLayout;
+    use nd_layout::{LaneLayout, Order};
 
     use crate::ArrayViewMut;
 
@@ -1498,7 +1494,7 @@ mod kani_proofs {
         };
 
         let mut count = 0_usize;
-        for elem in &mut view {
+        for elem in view.iter_ord_mut(Order::RowMajor) {
             *elem = elem.wrapping_add(1);
             count += 1;
         }
@@ -1525,9 +1521,9 @@ mod kani_proofs {
 
         if let Some(axis_mut) = view.try_axis_mut(0)
             && let Some(lanes) = axis_mut.try_lanes()
-            && let Some(mut lane) = lanes.into_iter().next()
+            && let Some(mut lane) = lanes.into_iter_in(Order::RowMajor).next()
         {
-            for elem in &mut lane {
+            for elem in lane.iter_ord_mut(Order::RowMajor) {
                 *elem = elem.wrapping_add(1);
             }
         }

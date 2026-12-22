@@ -365,8 +365,8 @@ fn pointer_traversal_matches_offset_iter_3d(tc: TestCase) {
     let Some(layout) = StridedLayout::try_new(ShapeN::new(shape), StridesN::new(strides)) else {
         unreachable!()
     };
-    let (origin, data_len) = match nd_layout::Layout::offset_bounds(&layout) {
-        Some((min, max)) => (
+    let (origin, data_len) = match nd_layout::Layout::extent(&layout) {
+        Some(nd_layout::Extent { min, max }) => (
             usize::try_from(-min.min(0)).unwrap_or(0),
             usize::try_from(max - min.min(0) + 1).unwrap_or(1),
         ),
@@ -504,7 +504,7 @@ fn mut_slice_view_and_send_sync_bounds() {
 
 #[test]
 fn non_affine_custom_layout_supports_fold_reduce_for_each_map_and_collect() {
-    use nd_layout::{ConstRank, IndexSpace, Layout, Ranked};
+    use nd_layout::{ConstRank, Extent, IndexSpace, Layout, Ranked, Run};
 
     #[derive(Clone, Copy)]
     struct GatherLayout {
@@ -549,8 +549,8 @@ fn non_affine_custom_layout_supports_fold_reduce_for_each_map_and_collect() {
             self.offsets[index[0]]
         }
 
-        fn offset_bounds(&self) -> Option<(isize, isize)> {
-            Some((0, 5))
+        fn extent(&self) -> Option<Extent> {
+            Some(Extent { min: 0, max: 5 })
         }
 
         fn is_unique(&self) -> bool {
@@ -567,12 +567,12 @@ fn non_affine_custom_layout_supports_fold_reduce_for_each_map_and_collect() {
 
         fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> B
         where
-            F: FnMut(B, isize, usize, isize) -> B,
+            F: FnMut(B, Run) -> B,
         {
             self.offsets
                 .iter()
                 .copied()
-                .fold(init, |acc, offset| f(acc, offset, 1, 1))
+                .fold(init, |acc, offset| f(acc, Run::single(offset)))
         }
     }
 

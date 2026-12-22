@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::mem::MaybeUninit;
 
-use nd_layout::{Layout, Order, Shape};
+use nd_layout::{Layout, Order, Run, Shape};
 use nd_storage::Cursor;
 
 use crate::ArrayRef;
@@ -133,23 +133,19 @@ where
         .unwrap_or_else(|| array.layout().offsets(Order::RowMajor).count());
     let base = array.cursor();
     Out::from_exact(len, |writer| {
-        let mut write_run = |offset, run_len, stride| {
+        let mut write_run = |run: Run| {
             let mut cursor = base;
-            unsafe { cursor.advance(offset) };
-            let _ = unsafe { writer.write_mapped_cursor(cursor, run_len, stride, &mut f) };
+            unsafe { cursor.advance(run.offset) };
+            let _ = unsafe { writer.write_mapped_cursor(cursor, run.len, run.stride, &mut f) };
         };
         if let Some(order) = order {
             array
                 .layout()
-                .fold_ordered_runs(order, (), |(), offset, run_len, stride| {
-                    write_run(offset, run_len, stride);
-                });
+                .fold_ordered_runs(order, (), |(), run| write_run(run));
         } else {
             array
                 .layout()
-                .fold_unordered_runs((), |(), offset, run_len, stride| {
-                    write_run(offset, run_len, stride);
-                });
+                .fold_unordered_runs((), |(), run| write_run(run));
         }
     })
 }

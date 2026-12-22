@@ -1,8 +1,8 @@
 use core::iter::FusedIterator;
 
 use crate::{
-    AffineAxis, AffinePlan, AffineTraversal, AxisWindows, ConstRank, IndexSpace, Lanes, Layout,
-    Order, Ranked, ShapeN, StepAxis, TilePlan,
+    AffineAxis, AffinePlan, AffineTraversal, AxisWindows, ConstRank, Extent, IndexSpace, Lanes,
+    Layout, Order, Ranked, Run, ShapeN, StepAxis, TilePlan,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -125,13 +125,12 @@ unsafe impl Layout for LaneLayout {
         self.offset(index).unwrap_or(0)
     }
 
-    fn offset_bounds(&self) -> Option<(isize, isize)> {
+    fn extent(&self) -> Option<Extent> {
         let len = self.len();
         if len == 0 {
             return None;
         }
-        let end = isize::try_from(len - 1).ok()?.checked_mul(self.stride)?;
-        Some((end.min(0), end.max(0)))
+        Extent::ORIGIN.with_axis(AffineAxis::new(len, self.stride))
     }
 
     fn is_unique(&self) -> bool {
@@ -157,19 +156,26 @@ unsafe impl Layout for LaneLayout {
     #[inline]
     fn fold_ordered_runs<B, F>(&self, _order: Order, init: B, mut f: F) -> B
     where
-        F: FnMut(B, isize, usize, isize) -> B,
+        F: FnMut(B, Run) -> B,
     {
         let len = self.len();
         if len == 0 {
             return init;
         }
-        f(init, 0, len, self.stride)
+        f(
+            init,
+            Run {
+                offset: 0,
+                len,
+                stride: self.stride,
+            },
+        )
     }
 
     #[inline]
     fn fold_unordered_runs<B, F>(&self, init: B, mut f: F) -> B
     where
-        F: FnMut(B, isize, usize, isize) -> B,
+        F: FnMut(B, Run) -> B,
     {
         let len = self.len();
         if len == 0 {
@@ -181,9 +187,23 @@ unsafe impl Layout for LaneLayout {
             && let Ok(span) = isize::try_from(len - 1)
             && let Some(base) = span.checked_mul(self.stride)
         {
-            return f(init, base, len, neg_stride);
+            return f(
+                init,
+                Run {
+                    offset: base,
+                    len,
+                    stride: neg_stride,
+                },
+            );
         }
-        f(init, 0, len, self.stride)
+        f(
+            init,
+            Run {
+                offset: 0,
+                len,
+                stride: self.stride,
+            },
+        )
     }
 }
 
@@ -321,14 +341,17 @@ mod kani_proofs {
             return;
         };
 
-        let bounds = layout.offset_bounds();
+        let bounds = layout.extent();
         if len == 0 {
             assert!(bounds.is_none());
-            assert!(layout.offsets().next().is_none());
+            assert!(layout.offsets(Order::RowMajor).next().is_none());
             return;
         }
 
-        let (min_off, max_off) = bounds.expect("non-empty lane has bounds");
+        let Extent {
+            min: min_off,
+            max: max_off,
+        } = bounds.expect("non-empty lane has bounds");
         let i: usize = kani::any();
         kani::assume(i < len);
         let off = layout.offset(&[i]).expect("in-bounds index has offset");
@@ -341,7 +364,7 @@ mod kani_proofs {
             assert_ne!(off, off_j);
         }
 
-        if let Some(plan) = layout.ordered_plan() {
+        if let Some(plan) = layout.ordered_plan(Order::RowMajor) {
             assert_eq!(plan.base_offset(), 0);
             if let Some(inner) = plan.inner() {
                 assert!(inner.len() <= len);
@@ -372,7 +395,10 @@ mod kani_proofs {
         kani::assume((-4..=4).contains(&step));
         if let Some((stepped, translation)) = layout.step_axis(0, step) {
             if stepped.len() > 0 {
-                let (min_off, max_off) = layout.offset_bounds().expect("non-empty bounds");
+                let Extent {
+                    min: min_off,
+                    max: max_off,
+                } = layout.extent().expect("non-empty bounds");
                 let i: usize = kani::any();
                 kani::assume(i < stepped.len());
                 let off = stepped.offset(&[i]).expect("in-bounds stepped offset");
@@ -394,7 +420,10 @@ mod kani_proofs {
         kani::assume(win <= 5);
         if let Some(plan) = layout.axis_windows_plan(0, win) {
             if plan.outer().len() > 0 {
-                let (min_off, max_off) = layout.offset_bounds().expect("non-empty bounds");
+                let Extent {
+                    min: min_off,
+                    max: max_off,
+                } = layout.extent().expect("non-empty bounds");
                 let o: usize = kani::any();
                 let w: usize = kani::any();
                 kani::assume(o < plan.outer().len());
