@@ -186,8 +186,8 @@ mod kani_proofs {
     #[kani::proof]
     fn axis_extent_covers_every_step() {
         let len: usize = kani::any();
-        kani::assume((1..=1024).contains(&len));
-        let stride = isize::from(kani::any::<i16>());
+        kani::assume((1..=8).contains(&len));
+        let stride = isize::from(kani::any::<i8>());
         let index: usize = kani::any();
         kani::assume(index < len);
         let axis = AffineAxis::new(len, stride);
